@@ -1,0 +1,271 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
+
+MODE="full"
+OUT_DIR=""
+
+usage() {
+  cat <<'USAGE'
+Usage: run-verify.sh [--doctor] [--out <dir>]
+
+Options:
+  --doctor      Run read-only preflight checks (toolchain, staged files, Chromium, port 42739 status).
+  --out <dir>   Directory for summary.json, step logs, and captured screenshots (default: /tmp/smc-verify-XXXXXX).
+  -h, --help    Show this help message.
+USAGE
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --doctor)
+      MODE="doctor"
+      shift
+      ;;
+    --out)
+      [[ $# -ge 2 ]] || { echo "Missing value for --out" >&2; exit 2; }
+      OUT_DIR="$2"
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "Unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+ACTIVE_CHILD_PID=""
+cleanup_on_signal() {
+  if [[ -n "$ACTIVE_CHILD_PID" ]] && kill -0 "$ACTIVE_CHILD_PID" 2>/dev/null; then
+    kill "$ACTIVE_CHILD_PID" 2>/dev/null || true
+    wait "$ACTIVE_CHILD_PID" 2>/dev/null || true
+  fi
+}
+trap cleanup_on_signal INT TERM
+
+snapshot_repo_pids() {
+  python3 - "$REPO_ROOT" <<'PY'
+import subprocess, sys
+root = sys.argv[1]
+out = subprocess.check_output(["ps", "-eo", "pid=,args="], text=True)
+pids = []
+for line in out.splitlines():
+    line = line.strip()
+    if not line:
+        continue
+    pid_s, _, cmd = line.partition(" ")
+    if root in cmd and ("scripts/review.py" in cmd or "scripts/hub.py" in cmd):
+        pids.append(pid_s.strip())
+print(" ".join(sorted(set(pids))))
+PY
+}
+
+check_doctor_basics() {
+  echo "[doctor] repo_root: $REPO_ROOT"
+  for bin in python3 git uv bash; do
+    command -v "$bin" >/dev/null 2>&1 || { echo "[doctor] FAIL: missing command '$bin'" >&2; return 1; }
+  done
+
+  python3 - "$REPO_ROOT" <<'PY'
+import importlib.util, socket, sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+if sys.version_info < (3, 10):
+    sys.exit(f"[doctor] FAIL: Python >= 3.10 required, got {sys.version.split()[0]}")
+print(f"[doctor] python: {sys.version.split()[0]}")
+
+required = [
+    "scripts/review.py",
+    "scripts/hub.py",
+    "scripts/github_sync.py",
+    "scripts/test-review.sh",
+    "scripts/verify-hub.py",
+    "scripts/verify-ui.py",
+    "assets/index.html",
+    "assets/hub.html",
+    "assets/markdown.js",
+    "assets/review-tools.js",
+    "assets/markdown-it.js",
+]
+missing = [p for p in required if not (root / p).is_file()]
+if missing:
+    sys.exit(f"[doctor] FAIL: missing staged files: {', '.join(missing)}")
+
+sys.path.insert(0, str(root / "scripts"))
+import review, hub
+for mod in (review, hub):
+    mod_path = Path(mod.__file__).resolve()
+    if root not in mod_path.parents:
+        sys.exit(f"[doctor] FAIL: module {mod.__name__} resolved outside checkout: {mod_path}")
+print(f"[doctor] staged imports ok: {Path(review.__file__).resolve()}")
+
+with socket.socket() as s:
+    s.settimeout(0.3)
+    live = s.connect_ex(("127.0.0.1", 42739)) == 0
+print(f"[doctor] live_hub_42739: {'listening (read-only, untouched)' if live else 'not listening'}")
+PY
+}
+
+run_playwright_doctor() {
+  local tmp_log
+  tmp_log="$(mktemp /tmp/smc-doctor-XXXXXX.log)"
+  local rc=0
+  (
+    cd "$REPO_ROOT"
+    uv run --no-project --offline --with playwright==1.66.1 python "$REPO_ROOT/scripts/verify-ui.py" --doctor
+  ) >"$tmp_log" 2>&1 || rc=$?
+  local first_line
+  first_line="$(head -n 1 "$tmp_log" 2>/dev/null || true)"
+  if [[ -n "$first_line" && -d "$first_line" && "$(basename "$first_line")" == show-me-change-ui-* ]]; then
+    rm -rf "$first_line"
+  fi
+  if [[ $rc -ne 0 ]]; then
+    echo "[doctor] FAIL: Playwright Chromium doctor failed (rc=$rc):" >&2
+    cat "$tmp_log" >&2
+    echo "[doctor] Hint: uv run --no-project --with playwright==1.66.1 playwright install chromium" >&2
+    rm -f "$tmp_log"
+    return $rc
+  fi
+  rm -f "$tmp_log"
+  echo "[doctor] playwright chromium: ok (offline)"
+}
+
+HEAD_SHA="$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
+BRANCH="$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
+DIRTY="$(git -C "$REPO_ROOT" status --porcelain 2>/dev/null | wc -l | tr -d ' ')"
+
+if [[ "$MODE" == "doctor" ]]; then
+  BEFORE_PIDS="$(snapshot_repo_pids)"
+  check_doctor_basics
+  run_playwright_doctor
+  AFTER_PIDS="$(snapshot_repo_pids)"
+  if [[ "$BEFORE_PIDS" != "$AFTER_PIDS" ]]; then
+    echo "[doctor] FAIL: unexpected leftover repo processes (before='$BEFORE_PIDS', after='$AFTER_PIDS')" >&2
+    exit 1
+  fi
+  echo "[doctor] git: branch=$BRANCH head=$HEAD_SHA dirty_entries=$DIRTY"
+  echo "[doctor] PASS"
+  exit 0
+fi
+
+if [[ -z "$OUT_DIR" ]]; then
+  OUT_DIR="$(mktemp -d /tmp/smc-verify-XXXXXX)"
+else
+  mkdir -p "$OUT_DIR"
+fi
+OUT_DIR="$(cd "$OUT_DIR" && pwd)"
+mkdir -p "$OUT_DIR/logs" "$OUT_DIR/evidence/hub" "$OUT_DIR/evidence/ui"
+
+BEFORE_PIDS="$(snapshot_repo_pids)"
+check_doctor_basics | tee "$OUT_DIR/logs/doctor.log"
+
+STEPS_FILE="$OUT_DIR/logs/.steps.jsonl"
+: > "$STEPS_FILE"
+OVERALL_RC=0
+
+run_step() {
+  local name="$1"
+  local ev_sub="$2"
+  shift 2
+  local log_file="$OUT_DIR/logs/${name}.log"
+  local t0 t1 rc=0
+  t0="$(python3 -c 'import time; print(f"{time.monotonic():.3f}")')"
+  echo "[verify] running ${name}..."
+  (
+    cd "$REPO_ROOT"
+    "$@"
+  ) >"$log_file" 2>&1 &
+  ACTIVE_CHILD_PID=$!
+  wait "$ACTIVE_CHILD_PID" || rc=$?
+  ACTIVE_CHILD_PID=""
+  t1="$(python3 -c 'import time; print(f"{time.monotonic():.3f}")')"
+
+  if [[ -n "$ev_sub" ]]; then
+    local printed_dir
+    printed_dir="$(head -n 1 "$log_file" 2>/dev/null || true)"
+    if [[ -n "$printed_dir" && -d "$printed_dir" && "$(basename "$printed_dir")" == show-me-change-* ]]; then
+      cp -a "$printed_dir/." "$OUT_DIR/evidence/$ev_sub/" 2>/dev/null || true
+      rm -rf "$printed_dir"
+    fi
+  fi
+
+  local dur
+  dur="$(python3 -c "print(round(float('$t1') - float('$t0'), 2))")"
+  python3 - "$STEPS_FILE" "$name" "$rc" "$dur" "logs/${name}.log" <<'PY'
+import json, sys
+path, name, rc, dur, log_rel = sys.argv[1:]
+with open(path, "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"name": name, "returncode": int(rc), "duration_s": float(dur), "log": log_rel}) + "\n")
+PY
+  if [[ $rc -ne 0 ]]; then
+    echo "[verify] FAIL ${name} (rc=${rc}, ${dur}s) -> ${log_file}" >&2
+    OVERALL_RC=1
+  else
+    echo "[verify] PASS ${name} (${dur}s)"
+  fi
+}
+
+run_step "unittest" "" python3 -m unittest discover -s "$REPO_ROOT/scripts" -p "test_*.py" -v
+run_step "test-review" "" bash "$REPO_ROOT/scripts/test-review.sh"
+run_step "verify-hub" "hub" uv run --no-project --offline --with playwright==1.66.1 python "$REPO_ROOT/scripts/verify-hub.py"
+run_step "verify-ui" "ui" uv run --no-project --offline --with playwright==1.66.1 python "$REPO_ROOT/scripts/verify-ui.py"
+
+AFTER_PIDS="$(snapshot_repo_pids)"
+LEAKED_PIDS="$(python3 - "$BEFORE_PIDS" "$AFTER_PIDS" <<'PY'
+import sys
+before = set(sys.argv[1].split())
+after = set(sys.argv[2].split())
+leaked = sorted(after - before)
+print(" ".join(leaked))
+PY
+)"
+if [[ -n "$LEAKED_PIDS" ]]; then
+  echo "[verify] FAIL: leaked repo processes detected: $LEAKED_PIDS" >&2
+  OVERALL_RC=1
+fi
+
+python3 - "$OUT_DIR" "$REPO_ROOT" "$BRANCH" "$HEAD_SHA" "$DIRTY" "$STEPS_FILE" "$LEAKED_PIDS" "$OVERALL_RC" <<'PY'
+import json, sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+out_dir = Path(sys.argv[1])
+repo_root, branch, head_sha, dirty_s, steps_file, leaked_s, overall_rc = sys.argv[2:]
+steps = [json.loads(line) for line in Path(steps_file).read_text(encoding="utf-8").splitlines() if line.strip()]
+evidence_files = sorted(
+    str(p.relative_to(out_dir))
+    for p in (out_dir / "evidence").rglob("*")
+    if p.is_file()
+)
+leaked = leaked_s.split() if leaked_s.strip() else []
+summary = {
+    "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+    "mode": "full",
+    "repo_root": repo_root,
+    "branch": branch,
+    "head_sha": head_sha,
+    "dirty_entries": int(dirty_s),
+    "passed": int(overall_rc) == 0,
+    "steps": steps,
+    "evidence_files": evidence_files,
+    "leaked_pids": leaked,
+}
+(out_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+print(f"[verify] summary: {out_dir / 'summary.json'}")
+print(f"[verify] head_sha={head_sha} screenshots={len(evidence_files)} leaked_pids={len(leaked)}")
+PY
+rm -f "$STEPS_FILE"
+
+if [[ $OVERALL_RC -ne 0 ]]; then
+  echo "[verify] FAILED (inspect logs in $OUT_DIR/logs)" >&2
+  exit 1
+fi
+echo "[verify] ALL PASS -> $OUT_DIR"

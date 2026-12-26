@@ -1,0 +1,6 @@
+interface:
+  display_name: "Verify Show Me Change"
+  short_description: "Run isolated runtime verification, theme playbooks, and 20-role QA checks for show-me-change"
+  default_prompt: "Use $verify-show-me-change to run doctor, automated regression suites, theme playbook checks, and visual evidence verification with safe PID-only cleanup."
+policy:
+  allow_implicit_invocation: true
