@@ -114,9 +114,9 @@ else:
             orig_read = hub.read_local_review
             read_calls = []
 
-            def counted_read(file):
+            def counted_read(file, *, fallback_repo=None):
                 read_calls.append(file.name)
-                return orig_read(file)
+                return orig_read(file, fallback_repo=fallback_repo)
 
             hub.read_local_review = counted_read
             try:
@@ -2294,6 +2294,249 @@ else:
                     t.join(timeout=5)
         finally:
             os.environ["PATH"] = old_path
+
+
+
+def test_w9d_serve_shell_rfc1952_gzip_and_static_level6():
+    assert not hasattr(hub, "_DEFAULT_READ_LOCAL_REVIEW")
+    assert not hasattr(hub, "_read_local")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        repo = root / "alpha"
+        repo.mkdir()
+        git(repo, "init", "-qb", "main")
+        git(repo, "config", "user.name", "Test")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "remote", "add", "origin", "https://github.com/demo/alpha.git")
+        git(repo, "commit", "--allow-empty", "-qm", "base")
+
+        dangerous_title = "Gzip <!-- <script>x</script> PR 12"
+        h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+        h.pages["demo/alpha"] = {
+            "prs": [
+                {"number": 12, "state": "OPEN", "title": dangerous_title, "isDraft": False},
+                {"number": 11, "state": "MERGED", "title": "Merged 11", "isDraft": False},
+            ],
+            "updated": 1,
+        }
+        h.refresh = lambda manual=False: None
+
+        with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
+            srv.hub = h
+            t = hub.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                prefix = '<script id="hubBoot" type="application/json">'
+                for req_path, expected_active in (
+                    ("/", None),
+                    ("/r/demo/alpha/pr/12/", {"repo": "demo/alpha", "number": 12}),
+                ):
+                    with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_port}{req_path}") as r_plain:
+                        assert r_plain.headers.get("Content-Encoding") is None
+                        plain_bytes = r_plain.read()
+
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{srv.server_port}{req_path}",
+                        headers={"Accept-Encoding": "gzip"},
+                    )
+                    with urllib.request.urlopen(req) as r_gz:
+                        assert r_gz.status == 200
+                        assert r_gz.headers.get("Content-Encoding") == "gzip"
+                        assert r_gz.headers.get("Cache-Control") == "no-store"
+                        gz_bytes = r_gz.read()
+
+                    # Single-member RFC 1952 gzip stream (pre_def + boot_def + suf_def) smaller than level-1 full gzip
+                    assert gz_bytes.startswith(b"\x1f\x8b\x08")
+                    assert len(gz_bytes) < len(gzip.compress(plain_bytes, compresslevel=1, mtime=0))
+                    decompressed = gzip.decompress(gz_bytes)
+                    assert decompressed == plain_bytes
+                    html = decompressed.decode("utf-8")
+                    assert "<!--HUB_BOOT-->" not in html
+                    start = html.index(prefix) + len(prefix)
+                    end = html.index("</script>", start)
+                    boot_raw = html[start:end]
+                    assert "<" not in boot_raw
+                    boot = json.loads(boot_raw)
+                    assert boot["hub"] is True
+                    assert boot["active"] == expected_active
+                    assert boot["open"]["repositories"][0]["prs"][0]["title"] == dangerous_title
+                    assert boot["open"]["repositories"][0]["mergedCount"] == 1
+            finally:
+                srv.shutdown()
+                t.join(timeout=5)
+
+        # static_asset pre-compression uses compresslevel=6
+        review.static_asset.cache_clear()
+        raw_js, _ = review.static_asset("review-tools.js", False)
+        gz_js, _ = review.static_asset("review-tools.js", True)
+        assert gzip.decompress(gz_js) == raw_js
+        assert gz_js == gzip.compress(raw_js, compresslevel=6, mtime=0)
+
+
+def test_w9d_open_snapshot_skips_non_open_repos_and_empty_reviewed_skips_git_diff():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        def make_repo(name):
+            repo = root / name
+            repo.mkdir()
+            git(repo, "init", "-qb", "main")
+            git(repo, "config", "user.name", "Test")
+            git(repo, "config", "user.email", "t@example.invalid")
+            git(repo, "remote", "add", "origin", f"https://github.com/demo/{name}.git")
+            git(repo, "commit", "--allow-empty", "-qm", "base")
+            base = git(repo, "rev-parse", "HEAD")
+            git(repo, "switch", "-qc", "topic")
+            (repo / "a.py").write_text("x = 1\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "add a")
+            head = git(repo, "rev-parse", "HEAD")
+            return repo, base, head
+
+        r_open, b_open, h_open = make_repo("open-repo")
+        r_merged, b_merged, h_merged = make_repo("merged-only")
+        r_arch, b_arch, h_arch = make_repo("archived-repo")
+
+        def write_db(repo, slug, pr_num, base, head, reviewed_files):
+            store = repo / ".git/show-me-change"
+            store.mkdir(parents=True, exist_ok=True)
+            c = sqlite3.connect(store / f"{slug}.sqlite3")
+            c.execute("CREATE TABLE review (id INTEGER PRIMARY KEY, data TEXT)")
+            rec = {
+                "source": {"repo": str(repo), "base": None, "head": None, "title": f"PR {pr_num}", "pr": pr_num},
+                "last_pr": [base, head, f"PR {pr_num}"],
+                "items": [],
+                "comments": [],
+                "reviewed": {"files": reviewed_files},
+            }
+            c.execute("REPLACE INTO review VALUES (1, ?)", (json.dumps(rec),))
+            c.commit()
+            c.close()
+
+        # open-repo: PR 42 has reviewed file, PR 43 has empty reviewed files, PR 100..114 are historical
+        write_db(r_open, "pr-42", 42, b_open, h_open, {"a.py": h_open})
+        write_db(r_open, "pr-43", 43, b_open, h_open, {})
+        for n in range(100, 115):
+            write_db(r_open, f"pr-{n}", n, b_open, h_open, {})
+        # merged-only & archived-repo have DBs on disk that must NEVER be touched in scope=="open"
+        write_db(r_merged, "pr-1", 1, b_merged, h_merged, {"a.py": h_merged})
+        write_db(r_arch, "pr-2", 2, b_arch, h_arch, {"a.py": h_arch})
+
+        repos = {
+            "demo/open-repo": r_open,
+            "demo/merged-only": r_merged,
+            "demo/archived-repo": r_arch,
+        }
+        h = hub.Hub(repos, root / "cache", 180)
+        h.pages["demo/open-repo"] = {
+            "prs": [
+                {"number": 42, "state": "OPEN", "title": "PR 42", "repoArchived": False},
+                {"number": 43, "state": "OPEN", "title": "PR 43", "repoArchived": False},
+                {"number": 100, "state": "MERGED", "title": "PR 100", "repoArchived": False},
+                {"number": 101, "state": "CLOSED", "title": "PR 101", "repoArchived": False},
+            ],
+            "updated": 1,
+        }
+        h.pages["demo/merged-only"] = {
+            "prs": [{"number": 1, "state": "MERGED", "title": "Merged 1", "repoArchived": False}],
+            "updated": 1,
+        }
+        h.pages["demo/archived-repo"] = {
+            "prs": [{"number": 2, "state": "OPEN", "title": "Arch 2", "repoArchived": True}],
+            "updated": 1,
+        }
+
+        read_files = []
+        diff_calls = []
+        orig_read = hub.read_local_review
+        orig_diff_stats = review.diff_stats
+
+        def spy_read(file, *, fallback_repo=None):
+            read_files.append((file.parent.parent.parent.name, file.name))
+            return orig_read(file, fallback_repo=fallback_repo)
+
+        def spy_diff_stats(repo, base, head):
+            diff_calls.append(Path(repo).name)
+            return orig_diff_stats(repo, base, head)
+
+        hub.read_local_review = spy_read
+        review.diff_stats = spy_diff_stats
+        try:
+            snap = h.snapshot("open", slim=True)
+            by_name = {r["name"]: r for r in snap["repositories"]}
+
+            # Only open-repo's open PR DBs (pr-42, pr-43) were read; 0 reads for merged-only, archived-repo, or pr-100..114
+            assert sorted(read_files) == [("open-repo", "pr-42.sqlite3"), ("open-repo", "pr-43.sqlite3")], read_files
+            # Only pr-42 (with reviewed files) invoked git diff --numstat; pr-43 (empty stored_files) invoked 0 git diffs
+            assert diff_calls == ["open-repo"], diff_calls
+
+            open_entry = by_name["demo/open-repo"]
+            assert (open_entry["historyCount"], open_entry["mergedCount"], open_entry["closedCount"]) == (2, 1, 1)
+            assert set(open_entry["local"]) == {"pr-42", "pr-43"}
+            assert (open_entry["local"]["pr-42"]["reviewed_files"], open_entry["local"]["pr-42"]["total_files"]) == (1, 1)
+            assert (open_entry["local"]["pr-43"]["reviewed_files"], open_entry["local"]["pr-43"]["total_files"]) == (0, 0)
+            assert by_name["demo/merged-only"]["local"] == {}
+            assert by_name["demo/merged-only"]["mergedCount"] == 1
+            assert by_name["demo/archived-repo"]["local"] == {}
+            assert by_name["demo/archived-repo"]["historyCount"] == 1
+        finally:
+            hub.read_local_review = orig_read
+            review.diff_stats = orig_diff_stats
+
+
+def test_w9d_add_comment_reuses_diff_cache():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        repo = root / "repo"
+        repo.mkdir()
+        git(repo, "init", "-qb", "main")
+        git(repo, "config", "user.name", "Test")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "commit", "--allow-empty", "-qm", "base")
+        base = git(repo, "rev-parse", "HEAD")
+        git(repo, "switch", "-qc", "topic")
+        (repo / "a.py").write_text("x = 1\ny = 2\n")
+        git(repo, "add", ".")
+        git(repo, "commit", "-qm", "add a")
+        head = git(repo, "rev-parse", "HEAD")
+
+        rev = review.Review(str(repo), "cache-note")
+        src = {"repo": rev.repo, "base": "main", "head": "topic", "title": "Cache Note", "pr": None}
+        with rev.state(write=True, source=src, include_stats=True):
+            pass
+
+        patch = rev.cached_range_diff(base, head, "a.py")
+        line = patch.split("\n").index("+x = 1") + 1
+
+        orig_raw_range = review._raw_range_diff
+        raw_calls = []
+
+        def spy_raw_range(*args):
+            raw_calls.append(args)
+            return orig_raw_range(*args)
+
+        review._raw_range_diff = spy_raw_range
+        try:
+            with rev.state(write=True, include_stats=True) as st:
+                note = review.add_comment(
+                    rev.repo,
+                    st,
+                    {
+                        "item": "",
+                        "commit": head,
+                        "file": "a.py",
+                        "line": line,
+                        "quote": "+x = 1",
+                        "base": base,
+                        "head": head,
+                        "body": "cached range note",
+                    },
+                    review=rev,
+                )
+            assert note["source_line"] == 1 and note["side"] == "new"
+            assert raw_calls == [], raw_calls
+        finally:
+            review._raw_range_diff = orig_raw_range
 
 
 def load_tests(loader, tests, pattern):

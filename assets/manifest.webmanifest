@@ -2,12 +2,12 @@
   "id": "/",
   "name": "Show Me Change",
   "short_name": "Show Me Change",
-  "description": "多仓库 GitHub PR 与本地审阅中心",
+  "description": "Multi-repository GitHub PR review hub",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#ffffff",
-  "theme_color": "#ffffff",
+  "theme_color": "#f7f8f9",
   "icons": [
     {
       "src": "/icon-192.png",

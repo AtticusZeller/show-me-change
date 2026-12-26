@@ -18,9 +18,20 @@ printf '%s  %s\n' 0cf8b41668e2494e44bd0574fbe1850ce27d012414545879903f8ecce9d876
 tar -xf diff-8.0.4.tgz
 bun test ./*.test.ts
 cat >tools.ts <<'TS'
-export { buildDiffFileTree, getVisualFileOrder } from "./diffFileTree"
+import Diff from './package/libesm/diff/base'
+export { buildDiffFileTree, getVisualFileOrder } from './diffFileTree'
 export { isCommentSubmitKey } from './commentSubmitKey'
-export { diffWordsWithSpace } from './package/libesm/diff/word'
+const extendedWordChars = "a-zA-Z0-9_\\u{AD}\\u{C0}-\\u{D6}\\u{D8}-\\u{F6}\\u{F8}-\\u{2C6}\\u{2C8}-\\u{2D7}\\u{2DE}-\\u{2FF}\\u{1E00}-\\u{1EFF}"
+class WordsWithSpaceDiff extends Diff {
+  tokenize(value: string) {
+    const regex = new RegExp(`(\\r?\\n)|[${extendedWordChars}]+|[^\\S\\n\\r]+|[^${extendedWordChars}]`, 'ug')
+    return value.match(regex) || []
+  }
+}
+const wordsWithSpaceDiff = new WordsWithSpaceDiff()
+export function diffWordsWithSpace(oldStr: string, newStr: string, options?: Record<string, unknown>) {
+  return wordsWithSpaceDiff.diff(oldStr, newStr, options)
+}
 TS
 bun build tools.ts --target=browser --format=esm --outfile=tools.js
 {
