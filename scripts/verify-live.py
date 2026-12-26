@@ -354,9 +354,11 @@ def select_candidate_prs(base_url: str, max_prs: int) -> tuple[list[dict], dict]
             for pr in repo.get("prs") or []:
                 if pr.get("state") != "OPEN":
                     continue
+                archived = bool(pr.get("repoArchived") or repo_archived)
+                if archived:
+                    raise RuntimeError(f"Archived PR leaked into scope=open: {repo_name}#{pr.get('number')}")
                 number = int(pr["number"])
                 href = f"/r/{repo_name}/pr/{number}/"
-                archived = bool(pr.get("repoArchived") or repo_archived)
                 state_probe = http_get_probe(base_url, f"{href}api/state?prefetch=1", conn=conn)
                 md_files: list[str] = []
                 total_files = 0

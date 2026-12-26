@@ -453,9 +453,10 @@
             if (info?.pr) localByPr.set(info.pr, info)
           }
           for (const pr of repo.prs || []) {
-            if (isHistory ? pr.state === 'OPEN' : pr.state !== 'OPEN') continue
-            const loc = localByPr.get(pr.number)
             const archived = Boolean(pr.repoArchived || repo.isArchived || repo.archived)
+            const activeOpen = pr.state === 'OPEN' && !archived
+            if (isHistory ? activeOpen : !activeOpen) continue
+            const loc = localByPr.get(pr.number)
             rows.push({
               href: `/r/${repo.name}/pr/${pr.number}/`,
               repo: repo.name,
@@ -508,7 +509,7 @@
         document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)))
         const openRows = buildRows(openData, false)
         $('#openCount').textContent = openData ? String(openRows.length) : ''
-        const histTotal = (openData?.repositories || []).reduce((n, r) => n + (r.historyCount ?? (r.prs || []).filter((p) => p.state !== 'OPEN').length), 0)
+        const histTotal = (openData?.repositories || []).reduce((n, r) => n + (r.historyCount ?? (r.prs || []).filter((p) => p.state !== 'OPEN' || p.repoArchived).length), 0)
         $('#histCount').textContent = openData ? String(histTotal) : ''
 
         const failed = (openData?.repositories || []).filter((r) => r.failed).map((r) => r.name)

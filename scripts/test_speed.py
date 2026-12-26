@@ -804,8 +804,10 @@ print(Path({str(resp_file)!r}).read_text())
             git(repo, "commit", "--allow-empty", "-qm", "base")
             h = hub.Hub({"demo/old": repo}, root / "cache", 180)
             h.pages["demo/old"] = {"prs": prs2, "updated": 1}
-            slim = h.snapshot("open", slim=True)["repositories"][0]["prs"]
-            assert [p["repoArchived"] for p in slim] == [True, True]
+            assert h.snapshot("open", slim=True)["repositories"][0]["prs"] == []
+            assert h.snapshot("open", slim=True)["repositories"][0]["historyCount"] == 2
+            slim_hist = h.snapshot("history", slim=True)["repositories"][0]["prs"]
+            assert [p["repoArchived"] for p in slim_hist] == [True, True]
         finally:
             os.environ["PATH"] = old_path
 

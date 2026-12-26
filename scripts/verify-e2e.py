@@ -817,6 +817,8 @@ def run_scenario_3_archived_readonly(browser, url, out: Path, errors: dict) -> d
 
     page.goto(url)
     arch_row = page.locator('#list .row[href="/r/demo/legacy/pr/201/"]')
+    expect(arch_row).to_have_count(0)
+    page.locator('.tabs button[data-tab="history"]').click()
     expect(arch_row).to_be_visible()
     expect(arch_row.locator(".signal-archived")).to_have_text("Archived")
 

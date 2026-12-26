@@ -251,11 +251,11 @@ class Hub:
         for name in self.repos:
             page = pages.get(name, {})
             raw_prs = page.get("prs", [])
-            history_count = sum(1 for p in raw_prs if p.get("state") != "OPEN")
+            history_count = sum(1 for p in raw_prs if p.get("state") != "OPEN" or p.get("repoArchived"))
             if scope == "open":
-                prs = [p for p in raw_prs if p.get("state") == "OPEN"]
+                prs = [p for p in raw_prs if p.get("state") == "OPEN" and not p.get("repoArchived")]
             elif scope == "history":
-                prs = [p for p in raw_prs if p.get("state") != "OPEN"]
+                prs = [p for p in raw_prs if p.get("state") != "OPEN" or p.get("repoArchived")]
             else:
                 prs = raw_prs
             if slim:
@@ -394,7 +394,7 @@ def cli_list(hub, *, base_url):
         prs = []
         seen_prs = set()
         for pr in cached_prs:
-            if pr.get("state") != "OPEN":
+            if pr.get("state") != "OPEN" or pr.get("repoArchived"):
                 continue
             num = pr["number"]
             seen_prs.add(num)
@@ -422,6 +422,8 @@ def cli_list(hub, *, base_url):
             if num in seen_prs:
                 continue
             page_pr = pages_by_num.get(num)
+            if page_pr and page_pr.get("repoArchived"):
+                continue
             pr_state = (page_pr.get("state") if page_pr else None) or loc_info.get("pr_state")
             if pr_state and pr_state != "OPEN":
                 continue
