@@ -2772,7 +2772,23 @@
       function treeView(items) {
         const q = $('#q').value.trim().toLowerCase()
         const commits = data.commits.filter((c) => active(c.sha)).reverse()
-        const paths = unique(commits.flatMap((c) => c.files))
+        const paths = selected.size ? unique(commits.flatMap((c) => c.files)) : Object.keys(data.stats)
+        if (
+          !selected.size &&
+          selectedPath &&
+          !paths.includes(selectedPath) &&
+          commits.some((c) => c.files.includes(selectedPath))
+        )
+          paths.push(selectedPath)
+        for (const note of data.comments)
+          if (
+            note.file &&
+            bySha.has(note.commit) &&
+            active(note.commit) &&
+            !paths.includes(note.file) &&
+            (annotated || q)
+          )
+            paths.push(note.file)
         const matchesPath = !!q && paths.some((f) => f.toLowerCase().includes(q))
         const candidates = paths.filter((path) => {
           const linked = items.some((i) => i.files.includes(path))
@@ -2874,7 +2890,7 @@
         const range = selected.size
           ? commits.map((c) => short(c.sha)).join(' · ')
           : `${short(data.base)} … ${short(data.head)}`
-        const files = unique(commits.flatMap((c) => c.files))
+        const files = selected.size ? unique(commits.flatMap((c) => c.files)) : Object.keys(data.stats)
         $('#meta').innerHTML =
           `<span>${q || unread || annotated ? '提交范围 · ' : ''}${commits.length} 次提交 · ${files.length} 个文件 · ${unique(data.items.filter((i) => commitsOf(i).length).map((i) => i.group)).length} 个主题</span>${selected.size > 1 ? '<small>逐次合计</small>' : ''}${scopeCounts()}<code title="${range}">${selected.size > 3 ? '' : range}</code> ${pending.length ? `<span class="pill pending">${pending.length} 次提交待补说明</span>` : ''}`
         let rail = '',

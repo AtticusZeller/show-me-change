@@ -58,8 +58,12 @@ else:sys.exit(1)
             git("commit", "-qm", "base", "--allow-empty")
             base = git("rev-parse", "HEAD")
             git("switch", "-qc", "topic")
+            (repo / "old.txt").write_text("removed in next commit")
+            git("add", "old.txt")
+            git("commit", "-qm", "临时改动")
+            (repo / "old.txt").unlink()
             (repo / "doc.md").write_text(key + " 改后的全文\n")
-            git("add", ".")
+            git("add", "-A")
             git("commit", "-qm", "更新说明")
             head = git("rev-parse", "HEAD")
             pr = {
@@ -97,6 +101,26 @@ else:sys.exit(1)
                     )
                 )
                 cli(repo, "update", "items.json")
+            else:
+                cli(repo, "init", "--base", "main", "--head", "topic", "--title", "同名本地记录")
+                (repo / "local.json").write_text(
+                    json.dumps(
+                        {
+                            "head": head,
+                            "items": [
+                                {
+                                    "id": "local",
+                                    "group": "本地记录",
+                                    "section": "文档",
+                                    "text": "仅供本地阅读。",
+                                    "files": ["doc.md"],
+                                    "commits": [head],
+                                }
+                            ],
+                        }
+                    )
+                )
+                cli(repo, "update", "local.json")
         with sp.Popen(
             [
                 sys.executable,
@@ -154,13 +178,24 @@ else:sys.exit(1)
                 desktop.locator("#inbox").click()
                 expect(desktop.locator(".discussion")).to_contain_text("请补一个金额示例。")
                 desktop.get_by_role("link", name="Show Me Change").click()
+                beta = desktop.locator(".row").filter(has_text="beta 示例改动")
+                expect(beta).not_to_contain_text("个主题")
+                desktop.locator("nav [data-key=LOCAL]").click()
+                desktop.get_by_text("同名本地记录", exact=True).click()
+                expect(desktop.locator("h1")).to_have_text("同名本地记录")
+                desktop.get_by_role("link", name="Show Me Change").click()
                 desktop.get_by_text("beta 示例改动", exact=True).click()
+                expect(desktop.locator("h1")).to_have_text("beta 示例改动")
+                expect(desktop.locator(".tree-node")).to_have_count(1)
                 desktop.get_by_role("link", name="按文件").click()
                 expect(desktop.locator("pre")).to_contain_text("beta 改后的全文")
+                expect(desktop.locator(".tree-node")).to_have_count(1)
+                expect(desktop.locator("#meta")).to_contain_text("1 个文件")
                 assert (
                     not cli(root / "beta", "comments")
                     and not cli(root / "beta", "status")["reviewed"]["files"]
                 )
+                assert cli(root / "beta", "status")["title"] == "同名本地记录"
                 desktop.get_by_role("link", name="Show Me Change").click()
                 pr.update(state="MERGED", updatedAt="2026-01-02T00:00:00Z")
                 (repo / "pr.json").write_text(json.dumps(pr))

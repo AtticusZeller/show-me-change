@@ -453,14 +453,12 @@
           data = result
           all = repos
             .flatMap((r) => [
-              ...(r.prs || []).map((p) => ({
-                ...p,
-                repo: r.name,
-                topics: r.local['pr-' + p.number]?.topics,
-                notes: r.local['pr-' + p.number]?.notes,
-              })),
+              ...(r.prs || []).map((p) => {
+                const entry = Object.values(r.local).find((v) => v.pr === p.number)
+                return { ...p, repo: r.name, topics: entry?.topics, notes: entry?.notes }
+              }),
               ...Object.entries(r.local)
-                .filter(([k, v]) => !v.pr || k !== `pr-${v.pr}` || !r.prs?.some((p) => p.number === v.pr))
+                .filter(([, v]) => !v.pr || !r.prs?.some((p) => p.number === v.pr))
                 .map(([key, v]) => ({ ...v, key, repo: r.name, state: 'LOCAL' })),
             ])
             .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))

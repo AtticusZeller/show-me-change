@@ -73,7 +73,10 @@ class Hub:
         for name in repos:
             path = self.cache_path(name)
             if path.exists():
-                self.pages[name] = json.loads(path.read_text())
+                try:
+                    self.pages[name] = json.loads(path.read_text())
+                except json.JSONDecodeError:
+                    continue
 
     def cache_path(self, name):
         return self.directory / (name.replace("/", "@") + ".json")
@@ -134,7 +137,12 @@ class Hub:
         if kind == "pr" and not any(x["number"] == number for x in self.pages.get(name, {}).get("prs", [])):
             raise LookupError
         repo = self.repos[name]
-        slug = f"pr-{number}" if number else key
+        slug = key
+        if number:
+            existing = local_reviews(self.stores[name])
+            slug = next((k for k, v in existing.items() if v["pr"] == number), f"pr-{number}")
+            if slug in existing and existing[slug]["pr"] != number:
+                slug = f"github-pr-{number}"
         with self.lock:
             if (name, slug) not in self.reviews:
                 review = Review(repo, slug)
@@ -142,10 +150,17 @@ class Hub:
                     raise LookupError
                 self.reviews[name, slug] = review
             review = self.reviews[name, slug]
-        if number and not review.last_head:
+        if number:
             with review.head_lock:
                 if not review.path.exists() or not review.path.stat().st_size:
-                    source = {"repo": review.repo, "base": None, "head": None, "title": None, "pr": number}
+                    source = {
+                        "repo": review.repo,
+                        "base": None,
+                        "head": None,
+                        "title": None,
+                        "pr": number,
+                        "github": name,
+                    }
                     with review.state(write=True, source=source) as state:
                         review.last_head = state["head"]
                 elif local_reviews(self.stores[name]).get(slug, {}).get("pr") != number:

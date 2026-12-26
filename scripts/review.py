@@ -32,7 +32,16 @@ def revisions(source):
     repo = source["repo"]
     if source["pr"]:
         pr = json.loads(
-            run(repo, "gh", "pr", "view", str(source["pr"]), "--json", "baseRefOid,headRefOid,title,url")
+            run(
+                repo,
+                "gh",
+                "pr",
+                "view",
+                str(source["pr"]),
+                *(["-R", source["github"]] if source.get("github") else []),
+                "--json",
+                "baseRefOid,headRefOid,title,url",
+            )
         )
         base, head = pr["baseRefOid"], pr["headRefOid"]
         missing = [
