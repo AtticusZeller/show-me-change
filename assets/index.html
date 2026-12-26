@@ -1952,10 +1952,6 @@
         .tree-reader .patch-tools small:not(.historical, .pending) {
           display: none;
         }
-        .tree-reader .patch-tools select {
-          min-height: 32px;
-          padding: 1px 3px;
-        }
         .tree-reader .patch .reader-body {
           max-height: calc(100dvh - 223px);
           min-height: 0;
@@ -3238,9 +3234,6 @@
         .file-view .tree-reader .patch {
           margin-bottom: 0;
         }
-        .file-view .tree-reader .patch:has(.patch-tools select) {
-          --version-height: 33px;
-        }
         .file-view .tree-reader .patch:has(+ .related) {
           --related-height: 30px;
         }
@@ -3266,9 +3259,6 @@
           line-height: 30px;
           min-height: 32px;
         }
-        #panel.reading .tree-reader .patch-tools select {
-          max-width: 100%;
-        }
         .review-check {
           min-width: 44px;
           min-height: 44px;
@@ -3285,9 +3275,6 @@
         }
         .file-view .file-picker {
           min-width: 0;
-        }
-        .tree-reader .patch-tools select {
-          flex-basis: 100%;
         }
       }
       .file-modes button[aria-pressed='true'] {
@@ -3383,6 +3370,8 @@
       .patch-subject small {
         font: 11px var(--mono);
         color: var(--sub);
+        flex-shrink: 0;
+        white-space: nowrap;
       }
       .file-view .tree-reader.stacked .patch .reader-body {
         max-height: none;
@@ -3391,8 +3380,39 @@
       .file-view .tree-reader.stacked section + section .patch {
         margin-top: 8px;
       }
-      .tree-reader .patch-tools[hidden] {
+      .patch-tools[hidden] {
         display: none;
+      }
+      .patch-stack section + section .patch {
+        margin-top: 8px;
+      }
+      .meta-scope {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 7px;
+        min-height: 26px;
+        font-size: 12px;
+        color: var(--sub);
+        background: transparent;
+        border: none;
+        border-radius: 6px;
+      }
+      .meta-scope::after {
+        content: '';
+        width: 5px;
+        height: 5px;
+        border-right: 1.4px solid currentColor;
+        border-bottom: 1.4px solid currentColor;
+        transform: translateY(-1px) rotate(45deg);
+      }
+      .meta-scope:hover {
+        color: var(--ink);
+        background: var(--wash);
+      }
+      .meta-scope.active {
+        color: var(--accent);
+        background: var(--tint);
       }
       #panel[data-layout='inbox'] .inbox-head {
         padding-block: 6px;
@@ -4108,17 +4128,21 @@
       try {
         wrapLines = localStorage.getItem('smc/wrap') !== 'off'
       } catch {}
-      function diffBox(key, pairs, { net = false, stacked = false, first = true } = {}) {
-        if (!pairs.length || !patches.has(key) || patches.get(key) === false) return ''
-        const pair = patches.get(key) || lastFile.get(key)
-        const index = Math.max(
-          0,
-          pairs.findIndex(([sha, f]) => sha === pair?.[0] && f === pair?.[1]),
-        )
-        const [sha, path] = pairs[index]
-        patches.set(key, pairs[index])
-        lastFile.set(key, pairs[index])
-        const tree = key === 'tree-file' || stacked
+      function diffBox(
+        key,
+        pair,
+        {
+          net = false,
+          stacked = false,
+          first = true,
+          tree = key === 'tree-file',
+          owner = key,
+          files = null,
+          stats = null,
+          fileSha = null,
+        } = {},
+      ) {
+        const [sha, path] = pair
         const markdown = /\.(md|mdown|markdown|mkd)$/i.test(path)
         const full = tree && fullFile
         const preview = full && markdown && !preferSource
@@ -4127,30 +4151,82 @@
         const hasDraft =
           tree && [...drafts.values()].some((d) => d.body?.trim() && matchesPatch(d.source, path))
         const tag = preview ? 'div' : 'pre'
-        const options = pairs
-          .map(
-            ([s, f], i) =>
-              `<option value="${i}" ${i === index ? 'selected' : ''}>${short(s)} · ${esc(f)}</option>`,
-          )
-          .join('')
+        const fileIndex = files ? Math.max(0, files.indexOf(path)) : 0
         const label =
-          !tree && pairs.length > 1
-            ? `<select aria-label="选择提交与文件" title="${esc(path)}" data-pairs="${esc(JSON.stringify(pairs))}">${options}</select>`
+          !tree && files && files.length > 1
+            ? `<select aria-label="切换文件" title="${esc(path)}" data-owner="${esc(owner)}" data-files="${esc(JSON.stringify(files))}">${files
+                .map((f, i) => `<option value="${i}" ${i === fileIndex ? 'selected' : ''}>${esc(f)}</option>`)
+                .join('')}</select>`
             : `<span class="file-name" title="${esc(path)}">${esc(path)}</span>`
         const modes = `<div class="file-modes"><button data-action="diff-mode" ${pressed(!full)} aria-label="差异">差异${noteCount ? ' · ' + noteCount : hasDraft ? ' · 草稿' : ''}</button>${markdown ? `<button data-action="preview-mode" ${pressed(preview)}>预览</button>` : ''}<button data-action="full-mode" ${pressed(mode === 'full')}>原文</button></div>`
         const tools = tree
           ? modes
           : `<button class="quiet" data-action="read-file">${markdown ? '预览' : '全文'}</button>`
-        const stats = tree ? '' : lineCounts([bySha.get(sha).stats[path]])
+        const countMarkup = tree ? '' : (stats ?? lineCounts([bySha.get(sha).stats[path]]))
         const wrap =
           preview || tree
             ? ''
             : `<button class="quiet icon-btn" data-action="wrap" title="自动换行" aria-label="自动换行" ${pressed(wrapLines)}>${wrapIcon}</button>`
         return `<div class="patch ${wrapLines ? '' : 'nowrap'}" data-commit="${sha}" data-path="${esc(path)}" data-mode="${mode}" ${net ? `data-base="${data.base}" data-head="${data.head}"` : ''}>
           <div class="row patch-tools" ${first ? '' : 'hidden'}>
-            ${label}${stats}${tools}${fileButton(path, stacked ? data.versions.files[path] : sha)}${wrap}
-            ${tree ? '' : `<button data-action="hide" class="quiet icon-btn" title="收起源码" aria-label="收起源码">${collapse}</button>`}
+            ${label}${countMarkup}${tools}${fileButton(path, fileSha ?? (stacked ? data.versions.files[path] : sha))}${wrap}
+            ${tree ? '' : `<button data-action="hide" data-owner="${esc(owner)}" class="quiet icon-btn" title="收起源码" aria-label="收起源码">${collapse}</button>`}
           </div>${stacked ? `<div class="patch-subject"><small>${short(sha)}</small> ${esc(bySha.get(sha).subject)}</div>` : ''}<${tag} class="reader-body${preview ? ' markdown' : ''}" tabindex="0" ${full ? 'role="region"' : ''} aria-label="${preview ? '文档预览' : full ? '改后全文' : '源码差异'}"><i class="loading">正在载入…</i></${tag}></div>`
+      }
+      function renderFileDiff(key, pairs, { allowSelect = false, fixedCommit = '' } = {}) {
+        if (!pairs.length || !patches.has(key) || patches.get(key) === false) return ''
+        const files = unique(pairs.map(([, f]) => f))
+        const saved = patches.get(key) || lastFile.get(key)
+        const savedPath = Array.isArray(saved) ? saved[1] : saved
+        const path = files.includes(savedPath) ? savedPath : files[0]
+        const selectable = allowSelect ? files : null
+        if (fixedCommit) {
+          const pair = [fixedCommit, path]
+          patches.set(key, pair)
+          lastFile.set(key, pair)
+          return diffBox(key, pair, { files: selectable })
+        }
+        if (!selected.size && Object.hasOwn(data.stats, path)) {
+          const touches = data.commits.filter((c) => c.files.includes(path))
+          const sha = touches.length === 1 ? touches[0].sha : data.versions.files[path]
+          const net = touches.length > 1
+          const pair = [sha, path]
+          patches.set(key, pair)
+          lastFile.set(key, pair)
+          return diffBox(key, pair, {
+            net,
+            files: selectable,
+            stats: scopeCounts(path),
+            fileSha: data.versions.files[path],
+          })
+        }
+        const order = new Map(data.commits.map((c, i) => [c.sha, i]))
+        const shas = unique(pairs.filter(([, f]) => f === path).map(([s]) => s)).sort(
+          (a, b) => order.get(a) - order.get(b),
+        )
+        const latestPair = [shas.at(-1), path]
+        patches.set(key, latestPair)
+        lastFile.set(key, latestPair)
+        if (shas.length === 1) {
+          return diffBox(key, latestPair, {
+            files: selectable,
+            stats: scopeCounts(path),
+            fileSha: data.versions.files[path],
+          })
+        }
+        return `<div class="patch-stack">${shas
+          .map((sha, i) => {
+            const part = `${key}-part-${sha}`
+            return `<section data-key="${part}">${diffBox(part, [sha, path], {
+              stacked: true,
+              first: i === 0,
+              owner: key,
+              files: selectable,
+              stats: scopeCounts(path),
+              fileSha: data.versions.files[path],
+            })}</section>`
+          })
+          .join('')}</div>`
       }
       function toggleWrapping() {
         wrapLines = !wrapLines
@@ -4506,20 +4582,14 @@
       }
       function fileList(key, pairs, commit = null) {
         const names = unique(pairs.map(([, file]) => file))
-        const latest = new Map()
-        const order = new Map(data.commits.map((c, i) => [c.sha, i]))
-        for (const [sha, path] of pairs) {
-          if (!latest.has(path) || order.get(sha) > order.get(latest.get(path).sha))
-            latest.set(path, bySha.get(sha))
-        }
         if (!names.length) return ''
         const grouped = names
           .map(
             (f) =>
-              `<div class="file-row"><button class="path" data-action="file" data-pair="${esc(JSON.stringify([latest.get(f).sha, f]))}">${esc(f)}</button>${commit ? lineCounts([commit.stats[f]]) : scopeCounts(f)}${fileButton(f, latest.get(f).sha)}</div>`,
+              `<div class="file-row"><button class="path" data-action="file" data-file="${esc(f)}"${commit ? ` data-commit="${commit.sha}"` : ''}>${esc(f)}</button>${commit ? lineCounts([commit.stats[f]]) : scopeCounts(f)}${fileButton(f, commit ? commit.sha : data.versions.files[f])}</div>`,
           )
           .join('')
-        return `<div class="files" data-key="${key}"><details data-files ${filesOpen.has(key) ? 'open' : ''}><summary>涉及 ${names.length} 个文件</summary>${grouped}</details>${diffBox(key, pairs)}</div>`
+        return `<div class="files" data-key="${key}"><details data-files ${filesOpen.has(key) ? 'open' : ''}><summary>涉及 ${names.length} 个文件</summary>${grouped}</details>${renderFileDiff(key, pairs, { fixedCommit: commit?.sha || '' })}</div>`
       }
       function storeDraft(key, draft) {
         if (draft) drafts.set(key, draft)
@@ -4833,13 +4903,15 @@
           const text = element?.closest('.entry .text, .patch pre > span > b')
           if (!text || text.closest('[data-mode=full],.markdown')) return
           const entry = text.closest('.entry')
-          const item = entry ? data.items[Number(entry.querySelector('[data-read]').dataset.read) - 1] : null
+          const entryItem = entry ? data.items[Number(entry.querySelector('[data-read]').dataset.read) - 1] : null
           const box = text.closest('.patch')
           const commit =
             box?.dataset.commit ||
             entry.dataset.commit ||
             entry.querySelector('.patch')?.dataset.commit ||
-            commitsOf(item).at(-1)
+            commitsOf(entryItem).at(-1)
+          const item =
+            entryItem && (!box?.dataset.base || entryItem.commits.includes(commit)) ? entryItem : null
           const quote = sel.toString().trim()
           selectedText = { context: { item: item?.id || '', commit, quote }, target: text.closest('.bodyline') }
           if (box) {
@@ -4943,7 +5015,7 @@
               <label class="review-check" title="标记已读"><input type="checkbox" data-read="${n}" aria-label="第 ${n} 条已读" ${check(isRead(item))}></label>
             </div>
           </div>
-    <div class="quote-drafts">${quoteDrafts(item, shas)}</div>${diffBox(key, pairs)}${thread(key, item.id, shas, notes)}</div>`
+    <div class="quote-drafts">${quoteDrafts(item, shas)}</div>${renderFileDiff(key, pairs, { allowSelect: true, fixedCommit: sha })}${thread(key, item.id, shas, notes)}</div>`
       }
       function outline(items) {
         const groups = unique(data.items.map((i) => i.group))
@@ -5079,10 +5151,10 @@
               .map((pair, i) => {
                 const part = 'part-' + pair[0]
                 patches.set(part, pair)
-                return `<section data-key="${part}">${diffBox(part, [pair], { stacked: true, first: i === 0 })}</section>`
+                return `<section data-key="${part}">${diffBox(part, pair, { tree: true, stacked: true, first: i === 0 })}</section>`
               })
               .join('')
-          : diffBox(key, [latest], { net })
+          : diffBox(key, latest, { tree: true, net })
         const related = items.filter((i) => i.files.includes(path))
         const description = related
           .map((i) => `<li value="${itemIndex(i)}" data-related="${itemIndex(i)}">${prose(i.text)}</li>`)
@@ -5200,7 +5272,11 @@
         const commits = data.commits.filter((c) => active(c.sha))
         const covered = new Set(data.items.flatMap((i) => i.commits))
         const files = selected.size ? unique(commits.flatMap((c) => c.files)) : Object.keys(data.stats)
-        $('#meta').innerHTML = `<span>${files.length} 个文件</span>${scopeCounts()}`
+        const scopeBtn =
+          data.commits.length > 1 || selected.size
+            ? `<button type="button" class="meta-scope${selected.size ? ' active' : ''}" data-action="edit-scope" aria-label="筛选提交范围">${selected.size ? `已选 ${commits.length}/${data.commits.length} 次提交` : `${data.commits.length} 次提交`}</button>`
+            : ''
+        $('#meta').innerHTML = `<span>${files.length} 个文件</span>${scopeCounts()}${scopeBtn}`
         let rail = '',
           html = ''
         if (showNotes) {
@@ -5342,7 +5418,7 @@
         draw()
       }
       function handleAction(button) {
-        const key = button.closest('[data-key]')?.dataset.key
+        const key = button.dataset.owner || button.closest('[data-key]')?.dataset.key
         if (
           ['prev-file', 'next-file', 'open-path', 'full-mode', 'diff-mode', 'preview-mode'].includes(
             button.dataset.action,
@@ -5352,10 +5428,14 @@
         switch (button.dataset.action) {
           case 'read-file': {
             beginNavigation()
-            const { commit, path } = button.closest('.patch').dataset
+            const box = button.closest('.patch')
+            const { commit, path } = box.dataset
             view = 'split'
             selectedPath = path
-            pinned = commit !== data.versions.files[path] ? commit : null
+            pinned =
+              box.dataset.base || box.closest('.patch-stack') || commit === data.versions.files[path]
+                ? null
+                : commit
             treeMode = fullFile = true
             preferSource = treeOpen = unread = annotated = showNotes = false
             refreshFilter()
@@ -5502,7 +5582,7 @@
             else patches.set(key, null)
             break
           case 'file':
-            patches.set(key, JSON.parse(button.dataset.pair))
+            patches.set(key, [button.dataset.commit || null, button.dataset.file])
             filesOpen.delete(key)
             break
           case 'restore-quote': {
@@ -5625,7 +5705,13 @@
           case 'line': {
             const box = button.closest('.patch'),
               entry = box.closest('.entry')
-            const item = entry ? data.items[Number(entry.querySelector('[data-read]').dataset.read) - 1].id : ''
+            const entryItem = entry
+              ? data.items[Number(entry.querySelector('[data-read]').dataset.read) - 1]
+              : null
+            const item =
+              entryItem && (!box.dataset.base || entryItem.commits.includes(box.dataset.commit))
+                ? entryItem.id
+                : ''
             const n = Number(button.dataset.line),
               side = button.parentElement.classList.contains('del') ? 'deletions' : 'additions'
             const selected = box.contains(getSelection().anchorNode) ? snapshotDiffSelection(box) : null
@@ -5721,7 +5807,7 @@
         }
         redrawAt(button)
         if (['file', 'pick', 'diff'].includes(button.dataset.action)) {
-          const box = button.dataset.action === 'pick' ? $('.split .patch') : $(`[data-key="${key}"] > .patch`)
+          const box = button.dataset.action === 'pick' ? $('.split .patch') : $(`[data-key="${key}"] .patch`)
           const bar = box?.querySelector('.row')
           if (
             bar &&
@@ -5816,9 +5902,9 @@
           else if (unread) resumeUnread(t)
           else updateProgress()
         }
-        if (t.dataset.pairs) {
-          const key = t.closest('[data-key]').dataset.key
-          patches.set(key, JSON.parse(t.dataset.pairs)[Number(t.value)])
+        if (t.dataset.files) {
+          const key = t.dataset.owner || t.closest('[data-key]').dataset.key
+          patches.set(key, [null, JSON.parse(t.dataset.files)[Number(t.value)]])
           redrawAt(t)
         }
       })
