@@ -9,6 +9,7 @@ import sqlite3
 import subprocess as sp
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from hashlib import sha256
 from http.client import HTTPConnection
 from pathlib import Path
@@ -91,6 +92,8 @@ with TemporaryDirectory() as tmp:
     state = json.loads(run(*cli, '--repo', sibling, 'status'))
     assert (state['review'], state['title'], state['base'], state['head']) == ('test-1', 'Example', base, first)
     assert state['commits'][0]['files'] == [file, 'other']
+    assert state['commits'][0]['author'] == 'Test'
+    assert datetime.fromisoformat(state['commits'][0]['date']).tzinfo is not None
     expected_stats = {
         file: {'additions': 1, 'deletions': 0, 'binary': False},
         'other': {'additions': 1, 'deletions': 0, 'binary': False},
@@ -280,6 +283,7 @@ print(result)
     assert legacy['reviewed'] == {'items': {}, 'files': {}}
     assert legacy['stats'] == expected_stats and legacy['commits'][0]['stats'] == expected_stats
     assert legacy['commits'][1]['files'] == [] and legacy['commits'][1]['stats'] == {}
+    assert all(c['author'] == 'Test' and datetime.fromisoformat(c['date']).tzinfo is not None for c in legacy['commits'])
     assert 'auto_reviewed' not in legacy
     assert legacy['comments'][1].items() >= dict(legacy_line, source_line=1, source_end=1, side='new').items()
     git('switch', '-qc', 'legacy-update')

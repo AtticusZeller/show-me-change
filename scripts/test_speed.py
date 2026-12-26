@@ -14,6 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -585,7 +586,7 @@ else:
             assert prs[0]["slug"] == "pr-42"
             assert (prs[0]["reviewed_files"], prs[0]["total_files"]) == (1, 1)
 
-            # 4. SSR <!--BOOT--> escapes '<' to '\u003c' so neither '</script>' nor '<!-- <script>' appears raw
+            # 4. Unified shell SSR escapes '<' to '\u003c' so neither '</script>' nor '<!-- <script>' appears raw
             with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
                 srv.hub = h
                 srv.next_sync = 9999999999
@@ -593,17 +594,30 @@ else:
                 t = hub.Thread(target=srv.serve_forever, daemon=True)
                 t.start()
                 try:
-                    with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_port}/") as resp:
-                        html = resp.read().decode("utf-8")
-                    prefix = '<script id="boot" type="application/json">'
-                    start = html.index(prefix) + len(prefix)
-                    end = html.index("</script>", start)
-                    boot_raw = html[start:end]
-                    assert "<" not in boot_raw, boot_raw
-                    assert r"\u003c!-- \u003cscript>alert(1)\u003c/script>" in boot_raw, boot_raw
-                    boot_data = json.loads(boot_raw)
-                    assert boot_data["repositories"][0]["prs"][0]["title"] == dangerous_title
-                    assert "repo" not in boot_data["repositories"][0]["local"]["pr-42"]
+                    prefix = '<script id="hubBoot" type="application/json">'
+                    for req_path, expected_active in (
+                        ("/", None),
+                        ("/r/demo/alpha/pr/42/", {"repo": "demo/alpha", "number": 42}),
+                    ):
+                        with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_port}{req_path}") as resp:
+                            assert resp.status == 200
+                            assert resp.headers.get("Content-Type") == "text/html; charset=utf-8"
+                            assert resp.headers.get("Cache-Control") == "no-store"
+                            html = resp.read().decode("utf-8")
+                        start = html.index(prefix) + len(prefix)
+                        end = html.index("</script>", start)
+                        boot_raw = html[start:end]
+                        assert "<" not in boot_raw, boot_raw
+                        assert r"\u003c!-- \u003cscript>alert(1)\u003c/script>" in boot_raw, boot_raw
+                        boot_data = json.loads(boot_raw)
+                        assert boot_data["hub"] is True
+                        assert boot_data["active"] == expected_active
+                        repo_entry = boot_data["open"]["repositories"][0]
+                        assert repo_entry["prs"][0]["title"] == dangerous_title
+                        assert repo_entry["historyCount"] == 1
+                        assert repo_entry["mergedCount"] == 1
+                        assert repo_entry["closedCount"] == 0
+                        assert "repo" not in repo_entry["local"]["pr-42"]
                 finally:
                     srv.shutdown()
                     t.join(timeout=5)
@@ -1954,6 +1968,154 @@ else:
                     "deleted": [],
                     "updated": 2,
                 }, res
+        finally:
+            os.environ["PATH"] = old_path
+
+
+def test_unified_shell_ssr_counts_nonblocking_and_commit_author_date():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        gh_log = root / "gh.log"
+        gh = root / "gh"
+        gh.write_text(
+            f"""#!/usr/bin/env python3
+import sys
+from pathlib import Path
+with open({str(gh_log)!r}, "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+if sys.argv[1:3] == ["pr", "view"]:
+    print(Path("pr.json").read_text())
+else:
+    sys.exit(1)
+"""
+        )
+        gh.chmod(0o755)
+        old_path = os.environ["PATH"]
+        os.environ["PATH"] = f"{root}:{old_path}"
+        try:
+            repo = root / "alpha"
+            repo.mkdir()
+            git(repo, "init", "-qb", "main")
+            git(repo, "config", "user.name", "Alice Author")
+            git(repo, "config", "user.email", "alice@example.invalid")
+            git(repo, "remote", "add", "origin", "https://github.com/demo/alpha.git")
+            git(repo, "commit", "--allow-empty", "-qm", "base")
+            base = git(repo, "rev-parse", "HEAD")
+
+            git(repo, "switch", "-qc", "topic")
+            (repo / "a.py").write_text("x = 1\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "commit one")
+            c1 = git(repo, "rev-parse", "HEAD")
+
+            git(repo, "config", "user.name", "Bob Reviewer")
+            (repo / "b.py").write_text("y = 2\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "commit two")
+            head = git(repo, "rev-parse", "HEAD")
+
+            dangerous_title = "Shell <!-- <script>x</script> PR 12"
+            pr12 = {
+                "number": 12,
+                "baseRefOid": base,
+                "headRefOid": head,
+                "title": dangerous_title,
+                "url": "https://github.com/demo/alpha/pull/12",
+                "body": "desc",
+                "state": "OPEN",
+                "isDraft": False,
+                "author": {"login": "alice"},
+                "updatedAt": "2026-01-01T00:00:00Z",
+            }
+            (repo / "pr.json").write_text(json.dumps(pr12))
+
+            h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+            h.pages["demo/alpha"] = {
+                "prs": [
+                    {"number": 12, "state": "OPEN", "title": dangerous_title, "isDraft": False},
+                    {"number": 11, "state": "MERGED", "title": "Merged 11", "isDraft": False},
+                    {"number": 10, "state": "MERGED", "title": "Merged 10", "isDraft": False},
+                    {"number": 9, "state": "CLOSED", "title": "Closed 9", "isDraft": False},
+                ],
+                "updated": 1,
+            }
+            refresh_calls = []
+            h.refresh = lambda manual=False: refresh_calls.append(manual)
+
+            snap_open = h.snapshot("open", slim=True)["repositories"][0]
+            assert (snap_open["historyCount"], snap_open["mergedCount"], snap_open["closedCount"]) == (3, 2, 1)
+            snap_hist = h.snapshot("history", slim=True)["repositories"][0]
+            assert (snap_hist["historyCount"], snap_hist["mergedCount"], snap_hist["closedCount"]) == (3, 2, 1)
+            assert [p["number"] for p in snap_hist["prs"]] == [11, 10, 9]
+
+            prefix = '<script id="hubBoot" type="application/json">'
+
+            def fetch_boot(port, path):
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}") as resp:
+                    assert resp.status == 200
+                    assert resp.headers.get("Content-Type") == "text/html; charset=utf-8"
+                    assert resp.headers.get("Cache-Control") == "no-store"
+                    html = resp.read().decode("utf-8")
+                start = html.index(prefix) + len(prefix)
+                end = html.index("</script>", start)
+                raw = html[start:end]
+                assert "<" not in raw, raw
+                assert r"\u003c!-- \u003cscript>x\u003c/script>" in raw, raw
+                return html, json.loads(raw)
+
+            with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
+                srv.hub = h
+                t = hub.Thread(target=srv.serve_forever, daemon=True)
+                t.start()
+                try:
+                    # 1. Default assets/index.html injection (before </head>) on / and /r/demo/alpha/pr/12/
+                    html_root, boot_root = fetch_boot(srv.server_port, "/")
+                    assert boot_root["hub"] is True and boot_root["active"] is None
+                    assert boot_root["open"]["scope"] == "open"
+                    assert boot_root["open"]["repositories"][0]["mergedCount"] == 2
+                    assert boot_root["open"]["repositories"][0]["closedCount"] == 1
+                    assert f"{prefix}" in html_root and "</head>" in html_root
+
+                    html_pr, boot_pr = fetch_boot(srv.server_port, "/r/demo/alpha/pr/12/")
+                    assert html_root.split(prefix, 1)[0] == html_pr.split(prefix, 1)[0]
+                    assert boot_pr["hub"] is True
+                    assert boot_pr["active"] == {"repo": "demo/alpha", "number": 12}
+                    assert boot_pr["open"]["repositories"][0]["prs"][0]["title"] == dangerous_title
+                    assert len(refresh_calls) == 2 and all(c is False for c in refresh_calls)
+                    # Page GET must not invoke gh pr view
+                    assert not gh_log.exists() or gh_log.read_text() == ""
+
+                    # 2. Placeholder <!--HUB_BOOT--> replacement path
+                    fake_assets = root / "assets_placeholder"
+                    fake_assets.mkdir()
+                    (fake_assets / "index.html").write_text(
+                        "<!doctype html><html><head><title>T</title><!--HUB_BOOT--></head><body></body></html>",
+                        encoding="utf-8",
+                    )
+                    orig_assets = hub.ASSETS
+                    hub.ASSETS = fake_assets
+                    try:
+                        html_ph, boot_ph = fetch_boot(srv.server_port, "/r/demo/alpha/pr/12/")
+                        assert "<!--HUB_BOOT-->" not in html_ph
+                        assert boot_ph["hub"] is True and boot_ph["active"] == {"repo": "demo/alpha", "number": 12}
+                    finally:
+                        hub.ASSETS = orig_assets
+
+                    # 3. /api/state returns commits with non-empty author & valid ISO-8601 date
+                    with urllib.request.urlopen(
+                        f"http://127.0.0.1:{srv.server_port}/r/demo/alpha/pr/12/api/state"
+                    ) as resp:
+                        st = json.loads(resp.read())
+                    assert [c["sha"] for c in st["commits"]] == [c1, head]
+                    assert [c["author"] for c in st["commits"]] == ["Alice Author", "Bob Reviewer"]
+                    for c in st["commits"]:
+                        assert isinstance(c["author"], str) and c["author"]
+                        assert isinstance(c["date"], str) and c["date"]
+                        parsed_dt = datetime.fromisoformat(c["date"])
+                        assert parsed_dt.tzinfo is not None, c["date"]
+                finally:
+                    srv.shutdown()
+                    t.join(timeout=5)
         finally:
             os.environ["PATH"] = old_path
 

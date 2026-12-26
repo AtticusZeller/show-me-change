@@ -251,6 +251,8 @@ class Hub:
         for name in self.repos:
             page = pages.get(name, {})
             raw_prs = page.get("prs", [])
+            merged_count = sum(1 for p in raw_prs if p.get("state") == "MERGED")
+            closed_count = sum(1 for p in raw_prs if p.get("state") == "CLOSED")
             history_count = sum(1 for p in raw_prs if p.get("state") != "OPEN" or p.get("repoArchived"))
             if scope == "open":
                 prs = [p for p in raw_prs if p.get("state") == "OPEN" and not p.get("repoArchived")]
@@ -279,6 +281,8 @@ class Hub:
                 "local": local,
                 "prs": prs,
                 "historyCount": history_count,
+                "mergedCount": merged_count,
+                "closedCount": closed_count,
             }
             if "updated" in page:
                 entry["updated"] = page["updated"]
@@ -480,16 +484,28 @@ def cli_list(hub, *, base_url):
 
 
 class Dashboard(Handler):
+    def _serve_shell(self, hub, active=None):
+        html = (ASSETS / "index.html").read_text(encoding="utf-8")
+        boot_obj = {
+            "hub": True,
+            "open": hub.snapshot("open", slim=True),
+            "active": active,
+        }
+        boot = json.dumps(boot_obj, separators=(",", ":")).replace("<", "\\u003c")
+        tag = f'<script id="hubBoot" type="application/json">{boot}</script>'
+        if "<!--HUB_BOOT-->" in html:
+            html = html.replace("<!--HUB_BOOT-->", tag, 1)
+        elif "</head>" in html:
+            html = html.replace("</head>", tag + "</head>", 1)
+        else:
+            html = tag + html
+        return self.respond(html.encode("utf-8"), 200, "text/html; charset=utf-8", etag=False)
+
     def dispatch(self, path, query):
         hub = self.server.hub
         if path == "/" and self.command == "GET":
             hub.refresh()
-            html = (ASSETS / "hub.html").read_text(encoding="utf-8")
-            if "<!--BOOT-->" in html:
-                boot = json.dumps(hub.snapshot("open", slim=True), separators=(",", ":")).replace("<", "\\u003c")
-                html = html.replace("<!--BOOT-->", f'<script id="boot" type="application/json">{boot}</script>', 1)
-                return self.respond(html.encode("utf-8"), 200, "text/html; charset=utf-8", etag=False)
-            return self.asset("hub.html")
+            return self._serve_shell(hub, active=None)
         if path == "/manifest.webmanifest" and self.command == "GET":
             return self.asset("manifest.webmanifest", "application/manifest+json")
         if path == "/api/pulls" and self.command == "GET":
@@ -533,7 +549,8 @@ class Dashboard(Handler):
                 return self.send_error(404, "Repository not found")
             if not PR_KEY_RE.fullmatch(key):
                 return self.send_error(404, "Review not found")
-            return self.asset("index.html")
+            hub.refresh()
+            return self._serve_shell(hub, active={"repo": name, "number": int(key)})
         if tail == "/api/state" and self.command == "GET" and parse_qs(query).get("prefetch") == ["1"]:
             if name not in hub.repos:
                 return self.send_error(404, "Repository not found")
