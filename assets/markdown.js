@@ -9,7 +9,7 @@ const slug = (text) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}_\s-]/gu, '')
     .replace(/\s+/g, '-')
-export function render(body, source) {
+export function render(body, source, currentPath = '') {
   const front = source.match(/^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/)
   const metadata = front && /^[\w.-]+:(?:\s|$)/m.test(front[1])
   body.innerHTML = parser.render(metadata ? source.slice(front[0].length) : source)
@@ -41,7 +41,7 @@ export function render(body, source) {
         } catch {}
         const heading = headings.get(key.toLowerCase()) || headings.get(slug(key))
         if (heading)
-          body.scrollTop += heading.getBoundingClientRect().top - body.getBoundingClientRect().top - 12
+          heading.scrollIntoView({ behavior: 'smooth', block: 'start' })
       }
     } else if (/^https?:\/\//i.test(href)) {
       anchor.target = '_blank'
@@ -54,7 +54,8 @@ export function render(body, source) {
         anchor.title = href
       }
       if (!/^(?:[a-z]+:|\/\/)/i.test(href)) {
-        const file = body.closest('.patch').dataset.path
+        const file = currentPath || body.dataset.path || body.closest('[data-path]')?.dataset.path || ''
+        if (!file) continue
         const base = new URL(file.split('/').map(encodeURIComponent).join('/'), location.origin)
         let path
         try {
@@ -62,12 +63,13 @@ export function render(body, source) {
         } catch {
           continue
         }
-        if ([...document.querySelectorAll('.tree-node')].some((node) => node.dataset.path === path)) {
+        const findNode = () =>
+          [...document.querySelectorAll('.tree-file[data-open-file]')].find((n) => n.dataset.openFile === path)
+        if (findNode()) {
           anchor.href = '#'
           anchor.onclick = (event) => {
             event.preventDefault()
-            const node = [...document.querySelectorAll('.tree-node')].find((n) => n.dataset.path === path)
-            node?.click()
+            findNode()?.click()
           }
         }
       }

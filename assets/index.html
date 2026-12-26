@@ -1293,7 +1293,7 @@
           if (ac.signal.aborted || path !== selectedFile) return
           if (fullMode && isMd(path) && res.content) {
             container.innerHTML = '<div class="md-body" id="mdBody"></div>'
-            md.render($('#mdBody'), res.content)
+            md.render($('#mdBody'), res.content, path)
           } else if (fullMode) {
             container.innerHTML = `<div class="raw-body">${renderRawHtml(res)}</div>`
           } else {
