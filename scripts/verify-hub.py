@@ -151,6 +151,7 @@ else:sys.exit(1)
                 # Trigger sync wait
                 desktop.locator("#syncBtn").click()
                 expect(desktop.locator("#list .row")).to_have_count(3)
+                expect(desktop.locator("#syncBtn")).not_to_have_class("spin")
                 assert desktop.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
                 # Verify SSR boot inline & ETag 304 on /api/pulls?scope=open

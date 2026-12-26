@@ -532,27 +532,19 @@
         border-top: 1px solid var(--hairline);
       }
       .topic-item:first-child { border-top: none; padding-top: 2px; }
-      .item-row { display: flex; align-items: flex-start; gap: 10px; }
-      .item-text { flex: 1; font-size: 14px; line-height: 1.68; color: #1f2937; }
-      .item-text code { font: 0.88em var(--mono); background: var(--subtle); padding: 1px 5px; border-radius: 4px; }
-      .item-note-btn {
-        border: none;
-        background: transparent;
-        color: var(--faint);
-        padding: 3px 6px;
-        border-radius: 6px;
-        display: inline-flex;
-        align-items: center;
-        gap: 3px;
-        font-size: 12px;
-        flex-shrink: 0;
-        opacity: 0.55;
-        transition: opacity 0.12s, background 0.12s, color 0.12s;
+      .item-row {
+        display: block;
+        width: 100%;
+        padding: 6px 9px;
+        margin: -2px -9px;
+        border-radius: 7px;
+        cursor: pointer;
+        transition: background 0.12s;
       }
-      .topic-item:hover .item-note-btn, .item-note-btn.has { opacity: 1; }
-      .item-note-btn:hover { background: var(--subtle); color: var(--ink); }
-      .item-note-btn.has { color: var(--accent); }
-      .item-note-btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.9; }
+      .item-row:hover { background: var(--hover); }
+      .item-text { font-size: 14px; line-height: 1.68; color: #1f2937; }
+      .item-text code { font: 0.88em var(--mono); background: var(--subtle); padding: 1px 5px; border-radius: 4px; }
+      .dline[data-line] { cursor: pointer; }
       .topic-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--hairline); }
       .file-chip {
         display: inline-flex;
@@ -1096,8 +1088,12 @@
       }
 
       function openComposer(anchorEl, context, { bare = false, placeholder = '写下批注或反馈…' } = {}) {
-        closeComposer()
         const key = JSON.stringify([context.reply || '', context.item || '', context.file || '', context.line || ''])
+        if (activeComposer && activeComposer.key === key) {
+          closeComposer()
+          return
+        }
+        closeComposer()
         const el = document.createElement('form')
         el.className = 'composer' + (bare ? ' bare' : '')
         el.innerHTML = `<textarea required maxlength="8000" placeholder="${esc(placeholder)}" aria-label="批注内容"></textarea>
@@ -1376,12 +1372,8 @@
               .map((item) => {
                 const notes = data.comments.filter((c) => !c.resolved && c.item === item.id && !c.file)
                 return `<li class="topic-item" data-item-id="${esc(item.id)}">
-                  <div class="item-row">
+                  <div class="item-row" role="button" tabindex="0" data-comment-item="${esc(item.id)}" aria-label="点击批注：${esc(item.text)}" title="点击添加批注">
                     <div class="item-text">${prose(item.text)}</div>
-                    <button type="button" class="item-note-btn${notes.length ? ' has' : ''}" data-comment-item="${esc(item.id)}" aria-label="批注这条说明" title="批注">
-                      <svg viewBox="0 0 24 24"><path d="M21 11a8.5 8.5 0 0 1-9 8.5c-1.4 0-2.8-.2-4-.8L3 20l1.4-4.5A8 8 0 0 1 3 11a8.5 8.5 0 0 1 18 0Z"/></svg>
-                      ${notes.length || ''}
-                    </button>
                   </div>
                   ${notes.map((c) => renderThreadCard(c)).join('')}
                 </li>`
@@ -1658,10 +1650,14 @@
           return
         }
 
-        // Line comment click
-        const lbtn = t.closest('[data-line-btn]')
-        if (lbtn) {
-          const row = lbtn.closest('.dline')
+        // Line comment click (click line number or the diff line itself when not selecting text)
+        const drow = t.closest('[data-line-btn]')
+          ? t.closest('.dline')
+          : !t.closest('button,a,.inline-thread,.composer') && (!getSelection()?.toString())
+            ? t.closest('.dline[data-line]')
+            : null
+        if (drow) {
+          const row = drow
           const line = Number(row.dataset.line)
           const sha = selectedCommit || data.versions.files[selectedFile] || data.head
           const ctx = {
@@ -1677,8 +1673,8 @@
           return
         }
 
-        // Outline item comment click
-        const itemBtn = t.closest('[data-comment-item]')
+        // Outline item comment click (click text block directly when not dragging selection)
+        const itemBtn = !getSelection()?.toString() ? t.closest('[data-comment-item]') : null
         if (itemBtn) {
           const id = itemBtn.dataset.commentItem
           const item = data.items.find((i) => i.id === id)
