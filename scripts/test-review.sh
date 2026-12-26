@@ -107,6 +107,8 @@ with TemporaryDirectory() as tmp:
     gh.write_text("""#!/usr/bin/env python3
 import json, subprocess, sys
 from pathlib import Path
+if sys.argv[1:3] != ['pr', 'view']:
+    sys.exit(1)
 pr, hook = Path('../pr.json'), Path('../hook.json')
 with Path('../calls').open('a') as log:
     print(sys.argv[3], file=log)
@@ -1230,6 +1232,8 @@ print(result)
         'mergeable': 'MERGEABLE',
         'mergeStateStatus': 'CLEAN',
         'reviewDecision': 'REVIEW_REQUIRED',
+        'isArchived': False,
+        'viewerPermission': None,
     }
     assert json.loads(run(sys.executable, script, '--pr', '42', 'status', '--summary'))['review'] == 'github-pr-42'
     run(sys.executable, script, '--pr', '9999', 'status', fail=True)
@@ -1396,13 +1400,26 @@ else:
             gh_fail_flag.unlink()
 
             logged = [json.loads(line) for line in gh_actions_log.read_text().splitlines()]
-            assert ['pr', 'review', '88', '--approve'] in logged
-            assert ['pr', 'review', '88', '--request-changes', '--body', '请补充单测'] in logged
-            assert ['pr', 'review', '88', '--comment', '--body', '整体不错'] in logged
-            assert ['pr', 'close', '88'] in logged
-            assert ['pr', 'reopen', '88'] in logged
-            assert ['pr', 'merge', '88', '--rebase'] in logged
-            assert ['pr', 'merge', '88', '--squash', '--delete-branch'] in logged
+            assert ['pr', 'review', '88', '-R', 'demo/repo', '--approve'] in logged, logged
+            assert ['pr', 'review', '88', '-R', 'demo/repo', '--request-changes', '--body', '请补充单测'] in logged, logged
+            assert ['pr', 'review', '88', '-R', 'demo/repo', '--comment', '--body', '整体不错'] in logged, logged
+            assert ['pr', 'close', '88', '-R', 'demo/repo'] in logged, logged
+            assert ['pr', 'reopen', '88', '-R', 'demo/repo'] in logged, logged
+            assert ['pr', 'merge', '88', '-R', 'demo/repo', '--rebase'] in logged, logged
+            assert ['pr', 'merge', '88', '-R', 'demo/repo', '--squash', '--delete-branch'] in logged, logged
+
+            # Wave 5 regression: archived/read-only error returns HTTP 400, persists isArchived=True, blocks further gh calls
+            gh_actions_log.write_text('')
+            gh_fail_flag.write_text('GraphQL: Repository was archived so is read-only.\n')
+            err_arch = api('/api/pr/merge', {'method': 'squash', 'delete_branch': False}, code=400)
+            assert err_arch == {'error': 'Repository is archived (read-only)'}, err_arch
+            gh_fail_flag.unlink()
+            st_arch = api('/api/state')
+            assert st_arch['pr_meta']['isArchived'] is True, st_arch['pr_meta']
+            gh_actions_log.write_text('')
+            err_arch2 = api('/api/pr/close', {}, code=400)
+            assert err_arch2 == {'error': 'Repository is archived (read-only)'}, err_arch2
+            assert gh_actions_log.read_text() == '', gh_actions_log.read_text()
         finally:
             process.terminate()
 

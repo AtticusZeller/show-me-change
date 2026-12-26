@@ -102,14 +102,80 @@ DEFAULT_PR_META = {
     "mergeable": None,
     "mergeStateStatus": None,
     "reviewDecision": None,
+    "isArchived": False,
+    "viewerPermission": None,
 }
+
+ARCHIVED_REPO_ERROR = "Repository is archived (read-only)"
+_ARCHIVED_ERROR_RE = re.compile(r"archived|read-only", re.IGNORECASE)
+_PR_URL_REPO_RE = re.compile(
+    r"^https://github\.com/([A-Za-z0-9][A-Za-z0-9._-]*/(?!\.{1,2}(?:/|$))[A-Za-z0-9._][A-Za-z0-9._-]*)/pull/[1-9][0-9]*(?:[/?#].*)?$"
+)
+_REPO_FLAGS_LOCK = Lock()
+_REPO_FLAGS_CACHE = OrderedDict()
+_REPO_FLAGS_TTL = 300.0
 
 
 def _opt_str(value):
     return value if isinstance(value, str) and value else None
 
 
-def _extract_pr_info(pr):
+def _pr_github_slug(source, pr_meta=None):
+    slug = _opt_str(source.get("github")) if isinstance(source, dict) else None
+    if slug:
+        return slug
+    url = _opt_str(pr_meta.get("url")) if isinstance(pr_meta, dict) else None
+    if url:
+        match = _PR_URL_REPO_RE.match(url)
+        if match:
+            return match.group(1)
+    return None
+
+
+def _repo_flags(repo, github_slug=None):
+    key = (str(repo), github_slug or "")
+    now = monotonic()
+    with _REPO_FLAGS_LOCK:
+        cached = _REPO_FLAGS_CACHE.get(key)
+        if cached is not None and now < cached[0]:
+            _REPO_FLAGS_CACHE.move_to_end(key)
+            return dict(cached[1])
+    cmd = ["gh", "repo", "view"]
+    if github_slug:
+        cmd.append(github_slug)
+    cmd.extend(["--json", "isArchived,viewerPermission"])
+    flags = {}
+    try:
+        data = json.loads(run(repo, *cmd))
+        if isinstance(data, dict):
+            if isinstance(data.get("isArchived"), bool):
+                flags["isArchived"] = data["isArchived"]
+            perm = _opt_str(data.get("viewerPermission"))
+            if perm is not None:
+                flags["viewerPermission"] = perm
+    except (OSError, RuntimeError, ValueError, TypeError, subprocess.TimeoutExpired):
+        flags = {}
+    with _REPO_FLAGS_LOCK:
+        _REPO_FLAGS_CACHE[key] = (monotonic() + _REPO_FLAGS_TTL, dict(flags))
+        _REPO_FLAGS_CACHE.move_to_end(key)
+        while len(_REPO_FLAGS_CACHE) > 256:
+            _REPO_FLAGS_CACHE.popitem(last=False)
+    return flags
+
+
+def _mark_repo_archived(repo, github_slug=None):
+    expires = monotonic() + _REPO_FLAGS_TTL
+    with _REPO_FLAGS_LOCK:
+        for key in {(str(repo), github_slug or ""), (str(repo), "")}:
+            cached = _REPO_FLAGS_CACHE.get(key)
+            flags = dict(cached[1]) if cached is not None else {}
+            flags["isArchived"] = True
+            _REPO_FLAGS_CACHE[key] = (expires, flags)
+            _REPO_FLAGS_CACHE.move_to_end(key)
+
+
+def _extract_pr_info(pr, repo_flags=None):
+    flags = repo_flags if isinstance(repo_flags, dict) else {}
     raw_author = pr.get("author")
     if isinstance(raw_author, dict):
         author = raw_author.get("login") or raw_author.get("name") or None
@@ -118,6 +184,13 @@ def _extract_pr_info(pr):
     else:
         author = None
     body = pr.get("body") if isinstance(pr.get("body"), str) else ""
+    if isinstance(flags.get("isArchived"), bool):
+        is_archived = flags["isArchived"]
+    elif isinstance(pr.get("isArchived"), bool):
+        is_archived = pr["isArchived"]
+    else:
+        is_archived = False
+    viewer_permission = _opt_str(flags.get("viewerPermission")) or _opt_str(pr.get("viewerPermission"))
     meta = {
         "state": _opt_str(pr.get("state")),
         "isDraft": pr.get("isDraft") if isinstance(pr.get("isDraft"), bool) else None,
@@ -128,6 +201,8 @@ def _extract_pr_info(pr):
         "mergeable": _opt_str(pr.get("mergeable")),
         "mergeStateStatus": _opt_str(pr.get("mergeStateStatus")),
         "reviewDecision": _opt_str(pr.get("reviewDecision")),
+        "isArchived": is_archived,
+        "viewerPermission": viewer_permission,
     }
     return body, meta
 
@@ -191,7 +266,8 @@ def _resolve_revisions(source):
                 *missing,
             )
         title = source["title"] or pr["title"]
-        pr_body, pr_meta = _extract_pr_info(pr)
+        repo_flags = _repo_flags(repo, _pr_github_slug(source, pr))
+        pr_body, pr_meta = _extract_pr_info(pr, repo_flags)
         return _merge_base(repo, base, head), head, title, pr_body, pr_meta
     base, head = _resolve_local_refs(repo, source["base"], source["head"])
     return base, head, source["title"], "", None
@@ -1372,12 +1448,29 @@ PR_MERGE_FLAGS = {
 def _require_pr_source(review):
     if not review.path.is_file() or not review.path.stat().st_size:
         raise ValueError("请先运行 init")
-    raw, source, _, _ = review._read_raw()
+    raw, source, _, pr_meta = review._read_raw()
     if raw is None or not isinstance(source, dict):
         raise ValueError("请先运行 init")
     if not source.get("pr"):
         raise ValueError("仅 GitHub PR 支持此操作")
-    return source
+    return source, pr_meta
+
+
+def _persist_pr_archived(review):
+    with closing(sqlite3.connect(review.path, timeout=65)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT data FROM review WHERE id=1").fetchone()
+        if not row:
+            return
+        record = json.loads(row[0])
+        raw_meta = record.get("pr_meta")
+        meta = {**DEFAULT_PR_META, **raw_meta} if isinstance(raw_meta, dict) else dict(DEFAULT_PR_META)
+        if meta.get("isArchived") is True and isinstance(raw_meta, dict) and raw_meta.get("isArchived") is True:
+            return
+        meta["isArchived"] = True
+        record["pr_meta"] = meta
+        db.execute("UPDATE review SET data=? WHERE id=1", (json.dumps(record),))
+    review._db_cache = None
 
 
 def _run_gh_action(repo, *command):
@@ -1392,13 +1485,16 @@ def _run_gh_action(repo, *command):
 
 
 def pr_action(review, action_type, data):
-    source = _require_pr_source(review)
+    source, pr_meta = _require_pr_source(review)
     pr_num = source["pr"]
     if type(pr_num) is not int or pr_num < 1:
         raise ValueError("无效的 PR 编号")
+    if isinstance(pr_meta, dict) and pr_meta.get("isArchived"):
+        raise ValueError(ARCHIVED_REPO_ERROR)
+    github_slug = _pr_github_slug(source, pr_meta)
     cmd = ["gh", "pr", action_type, str(pr_num)]
-    if source.get("github"):
-        cmd.extend(["-R", source["github"]])
+    if github_slug:
+        cmd.extend(["-R", github_slug])
     if action_type == "review":
         if data.keys() - {"action", "body"}:
             raise ValueError("包含不支持的字段")
@@ -1432,7 +1528,14 @@ def pr_action(review, action_type, data):
             raise ValueError("包含不支持的字段")
     else:
         raise ValueError("不支持的 PR 操作")
-    _run_gh_action(review.repo, *cmd)
+    try:
+        _run_gh_action(review.repo, *cmd)
+    except UpstreamError as exc:
+        if _ARCHIVED_ERROR_RE.search(str(exc)):
+            _persist_pr_archived(review)
+            _mark_repo_archived(review.repo, github_slug)
+            raise ValueError(ARCHIVED_REPO_ERROR) from exc
+        raise
     try:
         with review.head_lock, review.state(refresh=True, include_stats=True) as state:
             if review.last_head and state["head"] != review.last_head:
@@ -1547,9 +1650,9 @@ class Handler(BaseHTTPRequestHandler):
     def dispatch(self, path, query):
         return self.panel(self.server.review, path, query)
 
-    def panel(self, review, path, query):
+    def panel(self, review, path, query, *, on_post=None):
         if self.command == "POST":
-            return self.post(review, path)
+            return self.post(review, path, on_result=on_post)
         if path == "/":
             return self.asset("index.html")
         if path == "/api/state":
@@ -1567,7 +1670,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(file_content(review, query), etag=True, immutable=True)
         self.send_error(404)
 
-    def post(self, review, path):
+    def post(self, review, path, *, on_result=None):
         if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
             return self.send_error(403, "禁止跨站写入")
         if self.headers.get_content_type() != "application/json":
@@ -1598,7 +1701,10 @@ class Handler(BaseHTTPRequestHandler):
                     result = edit_comment(state, int(match[1]), data, "user")
             except LookupError as exc:
                 return self.send_error(404, str(exc))
+        if on_result is not None:
+            on_result(result)
         self.respond(result)
+        return result
 
     do_GET = do_POST = handle_api
 

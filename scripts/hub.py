@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import inspect
 import json
 import os
 import re
@@ -55,8 +56,21 @@ _PUBLIC_LOCAL_KEYS = (
 )
 
 
-def read_local_review(file):
-    return read_review_summary(file)
+def read_local_review(file, *, fallback_repo=None):
+    return read_review_summary(file, fallback_repo=fallback_repo)
+
+
+_DEFAULT_READ_LOCAL_REVIEW = read_local_review
+
+
+def _read_local(file, fallback_repo):
+    fn = read_local_review
+    if fn is _DEFAULT_READ_LOCAL_REVIEW:
+        return fn(file, fallback_repo=fallback_repo)
+    params = inspect.signature(fn).parameters
+    if "fallback_repo" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return fn(file, fallback_repo=fallback_repo)
+    return fn(file)
 
 
 def _stored_git_key(info):
@@ -162,7 +176,7 @@ class Hub:
             with self.lock:
                 self._local_cache.setdefault(name, {}).pop(slug, None)
             return None
-        entry = read_local_review(file)
+        entry = _read_local(file, str(self.tops[name]))
         if entry is None:
             return None
         stamp2 = db_stamp(file)
@@ -199,6 +213,7 @@ class Hub:
         db_files.sort(key=lambda item: item[0])
         with self.lock:
             prev = dict(self._local_cache.get(name, {}))
+        fallback_repo = str(self.tops[name])
         fresh_cache = {}
         result = {}
         for slug, file, fname in db_files:
@@ -209,7 +224,7 @@ class Hub:
                 fresh_cache[slug] = cached
                 result[slug] = cached[2]
             else:
-                info = read_local_review(file)
+                info = _read_local(file, fallback_repo)
                 if info is not None:
                     result[slug] = info
                     if stamp is not None and db_stamp(file, has_wal=has_wal) == stamp:
@@ -220,7 +235,36 @@ class Hub:
             self._local_cache[name] = fresh_cache
         return result
 
-    _SLIM_KEYS = ("number", "title", "state", "isDraft", "updatedAt", "additions", "deletions", "author")
+    _SLIM_KEYS = (
+        "number",
+        "title",
+        "state",
+        "isDraft",
+        "updatedAt",
+        "additions",
+        "deletions",
+        "author",
+        "repoArchived",
+    )
+
+    def update_pr_state(self, name, number, state):
+        if state not in ("OPEN", "CLOSED", "MERGED"):
+            return False
+        updated = False
+        with self.lock:
+            page = self.pages.get(name)
+            if isinstance(page, dict):
+                prs = page.get("prs")
+                if isinstance(prs, list):
+                    new_prs = []
+                    for pr in prs:
+                        if isinstance(pr, dict) and pr.get("number") == number and pr.get("state") != state:
+                            pr = {**pr, "state": state}
+                            updated = True
+                        new_prs.append(pr)
+                    if updated:
+                        self.pages[name] = {**page, "prs": new_prs}
+        return updated
 
     def snapshot(self, scope="all", *, slim=False):
         with self.lock:
@@ -531,7 +575,23 @@ class Dashboard(Handler):
             review = hub.open_review(name, kind, key)
         except LookupError:
             return self.send_error(404, "未找到这份审阅")
-        return self.panel(review, tail, query)
+        on_post = None
+        if (
+            self.command == "POST"
+            and kind == "pr"
+            and PR_KEY_RE.fullmatch(key)
+            and tail in ("/api/pr/merge", "/api/pr/close", "/api/pr/reopen")
+        ):
+            pr_number = int(key)
+
+            def on_post(result):
+                pr_meta = result.get("pr_meta") if isinstance(result, dict) else None
+                new_state = pr_meta.get("state") if isinstance(pr_meta, dict) else None
+                if new_state:
+                    hub.update_pr_state(name, pr_number, new_state)
+                    hub.refresh(True)
+
+        return self.panel(review, tail, query, on_post=on_post)
 
 
 def main():

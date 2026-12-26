@@ -14,6 +14,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 
+import github_sync
 import hub
 import review
 
@@ -127,7 +128,10 @@ else:
                 with rev.state(include_stats=True) as st:
                     assert st["head"] == head
                 gh_calls = gh_log.read_text().splitlines()
-                assert len(gh_calls) == 1, f"expected 1 gh call on cold PR open, got {gh_calls}"
+                pr_view_calls = [c for c in gh_calls if c.startswith("pr view ")]
+                repo_view_calls = [c for c in gh_calls if c.startswith("repo view ")]
+                assert len(pr_view_calls) == 1, f"expected 1 gh pr view call on cold PR open, got {gh_calls}"
+                assert len(repo_view_calls) == 1, f"expected 1 cached gh repo view call, got {gh_calls}"
                 assert read_calls == ["pr-12.sqlite3"], read_calls
 
                 read_calls.clear()
@@ -324,8 +328,12 @@ else:
                     "mergeable": "MERGEABLE",
                     "mergeStateStatus": "CLEAN",
                     "reviewDecision": "REVIEW_REQUIRED",
+                    "isArchived": False,
+                    "viewerPermission": None,
                 }
-            assert len(gh_log.read_text().splitlines()) == 1
+            init_calls = gh_log.read_text().splitlines()
+            assert len([c for c in init_calls if c.startswith("pr view ")]) == 1, init_calls
+            assert len([c for c in init_calls if c.startswith("repo view ")]) == 1, init_calls
 
             rev.expires = 0.0
             gh_log.write_text("")
@@ -689,6 +697,490 @@ else:
             assert ["pr", "merge", "77", "-R", "demo/alpha", "--squash", "--delete-branch"] in calls
         finally:
             os.environ["PATH"] = old_path
+
+
+
+def test_github_sync_repo_archived_and_hub_slim_keys():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        resp_file = root / "resp.json"
+        gh_log = root / "gh.log"
+        gh = root / "gh"
+        gh.write_text(
+            f"""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+with open({str(gh_log)!r}, "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\\n")
+print(Path({str(resp_file)!r}).read_text())
+"""
+        )
+        gh.chmod(0o755)
+        old_path = os.environ["PATH"]
+        os.environ["PATH"] = f"{root}:{old_path}"
+        try:
+            node = {
+                "number": 7,
+                "title": "Archived PR",
+                "url": "https://github.com/demo/old/pull/7",
+                "state": "OPEN",
+                "isDraft": False,
+                "updatedAt": "2026-01-02T00:00:00Z",
+                "headRefOid": "1" * 40,
+                "baseRefOid": "0" * 40,
+                "additions": 3,
+                "deletions": 1,
+                "changedFiles": 1,
+                "author": {"login": "octo"},
+            }
+            resp_file.write_text(
+                json.dumps(
+                    {
+                        "data": {
+                            "repository": {
+                                "isArchived": False,
+                                "pullRequests": {
+                                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                                    "nodes": [node],
+                                },
+                            }
+                        }
+                    }
+                )
+            )
+            prs = github_sync.sync("demo/old")
+            assert len(prs) == 1 and prs[0]["repoArchived"] is False
+            calls = [json.loads(line) for line in gh_log.read_text().splitlines()]
+            assert any("isArchived" in arg for arg in calls[0]), calls[0]
+
+            node_newer = dict(node, number=8, updatedAt="2026-01-03T00:00:00Z")
+            resp_file.write_text(
+                json.dumps(
+                    {
+                        "data": {
+                            "repository": {
+                                "isArchived": True,
+                                "pullRequests": {
+                                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                                    "nodes": [node_newer],
+                                },
+                            }
+                        }
+                    }
+                )
+            )
+            prs2 = github_sync.sync("demo/old", previous=prs)
+            assert prs[0]["repoArchived"] is False
+            assert {p["number"]: p["repoArchived"] for p in prs2} == {7: True, 8: True}
+
+            repo = root / "old"
+            repo.mkdir()
+            git(repo, "init", "-qb", "main")
+            git(repo, "config", "user.name", "Test")
+            git(repo, "config", "user.email", "t@example.invalid")
+            git(repo, "commit", "--allow-empty", "-qm", "base")
+            h = hub.Hub({"demo/old": repo}, root / "cache", 180)
+            h.pages["demo/old"] = {"prs": prs2, "updated": 1}
+            slim = h.snapshot("open", slim=True)["repositories"][0]["prs"]
+            assert [p["repoArchived"] for p in slim] == [True, True]
+        finally:
+            os.environ["PATH"] = old_path
+
+
+def test_archived_repo_blocks_writes_and_persists_runtime_archived_error():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        gh_log = root / "gh.log"
+        repo_view_file = root / "repo_view.json"
+        action_err_file = root / "action_err.txt"
+        gh = root / "gh"
+        gh.write_text(
+            f"""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+with open({str(gh_log)!r}, "a") as f:
+    f.write(json.dumps(args) + "\\n")
+if args[:2] == ["pr", "view"]:
+    print(Path("pr.json").read_text())
+elif args[:2] == ["repo", "view"]:
+    rv = Path({str(repo_view_file)!r})
+    if rv.exists():
+        print(rv.read_text())
+    else:
+        sys.exit(1)
+elif args[:2] in (["pr", "review"], ["pr", "merge"], ["pr", "close"], ["pr", "reopen"]):
+    ef = Path({str(action_err_file)!r})
+    if ef.exists():
+        sys.stderr.write(ef.read_text())
+        sys.exit(1)
+else:
+    sys.exit(1)
+"""
+        )
+        gh.chmod(0o755)
+        old_path = os.environ["PATH"]
+        os.environ["PATH"] = f"{root}:{old_path}"
+        try:
+            def init_repo(name, pr_num):
+                repo = root / name
+                repo.mkdir()
+                git(repo, "init", "-qb", "main")
+                git(repo, "config", "user.name", "Test")
+                git(repo, "config", "user.email", "t@example.invalid")
+                git(repo, "commit", "--allow-empty", "-qm", "base")
+                base = git(repo, "rev-parse", "HEAD")
+                git(repo, "switch", "-qc", "topic")
+                (repo / "a.py").write_text("x = 1\n")
+                git(repo, "add", ".")
+                git(repo, "commit", "-qm", "add a")
+                head = git(repo, "rev-parse", "HEAD")
+                (repo / "pr.json").write_text(
+                    json.dumps(
+                        {
+                            "baseRefOid": base,
+                            "headRefOid": head,
+                            "title": f"PR {pr_num}",
+                            "url": f"https://github.com/demo/{name}/pull/{pr_num}",
+                            "body": "",
+                            "state": "OPEN",
+                            "isDraft": False,
+                            "author": {"login": "alice"},
+                            "baseRefName": "main",
+                            "headRefName": "topic",
+                            "mergeable": "MERGEABLE",
+                            "mergeStateStatus": "CLEAN",
+                            "reviewDecision": "REVIEW_REQUIRED",
+                        }
+                    )
+                )
+                return repo
+
+            # Case 1: gh repo view reports isArchived=True upfront -> HTTP 400 without calling gh
+            repo1 = init_repo("arch1", 21)
+            repo_view_file.write_text(json.dumps({"isArchived": True, "viewerPermission": "ADMIN"}))
+            rev1 = review.Review(str(repo1), "pr-21")
+            src1 = {"repo": rev1.repo, "base": None, "head": None, "title": None, "pr": 21}
+            with rev1.state(write=True, source=src1, include_stats=True) as st1:
+                assert st1["pr_meta"]["isArchived"] is True
+                assert st1["pr_meta"]["viewerPermission"] == "ADMIN"
+
+            with review.ThreadingHTTPServer(("127.0.0.1", 0), review.Handler) as srv:
+                srv.review = rev1
+                t = hub.Thread(target=srv.serve_forever, daemon=True)
+                t.start()
+                try:
+                    gh_log.write_text("")
+                    for endpoint, body in (
+                        ("/api/pr/review", {"action": "approve", "body": ""}),
+                        ("/api/pr/merge", {"method": "squash", "delete_branch": False}),
+                        ("/api/pr/close", {}),
+                        ("/api/pr/reopen", {}),
+                    ):
+                        req = urllib.request.Request(
+                            f"http://127.0.0.1:{srv.server_port}{endpoint}",
+                            data=json.dumps(body).encode(),
+                            headers={"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"},
+                            method="POST",
+                        )
+                        try:
+                            urllib.request.urlopen(req)
+                            raise AssertionError(f"expected 400 for {endpoint}")
+                        except urllib.error.HTTPError as exc:
+                            assert exc.code == 400, (endpoint, exc.code)
+                            payload = json.loads(exc.read())
+                            assert payload == {"error": "Repository is archived (read-only)"}, payload
+                            exc.close()
+                    assert gh_log.read_text() == "", gh_log.read_text()
+                finally:
+                    srv.shutdown()
+                    t.join(timeout=5)
+
+            # Case 2: repo initially not marked archived, gh returns archived/read-only error ->
+            # HTTP 400, persisted in SQLite, subsequent write blocked without calling gh
+            repo_view_file.unlink()
+            repo2 = init_repo("arch2", 22)
+            rev2 = review.Review(str(repo2), "pr-22")
+            src2 = {"repo": rev2.repo, "base": None, "head": None, "title": None, "pr": 22}
+            with rev2.state(write=True, source=src2, include_stats=True) as st2:
+                assert st2["pr_meta"]["isArchived"] is False
+                assert st2["pr_meta"]["viewerPermission"] is None
+
+            action_err_file.write_text("GraphQL: Repository was archived so is read-only.\n")
+            with review.ThreadingHTTPServer(("127.0.0.1", 0), review.Handler) as srv:
+                srv.review = rev2
+                t = hub.Thread(target=srv.serve_forever, daemon=True)
+                t.start()
+                try:
+                    gh_log.write_text("")
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{srv.server_port}/api/pr/merge",
+                        data=json.dumps({"method": "squash", "delete_branch": True}).encode(),
+                        headers={"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"},
+                        method="POST",
+                    )
+                    try:
+                        urllib.request.urlopen(req)
+                        raise AssertionError("expected 400 on runtime archived error")
+                    except urllib.error.HTTPError as exc:
+                        assert exc.code == 400, exc.code
+                        payload = json.loads(exc.read())
+                        assert payload == {"error": "Repository is archived (read-only)"}, payload
+                        exc.close()
+
+                    calls = [json.loads(line) for line in gh_log.read_text().splitlines()]
+                    assert calls == [["pr", "merge", "22", "-R", "demo/arch2", "--squash", "--delete-branch"]], calls
+
+                    fresh_rev2 = review.Review(str(repo2), "pr-22")
+                    with fresh_rev2.state(local=True, include_stats=True) as persisted:
+                        assert persisted["pr_meta"]["isArchived"] is True
+
+                    gh_log.write_text("")
+                    req2 = urllib.request.Request(
+                        f"http://127.0.0.1:{srv.server_port}/api/pr/close",
+                        data=b"{}",
+                        headers={"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"},
+                        method="POST",
+                    )
+                    try:
+                        urllib.request.urlopen(req2)
+                        raise AssertionError("expected 400 after archived persistence")
+                    except urllib.error.HTTPError as exc:
+                        assert exc.code == 400, exc.code
+                        assert json.loads(exc.read()) == {"error": "Repository is archived (read-only)"}
+                        exc.close()
+                    assert gh_log.read_text() == "", gh_log.read_text()
+                finally:
+                    srv.shutdown()
+                    t.join(timeout=5)
+        finally:
+            os.environ["PATH"] = old_path
+
+
+def test_cli_init_pr_action_always_passes_repo_flag_without_source_github():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        gh_log = root / "gh.log"
+        gh = root / "gh"
+        gh.write_text(
+            f"""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+with open({str(gh_log)!r}, "a") as f:
+    f.write(json.dumps(args) + "\\n")
+pr_file = Path("pr.json")
+pr = json.loads(pr_file.read_text())
+if args[:2] == ["pr", "view"]:
+    print(json.dumps(pr))
+elif args[:2] == ["pr", "merge"]:
+    pr["state"] = "MERGED"
+    pr_file.write_text(json.dumps(pr))
+else:
+    sys.exit(1)
+"""
+        )
+        gh.chmod(0o755)
+        old_path = os.environ["PATH"]
+        os.environ["PATH"] = f"{root}:{old_path}"
+        try:
+            repo = root / "cli_repo"
+            repo.mkdir()
+            git(repo, "init", "-qb", "main")
+            git(repo, "config", "user.name", "Test")
+            git(repo, "config", "user.email", "t@example.invalid")
+            git(repo, "commit", "--allow-empty", "-qm", "base")
+            base = git(repo, "rev-parse", "HEAD")
+            git(repo, "switch", "-qc", "topic")
+            (repo / "m.py").write_text("m = 1\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "add m")
+            head = git(repo, "rev-parse", "HEAD")
+            (repo / "pr.json").write_text(
+                json.dumps(
+                    {
+                        "baseRefOid": base,
+                        "headRefOid": head,
+                        "title": "CLI PR",
+                        "url": "https://github.com/octo/cli-repo/pull/79",
+                        "body": "",
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "author": {"login": "bob"},
+                    }
+                )
+            )
+            rev = review.Review(str(repo), "pr-79")
+            # CLI-style source without "github" key
+            src = {"repo": rev.repo, "base": None, "head": None, "title": None, "pr": 79}
+            with rev.state(write=True, source=src, include_stats=True):
+                pass
+            gh_log.write_text("")
+            st = review.pr_action(rev, "merge", {"method": "squash", "delete_branch": True})
+            assert st["pr_meta"]["state"] == "MERGED"
+            calls = [json.loads(line) for line in gh_log.read_text().splitlines()]
+            assert calls[0] == ["pr", "merge", "79", "-R", "octo/cli-repo", "--squash", "--delete-branch"], calls
+        finally:
+            os.environ["PATH"] = old_path
+
+
+def test_hub_dashboard_pr_actions_sync_pages_state_and_refresh():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        gh = root / "gh"
+        gh.write_text(
+            """#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+pr_file = Path("pr.json")
+if args[:2] == ["pr", "view"]:
+    print(pr_file.read_text())
+elif args[:2] == ["pr", "close"]:
+    pr = json.loads(pr_file.read_text())
+    pr["state"] = "CLOSED"
+    pr_file.write_text(json.dumps(pr))
+elif args[:2] == ["pr", "reopen"]:
+    pr = json.loads(pr_file.read_text())
+    pr["state"] = "OPEN"
+    pr_file.write_text(json.dumps(pr))
+elif args[:2] == ["pr", "merge"]:
+    pr = json.loads(pr_file.read_text())
+    pr["state"] = "MERGED"
+    pr_file.write_text(json.dumps(pr))
+else:
+    sys.exit(1)
+"""
+        )
+        gh.chmod(0o755)
+        old_path = os.environ["PATH"]
+        os.environ["PATH"] = f"{root}:{old_path}"
+        try:
+            repo = root / "alpha"
+            repo.mkdir()
+            git(repo, "init", "-qb", "main")
+            git(repo, "config", "user.name", "Test")
+            git(repo, "config", "user.email", "t@example.invalid")
+            git(repo, "remote", "add", "origin", "https://github.com/demo/alpha.git")
+            git(repo, "commit", "--allow-empty", "-qm", "base")
+            base = git(repo, "rev-parse", "HEAD")
+            git(repo, "switch", "-qc", "topic")
+            (repo / "f.py").write_text("f = 1\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "add f")
+            head = git(repo, "rev-parse", "HEAD")
+            pr_data = {
+                "number": 12,
+                "baseRefOid": base,
+                "headRefOid": head,
+                "title": "Hub Action PR",
+                "url": "https://github.com/demo/alpha/pull/12",
+                "body": "",
+                "state": "OPEN",
+                "isDraft": False,
+                "author": {"login": "alice"},
+                "updatedAt": "2026-01-01T00:00:00Z",
+            }
+            (repo / "pr.json").write_text(json.dumps(pr_data))
+
+            h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+            h.pages["demo/alpha"] = {"prs": [dict(pr_data)], "updated": 1}
+            h.next_sync = 9999999999
+            refresh_calls = []
+
+            def spy_refresh(manual=False):
+                refresh_calls.append(manual)
+
+            h.refresh = spy_refresh
+
+            with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
+                srv.hub = h
+                t = hub.Thread(target=srv.serve_forever, daemon=True)
+                t.start()
+                try:
+                    def post(endpoint, body):
+                        req = urllib.request.Request(
+                            f"http://127.0.0.1:{srv.server_port}{endpoint}",
+                            data=json.dumps(body).encode(),
+                            headers={"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"},
+                            method="POST",
+                        )
+                        with urllib.request.urlopen(req) as resp:
+                            assert resp.status == 200
+                            return json.loads(resp.read())
+
+                    res_close = post("/r/demo/alpha/pr/12/api/pr/close", {})
+                    assert res_close["pr_meta"]["state"] == "CLOSED"
+                    assert h.pages["demo/alpha"]["prs"][0]["state"] == "CLOSED"
+                    assert refresh_calls == [True], refresh_calls
+                    snap_open = h.snapshot("open", slim=True)["repositories"][0]
+                    assert snap_open["prs"] == [] and snap_open["historyCount"] == 1
+
+                    res_reopen = post("/r/demo/alpha/pr/12/api/pr/reopen", {})
+                    assert res_reopen["pr_meta"]["state"] == "OPEN"
+                    assert h.pages["demo/alpha"]["prs"][0]["state"] == "OPEN"
+                    assert refresh_calls == [True, True], refresh_calls
+                    snap_open2 = h.snapshot("open", slim=True)["repositories"][0]
+                    assert len(snap_open2["prs"]) == 1 and snap_open2["historyCount"] == 0
+
+                    res_merge = post("/r/demo/alpha/pr/12/api/pr/merge", {"method": "squash", "delete_branch": True})
+                    assert res_merge["pr_meta"]["state"] == "MERGED"
+                    assert h.pages["demo/alpha"]["prs"][0]["state"] == "MERGED"
+                    assert refresh_calls == [True, True, True], refresh_calls
+                    snap_hist = h.snapshot("history", slim=True)["repositories"][0]
+                    assert len(snap_hist["prs"]) == 1 and snap_hist["prs"][0]["state"] == "MERGED"
+                finally:
+                    srv.shutdown()
+                    t.join(timeout=5)
+        finally:
+            os.environ["PATH"] = old_path
+
+
+def test_hub_fallback_repo_after_temp_worktree_deleted():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        repo = root / "alpha"
+        repo.mkdir()
+        git(repo, "init", "-qb", "main")
+        git(repo, "config", "user.name", "Test")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "remote", "add", "origin", "https://github.com/demo/alpha.git")
+        git(repo, "commit", "--allow-empty", "-qm", "base")
+
+        wt = root / "temp-wt"
+        git(repo, "worktree", "add", "-q", "-b", "topic", str(wt))
+        (wt / "a.py").write_text("a = 1\n")
+        (wt / "b.py").write_text("b = 2\n")
+        git(wt, "add", ".")
+        git(wt, "commit", "-qm", "add a and b")
+        c1 = git(wt, "rev-parse", "HEAD")
+
+        rev = review.Review(str(wt), "wt-local")
+        src = {"repo": rev.repo, "base": "main", "head": "topic", "title": "WT Local", "pr": None}
+        with rev.state(write=True, source=src, include_stats=True) as st:
+            review.mark_reviewed(st, {"files": {"a.py": c1}})
+            review.add_comment(rev.repo, st, {"item": "", "commit": c1, "body": "wt comment"})
+
+        # Remove the temporary worktree that created the review
+        git(repo, "worktree", "remove", "--force", str(wt))
+        assert not wt.exists()
+
+        # Backward-compatible 1-arg call still works without raising
+        single_arg = hub.read_local_review(rev.path)
+        assert single_arg is not None and (single_arg["reviewed_files"], single_arg["total_files"]) == (0, 0)
+
+        h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+        snap_loc = h.snapshot()["repositories"][0]["local"]["wt-local"]
+        assert (snap_loc["reviewed_files"], snap_loc["total_files"]) == (1, 2), snap_loc
+
+        single = h._read_single_local("demo/alpha", "wt-local")
+        assert (single["reviewed_files"], single["total_files"]) == (1, 2), single
+
+        inbox = hub.cli_inbox(h, base_url="http://127.0.0.1:42739")
+        assert len(inbox) == 1 and (inbox[0]["reviewed_files"], inbox[0]["total_files"]) == (1, 2), inbox
+
+        listed = hub.cli_list(h, base_url="http://127.0.0.1:42739")[0]["local"]
+        assert len(listed) == 1 and (listed[0]["reviewed_files"], listed[0]["total_files"]) == (1, 2), listed
 
 
 def load_tests(loader, tests, pattern):
