@@ -81,7 +81,7 @@ def _review_progress(stored, source):
                     "items": stored.get("items", []),
                     "versions": {"files": latest_files, "items": {}},
                 }
-                eff_files = project_reviewed(stored_reviewed or {}, auto_reviewed, file_cov, state)["files"]
+                eff_files = project_reviewed(stored_reviewed or {}, auto_reviewed, file_cov, state)[0]["files"]
                 reviewed_files = sum(
                     1 for p in net_files if p in latest_files and eff_files.get(p) == latest_files[p]
                 )
