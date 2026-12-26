@@ -157,6 +157,19 @@ else:sys.exit(1)
                     return page
 
                 desktop = open_page(1440)
+                cmd(
+                    root / "alpha",
+                    sys.executable,
+                    APP / "scripts/review.py",
+                    "--review",
+                    "pr-13",
+                    "init",
+                    "--pr",
+                    "13",
+                )
+                response = desktop.request.get(url + "/r/demo/alpha/pr/13/api/state")
+                assert response.ok and response.json()["review"] == "pr-13"
+                assert desktop.request.get(url + "/r/demo/alpha/pr/14/api/state").status == 404
                 phone = open_page(390)
                 desktop.get_by_label("仓库", exact=True).select_option("demo/alpha")
                 desktop.get_by_role("searchbox").fill("#12")

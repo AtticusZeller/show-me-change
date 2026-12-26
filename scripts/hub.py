@@ -134,13 +134,16 @@ class Hub:
         if name not in self.repos:
             raise LookupError
         number = int(key) if kind == "pr" and re.fullmatch("[1-9][0-9]{0,9}", key) else None
-        if kind == "pr" and not any(x["number"] == number for x in self.pages.get(name, {}).get("prs", [])):
+        if kind == "pr" and not number:
             raise LookupError
         repo = self.repos[name]
         slug = key
         if number:
             existing = local_reviews(self.stores[name])
-            slug = next((k for k, v in existing.items() if v["pr"] == number), f"pr-{number}")
+            bound = next((k for k, v in existing.items() if v["pr"] == number), None)
+            if not bound and not any(x["number"] == number for x in self.pages.get(name, {}).get("prs", [])):
+                raise LookupError
+            slug = bound or f"pr-{number}"
             if slug in existing and existing[slug]["pr"] != number:
                 slug = f"github-pr-{number}"
         with self.lock:
