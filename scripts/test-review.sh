@@ -1210,6 +1210,11 @@ print(result)
         'state': 'OPEN',
         'isDraft': True,
         'author': {'login': 'octocat'},
+        'baseRefName': 'v3-base',
+        'headRefName': 'v3-topic',
+        'mergeable': 'MERGEABLE',
+        'mergeStateStatus': 'CLEAN',
+        'reviewDecision': 'REVIEW_REQUIRED',
     }))
     run(sys.executable, script, '--review', 'pr-42', 'init', '--base', v3b, '--head', v3c3, '--title', 'Local 42')
     pr_init = json.loads(run(sys.executable, script, '--pr', '42', 'init'))
@@ -1220,6 +1225,11 @@ print(result)
         'isDraft': True,
         'url': 'https://github.com/demo/repo/pull/42',
         'author': 'octocat',
+        'baseRefName': 'v3-base',
+        'headRefName': 'v3-topic',
+        'mergeable': 'MERGEABLE',
+        'mergeStateStatus': 'CLEAN',
+        'reviewDecision': 'REVIEW_REQUIRED',
     }
     assert json.loads(run(sys.executable, script, '--pr', '42', 'status', '--summary'))['review'] == 'github-pr-42'
     run(sys.executable, script, '--pr', '9999', 'status', fail=True)
@@ -1233,6 +1243,168 @@ print(result)
         'review', 'pr', 'title', 'head', 'reviewed_files', 'total_files',
         'open_comments', 'needs_reply', 'awaiting_human', 'updated_at',
     }
+
+    # Wave 4 regressions: ephemeral file ready=true, /install.js 404, local branch 400, PR action APIs
+    git('switch', '-qc', 'w4-base', base)
+    (repo / 'revert_me.py').write_text('v = 0\n')
+    git('add', '.')
+    git('commit', '-qm', 'w4 base')
+    w4b = git('rev-parse', 'HEAD')
+
+    git('switch', '-qc', 'w4-topic', w4b)
+    (repo / 'temp_only.txt').write_text('temporary\n')
+    (repo / 'revert_me.py').write_text('v = 1\n')
+    (repo / 'kept.py').write_text('k = 1\n')
+    git('add', '.')
+    git('commit', '-qm', 'w4 c1')
+    w4c1 = git('rev-parse', 'HEAD')
+
+    (repo / 'temp_only.txt').unlink()
+    (repo / 'revert_me.py').write_text('v = 0\n')
+    git('add', '-A')
+    git('commit', '-qm', 'w4 c2 cleanup')
+    w4c2 = git('rev-parse', 'HEAD')
+
+    w4_local_cli = [sys.executable, script, '--review', 'w4-local']
+    run(*w4_local_cli, 'init', '--base', 'w4-base', '--head', 'w4-topic', '--title', 'W4 Local')
+    with sp.Popen([*w4_local_cli, 'serve', '--port', '0'], cwd=repo, stdout=sp.PIPE, stderr=sp.DEVNULL, text=True) as process:
+        try:
+            server = urlsplit(process.stdout.readline().strip())
+            api('/install.js', code=404)
+            api('/api/reviewed', {'files': {'kept.py': w4c1}})
+            sum_w4 = json.loads(run(*w4_local_cli, 'status', '--summary'))
+            assert sum_w4['files'] == {'total': 1, 'read': ['kept.py'], 'unread': [], 'stale': []}, sum_w4
+            assert sum_w4['ready'] is True, sum_w4
+            list_w4 = {r['review']: r for r in json.loads(run(sys.executable, script, 'list'))}
+            assert (list_w4['w4-local']['reviewed_files'], list_w4['w4-local']['total_files']) == (1, 1)
+
+            for ep, payload in (
+                ('/api/pr/review', {'action': 'approve', 'body': ''}),
+                ('/api/pr/merge', {'method': 'squash', 'delete_branch': False}),
+                ('/api/pr/close', {}),
+                ('/api/pr/reopen', {}),
+            ):
+                err = api(ep, payload, code=400)
+                assert err == {'error': '仅 GitHub PR 支持此操作'}, (ep, err)
+        finally:
+            process.terminate()
+
+    gh_actions_log = root / 'gh-actions.log'
+    gh_fail_flag = root / 'gh-fail.txt'
+    gh.write_text(f"""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+with Path({str(gh_actions_log)!r}).open('a') as f:
+    f.write(json.dumps(args) + '\\n')
+pr_file = Path({str(pr)!r})
+fail_file = Path({str(gh_fail_flag)!r})
+data = json.loads(pr_file.read_text())
+if args[:2] == ['pr', 'view']:
+    fields = args[args.index('--json') + 1].split(',')
+    expected = {{
+        'baseRefOid', 'headRefOid', 'title', 'url', 'body', 'state', 'isDraft', 'author',
+        'baseRefName', 'headRefName', 'mergeable', 'mergeStateStatus', 'reviewDecision',
+    }}
+    assert expected <= set(fields), fields
+    print(json.dumps(data))
+elif fail_file.exists():
+    sys.stderr.write(fail_file.read_text())
+    sys.exit(1)
+elif args[:2] == ['pr', 'review']:
+    if '--approve' in args:
+        data['reviewDecision'] = 'APPROVED'
+    elif '--request-changes' in args:
+        data['reviewDecision'] = 'CHANGES_REQUESTED'
+    pr_file.write_text(json.dumps(data))
+elif args[:2] == ['pr', 'merge']:
+    data['state'] = 'MERGED'
+    data['mergeStateStatus'] = 'CLEAN'
+    pr_file.write_text(json.dumps(data))
+elif args[:2] == ['pr', 'close']:
+    data['state'] = 'CLOSED'
+    pr_file.write_text(json.dumps(data))
+elif args[:2] == ['pr', 'reopen']:
+    data['state'] = 'OPEN'
+    pr_file.write_text(json.dumps(data))
+else:
+    sys.stderr.write('unexpected gh command: ' + ' '.join(args) + '\\n')
+    sys.exit(1)
+""")
+    gh.chmod(0o755)
+    pr.write_text(json.dumps({
+        'baseRefOid': w4b,
+        'headRefOid': w4c2,
+        'title': 'W4 Action PR',
+        'url': 'https://github.com/demo/repo/pull/88',
+        'body': 'PR body',
+        'state': 'OPEN',
+        'isDraft': False,
+        'author': {'login': 'bob'},
+        'baseRefName': 'w4-base',
+        'headRefName': 'w4-topic',
+        'mergeable': 'MERGEABLE',
+        'mergeStateStatus': 'CLEAN',
+        'reviewDecision': '',
+    }))
+    w4_pr_cli = [sys.executable, script, '--review', 'pr-88']
+    st_pr88 = json.loads(run(*w4_pr_cli, 'init', '--pr', '88'))
+    assert st_pr88['pr_meta']['baseRefName'] == 'w4-base'
+    assert st_pr88['pr_meta']['headRefName'] == 'w4-topic'
+    assert st_pr88['pr_meta']['reviewDecision'] is None
+
+    with sp.Popen([*w4_pr_cli, 'serve', '--port', '0'], cwd=repo, stdout=sp.PIPE, stderr=sp.DEVNULL, text=True) as process:
+        try:
+            server = urlsplit(process.stdout.readline().strip())
+            gh_actions_log.write_text('')
+
+            # Validation 400 checks
+            api('/api/pr/review', {'action': 'invalid', 'body': 'x'}, code=400)
+            api('/api/pr/review', {'action': 'request_changes', 'body': '   '}, code=400)
+            api('/api/pr/review', {'action': 'comment', 'body': ''}, code=400)
+            api('/api/pr/review', {'action': 'approve', 'body': 123}, code=400)
+            api('/api/pr/merge', {'method': 'fast-forward', 'delete_branch': False}, code=400)
+            api('/api/pr/merge', {'method': 'squash', 'delete_branch': 'yes'}, code=400)
+            api('/api/pr/close', {'extra': 1}, code=400)
+            api('/api/pr/reopen', {'extra': 1}, code=400)
+            assert gh_actions_log.read_text() == ''
+
+            # Valid review actions
+            r_app = api('/api/pr/review', {'action': 'approve', 'body': ''})
+            assert r_app['pr_meta']['reviewDecision'] == 'APPROVED'
+            r_req = api('/api/pr/review', {'action': 'request_changes', 'body': '请补充单测'})
+            assert r_req['pr_meta']['reviewDecision'] == 'CHANGES_REQUESTED'
+            r_cmt = api('/api/pr/review', {'action': 'comment', 'body': '整体不错'})
+            assert r_cmt['pr_meta']['state'] == 'OPEN'
+
+            # Close & reopen (even after cached CLOSED state, reopen must refresh!)
+            r_cls = api('/api/pr/close', {})
+            assert r_cls['pr_meta']['state'] == 'CLOSED'
+            r_reo = api('/api/pr/reopen', {})
+            assert r_reo['pr_meta']['state'] == 'OPEN'
+
+            # Merge with rebase & squash+delete_branch
+            r_m1 = api('/api/pr/merge', {'method': 'rebase', 'delete_branch': False})
+            assert r_m1['pr_meta']['state'] == 'MERGED'
+            r_m2 = api('/api/pr/merge', {'method': 'squash', 'delete_branch': True})
+            assert r_m2['pr_meta']['state'] == 'MERGED'
+
+            # gh error propagation -> HTTP 502 with stderr text
+            gh_fail_flag.write_text('Pull request is not mergeable: conflict detected\n')
+            err_502 = api('/api/pr/merge', {'method': 'merge', 'delete_branch': False}, code=502)
+            assert 'conflict detected' in err_502['error'], err_502
+            gh_fail_flag.unlink()
+
+            logged = [json.loads(line) for line in gh_actions_log.read_text().splitlines()]
+            assert ['pr', 'review', '88', '--approve'] in logged
+            assert ['pr', 'review', '88', '--request-changes', '--body', '请补充单测'] in logged
+            assert ['pr', 'review', '88', '--comment', '--body', '整体不错'] in logged
+            assert ['pr', 'close', '88'] in logged
+            assert ['pr', 'reopen', '88'] in logged
+            assert ['pr', 'merge', '88', '--rebase'] in logged
+            assert ['pr', 'merge', '88', '--squash', '--delete-branch'] in logged
+        finally:
+            process.terminate()
 
     git('switch', '-q', 'topic')
     assert not git('status', '--porcelain')

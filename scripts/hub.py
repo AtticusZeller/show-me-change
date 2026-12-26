@@ -3,12 +3,10 @@ import argparse
 import json
 import os
 import re
-import sqlite3
 import ssl
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock, Thread
@@ -19,13 +17,13 @@ from github_sync import sync
 from review import (
     ASSETS,
     ERRORS,
+    SLUG_RE,
     Handler,
     Review,
     db_stamp,
-    diff_stats,
-    history,
-    project_reviewed,
-    revisions,
+    pick_pr_slug,
+    read_review_summary,
+    resolve_local_range,
     run,
 )
 
@@ -43,93 +41,44 @@ def discover(root):
     return repos
 
 
-SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 PR_KEY_RE = re.compile(r"[1-9][0-9]{0,9}")
-
-
-def _review_progress(stored, source):
-    stored_reviewed = stored.get("reviewed")
-    stored_files = stored_reviewed.get("files") if isinstance(stored_reviewed, dict) else {}
-    if not isinstance(stored_files, dict):
-        stored_files = {}
-    file_cov = stored.get("file_coverage") if isinstance(stored.get("file_coverage"), dict) else {}
-    auto_reviewed = stored.get("auto_reviewed") if isinstance(stored.get("auto_reviewed"), dict) else {}
-
-    repo = source.get("repo")
-    base = head = None
-    if source.get("pr"):
-        last_pr = stored.get("last_pr")
-        if isinstance(last_pr, list) and len(last_pr) >= 2 and last_pr[0] and last_pr[1]:
-            base, head = last_pr[0], last_pr[1]
-    elif source.get("base") and source.get("head") and repo and Path(repo).is_dir():
-        try:
-            base, head, _ = revisions(source)
-        except ERRORS:
-            base = head = None
-
-    total_files = 0
-    reviewed_files = 0
-    if repo and base and head and Path(repo).is_dir():
-        try:
-            net_files = set(diff_stats(repo, base, head))
-            total_files = len(net_files)
-            if stored_files and net_files:
-                commits = list(history(repo, base, head, include_stats=False))
-                latest_files = {path: c["sha"] for c in commits for path in c["files"]}
-                state = {
-                    "commits": commits,
-                    "items": stored.get("items", []),
-                    "versions": {"files": latest_files, "items": {}},
-                }
-                eff_files = project_reviewed(stored_reviewed or {}, auto_reviewed, file_cov, state)[0]["files"]
-                reviewed_files = sum(
-                    1 for p in net_files if p in latest_files and eff_files.get(p) == latest_files[p]
-                )
-        except ERRORS:
-            total_files = 0
-            reviewed_files = 0
-
-    if total_files == 0 and isinstance(stored.get("versions"), dict):
-        ver_files = stored["versions"].get("files")
-        if isinstance(ver_files, dict) and ver_files:
-            total_files = len(ver_files)
-            reviewed_files = sum(1 for p, sha in ver_files.items() if stored_files.get(p) == sha)
-
-    return reviewed_files, total_files
+_PUBLIC_LOCAL_KEYS = (
+    "title",
+    "pr",
+    "topics",
+    "notes",
+    "awaiting_human",
+    "awaiting_agent",
+    "reviewed_files",
+    "total_files",
+    "updated_at",
+)
 
 
 def read_local_review(file):
-    try:
-        updated_at = int(file.stat().st_mtime)
-        with closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
-            row = db.execute("SELECT data FROM review WHERE id=1").fetchone()
-            if not row:
-                return None
-            stored = json.loads(row[0])
-            source = stored["source"]
-            comments = stored.get("comments", [])
-            open_comments = [c for c in comments if not c.get("resolved")]
-            notes = len(open_comments)
-            awaiting_human = sum(
-                1
-                for c in open_comments
-                if (c.get("replies") or []) and c["replies"][-1].get("author") == "agent"
-            )
-            awaiting_agent = notes - awaiting_human
-            reviewed_files, total_files = _review_progress(stored, source)
-            return {
-                "title": source.get("title") or file.stem,
-                "pr": source.get("pr"),
-                "topics": len({i["group"] for i in stored["items"]}),
-                "notes": notes,
-                "awaiting_human": awaiting_human,
-                "awaiting_agent": awaiting_agent,
-                "reviewed_files": reviewed_files,
-                "total_files": total_files,
-                "updated_at": updated_at,
-            }
-    except (sqlite3.Error, ValueError, KeyError, OSError):
+    return read_review_summary(file)
+
+
+def _stored_git_key(info):
+    if info.get("pr") is not None:
         return None
+    base, head = info.get("base"), info.get("head")
+    return (base, head) if base and head else None
+
+
+def _current_git_key(info):
+    if info.get("pr") is not None:
+        return None
+    return resolve_local_range(info.get("repo"), info.get("base_ref"), info.get("head_ref"))
+
+
+def _cache_valid(cached, stamp):
+    if stamp is None or not cached or cached[0] != stamp:
+        return False
+    git_key, info = cached[1], cached[2]
+    if info.get("pr") is not None:
+        return True
+    return _current_git_key(info) == git_key
 
 
 class Hub:
@@ -207,8 +156,8 @@ class Hub:
         with self.lock:
             cache = self._local_cache.setdefault(name, {})
             cached = cache.get(slug)
-            if stamp is not None and cached and cached[0] == stamp:
-                return cached[1]
+        if _cache_valid(cached, stamp):
+            return cached[2]
         if not file.is_file():
             with self.lock:
                 self._local_cache.setdefault(name, {}).pop(slug, None)
@@ -218,8 +167,10 @@ class Hub:
             return None
         stamp2 = db_stamp(file)
         if stamp is not None and stamp2 == stamp:
-            with self.lock:
-                self._local_cache.setdefault(name, {})[slug] = (stamp, entry)
+            git_key = _stored_git_key(entry)
+            if entry.get("pr") is not None or _current_git_key(entry) == git_key:
+                with self.lock:
+                    self._local_cache.setdefault(name, {})[slug] = (stamp, git_key, entry)
         return entry
 
     def local_entries(self, name):
@@ -245,22 +196,26 @@ class Hub:
                 slug = fname[:-8]
                 if SLUG_RE.fullmatch(slug):
                     db_files.append((slug, Path(entry.path), fname))
+        db_files.sort(key=lambda item: item[0])
         with self.lock:
             prev = dict(self._local_cache.get(name, {}))
         fresh_cache = {}
         result = {}
         for slug, file, fname in db_files:
-            stamp = db_stamp(file, has_wal=(fname in wals))
+            has_wal = fname in wals
+            stamp = db_stamp(file, has_wal=has_wal)
             cached = prev.get(slug)
-            if stamp is not None and cached and cached[0] == stamp:
+            if _cache_valid(cached, stamp):
                 fresh_cache[slug] = cached
-                result[slug] = cached[1]
+                result[slug] = cached[2]
             else:
                 info = read_local_review(file)
                 if info is not None:
                     result[slug] = info
-                    if stamp is not None and db_stamp(file, has_wal=(fname in wals)) == stamp:
-                        fresh_cache[slug] = (stamp, info)
+                    if stamp is not None and db_stamp(file, has_wal=has_wal) == stamp:
+                        git_key = _stored_git_key(info)
+                        if info.get("pr") is not None or _current_git_key(info) == git_key:
+                            fresh_cache[slug] = (stamp, git_key, info)
         with self.lock:
             self._local_cache[name] = fresh_cache
         return result
@@ -289,7 +244,11 @@ class Hub:
                 local = {}
             else:
                 try:
-                    local = self.local_entries(name)
+                    raw_local = self.local_entries(name)
+                    local = {
+                        slug: {k: info[k] for k in _PUBLIC_LOCAL_KEYS if k in info}
+                        for slug, info in raw_local.items()
+                    }
                 except ERRORS:
                     local = {}
                     failed.add(name)
@@ -320,7 +279,7 @@ class Hub:
             if entry and entry.get("pr") == number:
                 return True
         existing = self.local_entries(name)
-        return any(v.get("pr") == number for v in existing.values())
+        return pick_pr_slug(number, existing) is not None
 
     def open_review(self, name, kind, key):
         if name not in self.repos:
@@ -341,12 +300,10 @@ class Hub:
                 with self.lock:
                     self._pr_slugs.pop((name, number), None)
             existing = self.local_entries(name)
-            bound = next((k for k, v in existing.items() if v["pr"] == number), None)
+            bound = pick_pr_slug(number, existing, allow_new=False)
             if not bound and not any(x["number"] == number for x in self.pages.get(name, {}).get("prs", [])):
                 raise LookupError
-            slug = bound or f"pr-{number}"
-            if slug in existing and existing[slug]["pr"] != number:
-                slug = f"github-pr-{number}"
+            slug = bound or pick_pr_slug(number, existing, allow_new=True)
         with self.lock:
             if (name, slug) not in self.reviews:
                 review = Review(repo, slug, common_dir=self.stores[name].parent, toplevel=self.tops[name])
@@ -419,16 +376,18 @@ def cli_list(hub, *, base_url):
     result = []
     for name, repo_path in hub.repos.items():
         local_map = hub.local_entries(name)
+        pr_nums = sorted({info["pr"] for info in local_map.values() if info.get("pr")})
         by_pr = {}
-        standalone = []
-        for slug, info in local_map.items():
-            if info["pr"]:
-                by_pr[info["pr"]] = (slug, info)
-            else:
-                standalone.append((slug, info))
+        for num in pr_nums:
+            slug = pick_pr_slug(num, local_map)
+            if slug is not None:
+                by_pr[num] = (slug, local_map[slug])
+        standalone = [(slug, info) for slug, info in local_map.items() if not info.get("pr")]
+        cached_prs = hub.pages.get(name, {}).get("prs", [])
+        pages_by_num = {pr["number"]: pr for pr in cached_prs if "number" in pr}
         prs = []
         seen_prs = set()
-        for pr in hub.pages.get(name, {}).get("prs", []):
+        for pr in cached_prs:
             if pr.get("state") != "OPEN":
                 continue
             num = pr["number"]
@@ -438,6 +397,7 @@ def cli_list(hub, *, base_url):
             prs.append(
                 {
                     "number": num,
+                    "state": "OPEN",
                     "title": pr.get("title") or loc_info.get("title") or f"#{num}",
                     "isDraft": bool(pr.get("isDraft")),
                     "author": pr.get("author") or "",
@@ -455,9 +415,14 @@ def cli_list(hub, *, base_url):
         for num, (loc_slug, loc_info) in sorted(by_pr.items()):
             if num in seen_prs:
                 continue
+            page_pr = pages_by_num.get(num)
+            pr_state = (page_pr.get("state") if page_pr else None) or loc_info.get("pr_state")
+            if pr_state and pr_state != "OPEN":
+                continue
             prs.append(
                 {
                     "number": num,
+                    "state": pr_state or "UNKNOWN",
                     "title": loc_info["title"],
                     "isDraft": False,
                     "author": "",
@@ -505,7 +470,7 @@ class Dashboard(Handler):
             hub.refresh()
             html = (ASSETS / "hub.html").read_text(encoding="utf-8")
             if "<!--BOOT-->" in html:
-                boot = json.dumps(hub.snapshot("open", slim=True), separators=(",", ":")).replace("</", "<\\/")
+                boot = json.dumps(hub.snapshot("open", slim=True), separators=(",", ":")).replace("<", "\\u003c")
                 html = html.replace("<!--BOOT-->", f'<script id="boot" type="application/json">{boot}</script>', 1)
                 return self.respond(html.encode("utf-8"), 200, "text/html; charset=utf-8", etag=False)
             return self.asset("hub.html")

@@ -87,6 +87,28 @@ def _merge_base(repo, base, head):
     return mb
 
 
+PR_VIEW_FIELDS = (
+    "baseRefOid,headRefOid,title,url,body,state,isDraft,author,"
+    "baseRefName,headRefName,mergeable,mergeStateStatus,reviewDecision"
+)
+
+DEFAULT_PR_META = {
+    "state": None,
+    "isDraft": None,
+    "url": None,
+    "author": None,
+    "baseRefName": None,
+    "headRefName": None,
+    "mergeable": None,
+    "mergeStateStatus": None,
+    "reviewDecision": None,
+}
+
+
+def _opt_str(value):
+    return value if isinstance(value, str) and value else None
+
+
 def _extract_pr_info(pr):
     raw_author = pr.get("author")
     if isinstance(raw_author, dict):
@@ -97,12 +119,41 @@ def _extract_pr_info(pr):
         author = None
     body = pr.get("body") if isinstance(pr.get("body"), str) else ""
     meta = {
-        "state": pr.get("state") if isinstance(pr.get("state"), str) else None,
+        "state": _opt_str(pr.get("state")),
         "isDraft": pr.get("isDraft") if isinstance(pr.get("isDraft"), bool) else None,
-        "url": pr.get("url") if isinstance(pr.get("url"), str) else None,
+        "url": _opt_str(pr.get("url")),
         "author": author,
+        "baseRefName": _opt_str(pr.get("baseRefName")),
+        "headRefName": _opt_str(pr.get("headRefName")),
+        "mergeable": _opt_str(pr.get("mergeable")),
+        "mergeStateStatus": _opt_str(pr.get("mergeStateStatus")),
+        "reviewDecision": _opt_str(pr.get("reviewDecision")),
     }
     return body, meta
+
+
+def _resolve_local_refs(repo, base_ref, head_ref):
+    refs = (base_ref, head_ref)
+    if any("\n" in r or "\r" in r for r in refs):
+        base, head = (
+            run(repo, "git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").strip()
+            for ref in refs
+        )
+    else:
+        lines = _batch_check(repo, (refs[0] + "^{commit}", refs[1] + "^{commit}"))
+        if len(lines) != 2 or not all(line.endswith(" commit") for line in lines):
+            raise RuntimeError("无效的提交引用")
+        base, head = (line.split(" ", 1)[0] for line in lines)
+    return _merge_base(repo, base, head), head
+
+
+def resolve_local_range(repo, base_ref, head_ref):
+    if not (repo and base_ref and head_ref and Path(repo).is_dir()):
+        return None
+    try:
+        return _resolve_local_refs(repo, base_ref, head_ref)
+    except ERRORS:
+        return None
 
 
 def _resolve_revisions(source):
@@ -117,7 +168,7 @@ def _resolve_revisions(source):
                 str(source["pr"]),
                 *(["-R", source["github"]] if source.get("github") else []),
                 "--json",
-                "baseRefOid,headRefOid,title,url,body,state,isDraft,author",
+                PR_VIEW_FIELDS,
             )
         )
         base, head = pr["baseRefOid"], pr["headRefOid"]
@@ -142,18 +193,8 @@ def _resolve_revisions(source):
         title = source["title"] or pr["title"]
         pr_body, pr_meta = _extract_pr_info(pr)
         return _merge_base(repo, base, head), head, title, pr_body, pr_meta
-    refs = (source["base"], source["head"])
-    if any("\n" in r or "\r" in r for r in refs):
-        base, head = (
-            run(repo, "git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").strip()
-            for ref in refs
-        )
-    else:
-        lines = _batch_check(repo, (refs[0] + "^{commit}", refs[1] + "^{commit}"))
-        if len(lines) != 2 or not all(line.endswith(" commit") for line in lines):
-            raise RuntimeError("无效的提交引用")
-        base, head = (line.split(" ", 1)[0] for line in lines)
-    return _merge_base(repo, base, head), head, source["title"], "", None
+    base, head = _resolve_local_refs(repo, source["base"], source["head"])
+    return base, head, source["title"], "", None
 
 
 def revisions(source):
@@ -888,9 +929,7 @@ class Review:
             state["pr_body"] = record.get("pr_body") if isinstance(record.get("pr_body"), str) else ""
             raw_meta = record.get("pr_meta")
             state["pr_meta"] = (
-                raw_meta
-                if isinstance(raw_meta, dict)
-                else {"state": None, "isDraft": None, "url": None, "author": None}
+                {**DEFAULT_PR_META, **raw_meta} if isinstance(raw_meta, dict) else dict(DEFAULT_PR_META)
             )
         else:
             state["pr_body"] = ""
@@ -1087,11 +1126,6 @@ def _raw_file_blob(repo, sha, path):
     if obj_type != "blob":
         return {"content": None, "binary": False, "deleted": False}
     return _decode_blob(run_bytes(repo, "git", "cat-file", "blob", oid))
-
-
-def file_blob(repo, state, sha, path):
-    validate_commit_file(state, sha, path)
-    return _raw_file_blob(repo, sha, path)
 
 
 def source_range(patch, data):
@@ -1303,7 +1337,7 @@ TAILNET = IPv4Network("100.64.0.0/10")
 PUBLIC_ASSETS = {
     **{
         f"/{name}.js": "text/javascript; charset=utf-8"
-        for name in ("review-tools", "markdown", "markdown-it", "install")
+        for name in ("review-tools", "markdown", "markdown-it")
     },
     **{f"/{name}.png": "image/png" for name in ("icon-192", "icon-512", "apple-touch-icon")},
     "/icon.svg": "image/svg+xml",
@@ -1316,6 +1350,97 @@ def static_asset(name, compressed):
     if compressed:
         body = gzip.compress(body, compresslevel=1, mtime=0)
     return body, '"' + sha256(body).hexdigest() + '"'
+
+
+class UpstreamError(RuntimeError):
+    pass
+
+
+PR_REVIEW_FLAGS = {
+    "approve": "--approve",
+    "request_changes": "--request-changes",
+    "comment": "--comment",
+}
+
+PR_MERGE_FLAGS = {
+    "squash": "--squash",
+    "merge": "--merge",
+    "rebase": "--rebase",
+}
+
+
+def _require_pr_source(review):
+    if not review.path.is_file() or not review.path.stat().st_size:
+        raise ValueError("请先运行 init")
+    raw, source, _, _ = review._read_raw()
+    if raw is None or not isinstance(source, dict):
+        raise ValueError("请先运行 init")
+    if not source.get("pr"):
+        raise ValueError("仅 GitHub PR 支持此操作")
+    return source
+
+
+def _run_gh_action(repo, *command):
+    try:
+        result = subprocess.run(command, cwd=repo, check=False, capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise UpstreamError(f"执行 gh 失败：{exc}") from exc
+    if result.returncode:
+        err = result.stderr.decode(errors="replace").strip() or result.stdout.decode(errors="replace").strip()
+        raise UpstreamError(err or "gh 命令执行失败")
+    return result.stdout.decode(errors="replace")
+
+
+def pr_action(review, action_type, data):
+    source = _require_pr_source(review)
+    pr_num = source["pr"]
+    if type(pr_num) is not int or pr_num < 1:
+        raise ValueError("无效的 PR 编号")
+    cmd = ["gh", "pr", action_type, str(pr_num)]
+    if source.get("github"):
+        cmd.extend(["-R", source["github"]])
+    if action_type == "review":
+        if data.keys() - {"action", "body"}:
+            raise ValueError("包含不支持的字段")
+        action = data.get("action")
+        if not isinstance(action, str) or action not in PR_REVIEW_FLAGS:
+            raise ValueError("无效的审阅操作，仅支持 approve、request_changes、comment")
+        body = data.get("body", "")
+        if body is None:
+            body = ""
+        if not isinstance(body, str):
+            raise ValueError("body 必须为字符串")
+        if action in ("request_changes", "comment") and not body.strip():
+            raise ValueError("request_changes 和 comment 操作需要填写审阅意见")
+        cmd.append(PR_REVIEW_FLAGS[action])
+        if body.strip():
+            cmd.extend(["--body", body])
+    elif action_type == "merge":
+        if data.keys() - {"method", "delete_branch"}:
+            raise ValueError("包含不支持的字段")
+        method = data.get("method")
+        if not isinstance(method, str) or method not in PR_MERGE_FLAGS:
+            raise ValueError("无效的合并方式，仅支持 squash、merge、rebase")
+        delete_branch = data.get("delete_branch", False)
+        if not isinstance(delete_branch, bool):
+            raise ValueError("delete_branch 必须为布尔值")
+        cmd.append(PR_MERGE_FLAGS[method])
+        if delete_branch:
+            cmd.append("--delete-branch")
+    elif action_type in ("close", "reopen"):
+        if data:
+            raise ValueError("包含不支持的字段")
+    else:
+        raise ValueError("不支持的 PR 操作")
+    _run_gh_action(review.repo, *cmd)
+    try:
+        with review.head_lock, review.state(refresh=True, include_stats=True) as state:
+            if review.last_head and state["head"] != review.last_head:
+                print("SHOW_ME_CHANGE_HEAD", state["head"], flush=True)
+            review.last_head = state["head"]
+            return state
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+        raise UpstreamError(str(exc)) from exc
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1414,6 +1539,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         except (ValueError, TypeError, RecursionError) as exc:
             self.send_error(400, str(exc))
+        except UpstreamError as exc:
+            self.send_error(502, str(exc))
         except ERRORS as exc:
             self.send_error(500, str(exc))
 
@@ -1446,17 +1573,22 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get_content_type() != "application/json":
             return self.send_error(415, "需要 application/json")
         size = int(self.headers.get("Content-Length", "0"))
-        if not 0 < size <= 1048576:
-            raise ValueError("请求长度无效")
-        data = json.loads(self.rfile.read(size))
-        if not isinstance(data, dict):
-            return self.send_error(400, "需要 JSON 对象")
+        if size == 0 and path in ("/api/pr/close", "/api/pr/reopen"):
+            data = {}
+        else:
+            if not 0 < size <= 1048576:
+                raise ValueError("请求长度无效")
+            data = json.loads(self.rfile.read(size))
+            if not isinstance(data, dict):
+                return self.send_error(400, "需要 JSON 对象")
         if path == "/api/reviewed":
             with review.state(write=True) as state:
                 result = mark_reviewed(state, data)
         elif path == "/api/comments":
             with review.state(write=True, include_stats=("base" in data or "head" in data)) as state:
                 result = add_comment(review.repo, state, data)
+        elif path in ("/api/pr/review", "/api/pr/merge", "/api/pr/close", "/api/pr/reopen"):
+            result = pr_action(review, path.rsplit("/", 1)[1], data)
         else:
             match = re.fullmatch(r"/api/comments/([1-9][0-9]*)", path)
             if not match:
@@ -1482,41 +1614,182 @@ def serve(review, host, port):
         server.serve_forever()
 
 
-def summarize_state(state):
+def comment_counts(comments):
+    open_comments = [c for c in (comments or ()) if isinstance(c, dict) and not c.get("resolved")]
+    needs_reply = 0
+    awaiting_human = 0
+    outdated = 0
+    for note in open_comments:
+        if _last_author(note) == "agent":
+            awaiting_human += 1
+        else:
+            needs_reply += 1
+        if note.get("outdated"):
+            outdated += 1
+    return {
+        "open": len(open_comments),
+        "needs_reply": needs_reply,
+        "awaiting_human": awaiting_human,
+        "outdated": outdated,
+    }
+
+
+def file_progress(state):
+    if "stats" in state:
+        net_files = list(state["stats"])
+    elif "versions" in state:
+        net_files = list(state["versions"].get("files", ()))
+    else:
+        net_files = []
     ver_files = state.get("versions", {}).get("files", {})
-    read_set = set(state.get("reviewed", {}).get("files", {}))
-    stale_set = set(state.get("stale_files", {}))
-    read_files = [p for p in ver_files if p in read_set]
-    stale_files = [p for p in ver_files if p in stale_set]
-    unread_files = [p for p in ver_files if p not in read_set and p not in stale_set]
+    eff_files = state.get("reviewed", {}).get("files", {})
+    stale_map = state.get("stale_files", {})
+    read_files = []
+    stale_files = []
+    unread_files = []
+    for path in net_files:
+        cur_ver = ver_files.get(path)
+        if cur_ver and eff_files.get(path) == cur_ver:
+            read_files.append(path)
+        elif path in stale_map:
+            stale_files.append(path)
+        else:
+            unread_files.append(path)
+    return {
+        "total": len(net_files),
+        "read": read_files,
+        "unread": unread_files,
+        "stale": stale_files,
+    }
+
+
+def pick_pr_slug(pr_number, entries_by_slug, *, allow_new=False):
+    matches = sorted(
+        slug
+        for slug, info in entries_by_slug.items()
+        if isinstance(info, dict) and info.get("pr") == pr_number
+    )
+    if matches:
+        for preferred in (f"pr-{pr_number}", f"github-pr-{pr_number}"):
+            if preferred in matches:
+                return preferred
+        return matches[0]
+    if allow_new:
+        slug = f"pr-{pr_number}"
+        if slug in entries_by_slug:
+            slug = f"github-pr-{pr_number}"
+        return slug
+    return None
+
+
+def _stored_file_progress(stored, repo, base, head):
+    if not (repo and base and head and Path(repo).is_dir()):
+        return 0, 0
+    stored_reviewed = stored.get("reviewed")
+    if not isinstance(stored_reviewed, dict):
+        stored_reviewed = {}
+    stored_files = stored_reviewed.get("files")
+    if not isinstance(stored_files, dict):
+        stored_files = {}
+    file_cov = stored.get("file_coverage") if isinstance(stored.get("file_coverage"), dict) else {}
+    auto_reviewed = stored.get("auto_reviewed") if isinstance(stored.get("auto_reviewed"), dict) else {}
+    try:
+        stats = diff_stats(repo, base, head)
+        if not stats:
+            return 0, 0
+        if not stored_files:
+            return 0, len(stats)
+        commits = list(history(repo, base, head, include_stats=False))
+        latest_files = {path: c["sha"] for c in commits for path in c["files"]}
+        mini_state = {
+            "commits": commits,
+            "items": stored.get("items", []),
+            "stats": stats,
+            "versions": {"files": latest_files, "items": {}},
+        }
+        mini_state["reviewed"], mini_state["stale_files"] = project_reviewed(
+            stored_reviewed, auto_reviewed, file_cov, mini_state
+        )
+        progress = file_progress(mini_state)
+        return len(progress["read"]), progress["total"]
+    except ERRORS:
+        return 0, 0
+
+
+def read_review_summary(file, *, fallback_repo=None):
+    try:
+        mtime = file.stat().st_mtime
+        with closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+            row = db.execute("SELECT data FROM review WHERE id=1").fetchone()
+            if not row:
+                return None
+            stored = json.loads(row[0])
+    except (sqlite3.Error, ValueError, KeyError, OSError):
+        return None
+    source = stored.get("source")
+    if not isinstance(source, dict):
+        return None
+    pr_num = source.get("pr")
+    last_pr = stored.get("last_pr")
+    last_pr_ok = isinstance(last_pr, list) and len(last_pr) >= 2 and last_pr[0] and last_pr[1]
+    last_pr_title = (
+        last_pr[2]
+        if isinstance(last_pr, list) and len(last_pr) >= 3 and isinstance(last_pr[2], str) and last_pr[2]
+        else None
+    )
+    raw_meta = stored.get("pr_meta")
+    pr_state = _opt_str(raw_meta.get("state")) if isinstance(raw_meta, dict) else None
+    raw_repo = source.get("repo")
+    repo = raw_repo if raw_repo and Path(raw_repo).is_dir() else fallback_repo
+    base_ref = None if pr_num else source.get("base")
+    head_ref = None if pr_num else source.get("head")
+    if pr_num:
+        base, head = (last_pr[0], last_pr[1]) if last_pr_ok else (None, None)
+    else:
+        pair = resolve_local_range(repo, base_ref, head_ref)
+        base, head = pair if pair else (None, None)
+    items = stored.get("items")
+    if not isinstance(items, list):
+        items = []
+    counts = comment_counts(stored.get("comments", []))
+    reviewed_files, total_files = _stored_file_progress(stored, repo, base, head)
+    return {
+        "title": source.get("title") or (last_pr_title if pr_num else None) or file.stem,
+        "pr": pr_num,
+        "pr_state": pr_state,
+        "repo": repo,
+        "base_ref": base_ref,
+        "head_ref": head_ref,
+        "base": base,
+        "head": head,
+        "topics": len({i["group"] for i in items if isinstance(i, dict) and "group" in i}),
+        "notes": counts["open"],
+        "awaiting_human": counts["awaiting_human"],
+        "awaiting_agent": counts["needs_reply"],
+        "reviewed_files": reviewed_files,
+        "total_files": total_files,
+        "updated_at": int(mtime),
+        "updated_at_iso": datetime.fromtimestamp(mtime, timezone.utc).isoformat(),
+    }
+
+
+def summarize_state(state):
+    files = file_progress(state)
     covered_commits = {sha for item in state.get("items", []) for sha in item.get("commits", ())}
     uncovered_commits = [c["sha"] for c in state.get("commits", []) if c["sha"] not in covered_commits]
-    open_comments = [c for c in state.get("comments", []) if not c.get("resolved")]
-    needs_reply = sum(1 for c in open_comments if c.get("last_author") == "user")
-    awaiting_human = sum(1 for c in open_comments if c.get("last_author") == "agent")
-    outdated = sum(1 for c in open_comments if c.get("outdated"))
+    counts = comment_counts(state.get("comments", []))
     return {
         "review": state["review"],
         "title": state["title"],
         "base": state["base"],
         "head": state["head"],
-        "files": {
-            "total": len(ver_files),
-            "read": read_files,
-            "unread": unread_files,
-            "stale": stale_files,
-        },
+        "files": files,
         "items": {
             "total": len(state.get("items", [])),
             "uncovered_commits": uncovered_commits,
         },
-        "comments": {
-            "open": len(open_comments),
-            "needs_reply": needs_reply,
-            "awaiting_human": awaiting_human,
-            "outdated": outdated,
-        },
-        "ready": not unread_files and not stale_files and not open_comments,
+        "comments": counts,
+        "ready": not files["unread"] and not files["stale"] and not counts["open"],
     }
 
 
@@ -1546,56 +1819,34 @@ def _iter_review_dbs(common):
 
 def resolve_review_by_pr(repo, pr_number, *, for_init=False):
     common, toplevel = _repo_dirs(repo)
-    matches = []
-    existing_slugs = set()
-    for slug, db_file in _iter_review_dbs(common):
-        existing_slugs.add(slug)
-        source = _read_db_source(db_file)
-        if isinstance(source, dict) and source.get("pr") == pr_number:
-            matches.append(slug)
-    if matches:
-        for preferred in (f"pr-{pr_number}", f"github-pr-{pr_number}"):
-            if preferred in matches:
-                return Review(repo, preferred, common_dir=common, toplevel=toplevel)
-        return Review(repo, matches[0], common_dir=common, toplevel=toplevel)
-    if for_init:
-        slug = f"pr-{pr_number}"
-        if slug in existing_slugs:
-            slug = f"github-pr-{pr_number}"
-        return Review(repo, slug, common_dir=common, toplevel=toplevel)
-    raise LookupError(f"未找到绑定 PR #{pr_number} 的审阅")
+    entries = {slug: _read_db_source(db_file) for slug, db_file in _iter_review_dbs(common)}
+    slug = pick_pr_slug(pr_number, entries, allow_new=for_init)
+    if slug is None:
+        raise LookupError(f"未找到绑定 PR #{pr_number} 的审阅")
+    return Review(repo, slug, common_dir=common, toplevel=toplevel)
 
 
 def list_reviews(repo):
     common, toplevel = _repo_dirs(repo)
     rows = []
     for slug, db_file in _iter_review_dbs(common):
-        source = _read_db_source(db_file)
-        if not isinstance(source, dict):
+        info = read_review_summary(db_file, fallback_repo=str(toplevel))
+        if info is None:
             continue
-        try:
-            updated_at = datetime.fromtimestamp(db_file.stat().st_mtime, timezone.utc).isoformat()
-            rev = Review(repo, slug, common_dir=common, toplevel=toplevel)
-            with rev.state(local=True) as state:
-                ver_files = state.get("versions", {}).get("files", {})
-                read_files = state.get("reviewed", {}).get("files", {}) if "versions" in state else {}
-                open_comments = [c for c in state.get("comments", []) if not c.get("resolved")]
-                rows.append(
-                    {
-                        "review": slug,
-                        "pr": source.get("pr"),
-                        "title": state.get("title") or source.get("title") or slug,
-                        "head": state.get("head"),
-                        "reviewed_files": len(read_files),
-                        "total_files": len(ver_files),
-                        "open_comments": len(open_comments),
-                        "needs_reply": sum(1 for c in open_comments if c.get("last_author") == "user"),
-                        "awaiting_human": sum(1 for c in open_comments if c.get("last_author") == "agent"),
-                        "updated_at": updated_at,
-                    }
-                )
-        except (sqlite3.Error, ValueError, KeyError, OSError, RuntimeError):
-            continue
+        rows.append(
+            {
+                "review": slug,
+                "pr": info["pr"],
+                "title": info["title"],
+                "head": info["head"],
+                "reviewed_files": info["reviewed_files"],
+                "total_files": info["total_files"],
+                "open_comments": info["notes"],
+                "needs_reply": info["awaiting_agent"],
+                "awaiting_human": info["awaiting_human"],
+                "updated_at": info["updated_at_iso"],
+            }
+        )
     rows.sort(key=lambda r: (r["updated_at"], r["review"]), reverse=True)
     return rows
 

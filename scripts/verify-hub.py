@@ -275,6 +275,7 @@ else:sys.exit(1)
                 # 10. Verify Agent reply surfaces 待复核 1 badge & hub CLI inbox/list subcommands
                 inbox_agent = hub_cli("inbox", "--awaiting", "agent")
                 assert len(inbox_agent) == 1 and inbox_agent[0]["slug"] == "pr-12" and inbox_agent[0]["awaiting_agent"] == 1, inbox_agent
+                assert inbox_agent[0]["title"] == "alpha 示例改动", inbox_agent
                 assert hub_cli("inbox", "--awaiting", "human") == []
 
                 anchored = cli(root / "alpha", "comments")[0]
@@ -283,12 +284,21 @@ else:sys.exit(1)
 
                 inbox_human = hub_cli("inbox", "--awaiting", "human")
                 assert len(inbox_human) == 1 and inbox_human[0]["awaiting_human"] == 1 and inbox_human[0]["reviewed_files"] == 1, inbox_human
+                assert inbox_human[0]["title"] == "alpha 示例改动", inbox_human
                 assert hub_cli("inbox", "--awaiting", "agent") == []
 
                 listed = hub_cli("list")
                 assert {r["repo"] for r in listed} == {"demo/alpha", "demo/beta"}, listed
                 alpha_entry = next(r for r in listed if r["repo"] == "demo/alpha")
+                assert alpha_entry["prs"][0]["state"] == "OPEN", alpha_entry
                 assert alpha_entry["prs"][0]["awaiting_human"] == 1 and alpha_entry["prs"][0]["reviewed_files"] == 1
+                assert alpha_entry["prs"][0]["total_files"] == 1
+
+                # Ephemeral file old.txt must be excluded consistently across status --summary, review list, and Hub
+                alpha_sum = cli(root / "alpha", "status", "--summary")
+                assert alpha_sum["files"] == {"total": 1, "read": ["doc.md"], "unread": [], "stale": []}, alpha_sum
+                alpha_rev_list = json.loads(cmd(root / "alpha", sys.executable, APP / "scripts/review.py", "list"))
+                assert alpha_rev_list[0]["reviewed_files"] == 1 and alpha_rev_list[0]["total_files"] == 1, alpha_rev_list
 
                 desktop.reload()
                 alpha_row = desktop.locator('#list .row[href="/r/demo/alpha/pr/12/"]')
@@ -324,6 +334,57 @@ else:sys.exit(1)
                 expect(land.locator(".m-bar")).to_be_visible()  # Landscape uses compact bar!
                 assert land.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 land.close()
+
+                # 12. Wave 4 Hub regressions: ready=true after resolve, merged PR excluded from hub list,
+                #     local branch commit cache invalidation, and SSR <!-- <script> escaping
+                cli(root / "alpha", "resolve", str(anchored["id"]))
+                alpha_ready = cli(root / "alpha", "status", "--summary")
+                assert alpha_ready["ready"] is True and alpha_ready["files"]["unread"] == [], alpha_ready
+
+                # Opening a local review for MERGED PR #10 must NOT mix it into hub list's OPEN prs
+                merged_pr_json = json.loads((root / "alpha/prs.json").read_text())[1]
+                (root / "alpha/pr.json").write_text(json.dumps(merged_pr_json))
+                cmd(root / "alpha", sys.executable, APP / "scripts/review.py", "--review", "pr-10", "init", "--pr", "10")
+                listed_after_merged = hub_cli("list")
+                alpha_prs_after = next(r for r in listed_after_merged if r["repo"] == "demo/alpha")["prs"]
+                assert [p["number"] for p in alpha_prs_after] == [12], alpha_prs_after
+
+                # Local branch new commit must invalidate Hub _local_cache immediately
+                before_pulls = desktop.request.get(url + "/api/pulls?scope=open").json()
+                beta_before = next(r for r in before_pulls["repositories"] if r["name"] == "demo/beta")["local"]["pr-12"]
+                assert beta_before["total_files"] == 1, beta_before
+                (root / "beta/extra.txt").write_text("new file\n")
+                cmd(root / "beta", "git", "add", "extra.txt")
+                cmd(root / "beta", "git", "commit", "-qm", "add extra file")
+                after_pulls = desktop.request.get(url + "/api/pulls?scope=open").json()
+                beta_after = next(r for r in after_pulls["repositories"] if r["name"] == "demo/beta")["local"]["pr-12"]
+                assert beta_after["total_files"] == 2, beta_after
+
+                # SSR <!--BOOT--> escapes '<' to '\u003c' for titles containing '<!-- <script>'
+                xss_title = "安全标题 <!-- <script>alert(1)</script>"
+                cmd(
+                    root / "beta",
+                    sys.executable,
+                    APP / "scripts/review.py",
+                    "--review",
+                    "xss-local",
+                    "init",
+                    "--base",
+                    "main",
+                    "--head",
+                    "topic",
+                    "--title",
+                    xss_title,
+                )
+                raw_home = desktop.request.get(url + "/").text()
+                boot_prefix = '<script id="boot" type="application/json">'
+                b_start = raw_home.index(boot_prefix) + len(boot_prefix)
+                b_end = raw_home.index("</script>", b_start)
+                boot_raw = raw_home[b_start:b_end]
+                assert "<" not in boot_raw, boot_raw
+                assert r"\u003c!-- \u003cscript>alert(1)\u003c/script>" in boot_raw, boot_raw
+                desktop.reload()
+                expect(desktop.locator("#list")).to_contain_text(xss_title)
 
                 desktop.close()
                 phone.close()
