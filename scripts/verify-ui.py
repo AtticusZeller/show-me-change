@@ -209,27 +209,32 @@ def exercise(page, url, cli, first, last, git, root, folder, mobile):
     assert_english_chrome(page)
     page.screenshot(path=folder / "stream-diff.png")
 
+    # .file-head must NOT contain static .file-mode buttons (replaced by floating Source|Preview capsule)
+    expect(doc_card.locator(".file-head .file-mode")).to_have_count(0)
+
     # Mobile mode button label must match aria-pressed and .file-head is static (no 3-layer sticky stack)
     if mobile:
         mmode = page.locator("#mMode")
-        expect(mmode).to_have_text("Diff")
+        expect(mmode).to_have_text("Source")
         expect(mmode).to_have_attribute("aria-pressed", "false")
         head_pos = doc_card.locator(".file-head").evaluate("el => getComputedStyle(el).position")
         assert head_pos == "static", f"Expected static .file-head on mobile, got {head_pos}"
-        expect(doc_card.locator(".file-head .file-mode")).to_be_hidden()
 
-    # Double-click on code does not leave composer open
+    # Clicking or double-clicking diff code body must NEVER open composer (only gutter 💬 button triggers comments)
     if not mobile:
+        ex_card.locator(".diff-body .dline.add .code").first.click()
+        expect(page.locator(".composer")).to_have_count(0)
         ex_card.locator(".diff-body .dline.add .code").first.dblclick()
         expect(page.locator(".composer")).to_have_count(0)
 
-    # Toggle Full on docs/使用说明.md and verify Markdown rendering, table first-col nowrap, anchor scroll-margin, and cross-file #anchor
+    # Toggle Preview on docs/使用说明.md via floating [Source | Preview] capsule (or mobile #mMode)
     if mobile:
         act(page.locator("#mMode"))
-        expect(page.locator("#mMode")).to_have_text("Full")
+        expect(page.locator("#mMode")).to_have_text("Preview")
         expect(page.locator("#mMode")).to_have_attribute("aria-pressed", "true")
     else:
-        act(doc_card.locator('.file-mode button[data-set-mode="full"]'))
+        doc_card.hover()
+        act(doc_card.locator('.float-mode-pill button[data-set-mode="full"]'))
     expect(doc_card.locator(".md-body h1")).to_have_text("使用说明")
     expect(doc_card.locator(".md-body .table-wrap table")).to_have_count(1)
     table_style = doc_card.locator(".md-body td:first-child code").first.evaluate(
@@ -277,14 +282,15 @@ def exercise(page, url, cli, first, last, git, root, folder, mobile):
     )
     assert cross_anchor["inView"] and cross_anchor["h2Top"] >= cross_anchor["headBottom"] - 1, cross_anchor
 
-    # Switch docs/使用说明.md back to Diff mode
+    # Switch docs/使用说明.md back to Source mode
     if mobile:
         act(page.locator("#mPick"))
         act(page.locator('#mDrawer .tree-file[data-open-file="docs/使用说明.md"]'))
         act(page.locator("#mMode"))
-        expect(page.locator("#mMode")).to_have_text("Diff")
+        expect(page.locator("#mMode")).to_have_text("Source")
     else:
-        act(doc_card.locator('.file-mode button[data-set-mode="diff"]'))
+        doc_card.hover()
+        act(doc_card.locator('.float-mode-pill button[data-set-mode="diff"]'))
     expect(doc_card.locator(".diff-body")).to_contain_text("使用说明")
 
     # Add line comment on example.txt (range mode -> c.base set; will become stale in c3)
@@ -298,21 +304,19 @@ def exercise(page, url, cli, first, last, git, root, folder, mobile):
     act(ex_card.locator('.composer [type="submit"]'))
     expect(ex_card.locator(".diff-body .inline-thread")).to_contain_text("示例行需要补充边界说明。")
     if mobile:
-        # Mobile nested Reply composer must NOT overflow .inline-thread right boundary
-        act(ex_card.locator(".diff-body .inline-thread [data-reply]").first)
-        expect(ex_card.locator(".diff-body .inline-thread .composer.bare")).to_be_visible()
+        # Mobile persistent bottom Leave a reply... bar must NOT overflow .inline-thread boundaries
+        reply_bar = ex_card.locator(".diff-body .inline-thread .c-reply-bar").first
+        expect(reply_bar).to_be_visible()
         reply_bounds = ex_card.locator(".diff-body .inline-thread").first.evaluate(
             """thread => {
-              const comp = thread.querySelector('.composer.bare')
+              const bar = thread.querySelector('.c-reply-bar')
               const tr = thread.getBoundingClientRect()
-              const cr = comp ? comp.getBoundingClientRect() : null
-              return { threadRight: tr.right, threadLeft: tr.left, compRight: cr ? cr.right : 9999, compLeft: cr ? cr.left : -9999 }
+              const br = bar ? bar.getBoundingClientRect() : null
+              return { threadRight: tr.right, threadLeft: tr.left, barRight: br ? br.right : 9999, barLeft: br ? br.left : -9999 }
             }"""
         )
-        assert reply_bounds["compRight"] <= reply_bounds["threadRight"] + 0.5, f"Mobile Reply composer overflows thread: {reply_bounds}"
-        assert reply_bounds["compLeft"] >= reply_bounds["threadLeft"] - 0.5, f"Mobile Reply composer clips left: {reply_bounds}"
-        act(ex_card.locator(".diff-body .inline-thread .composer.bare [data-cancel-compose]"))
-        expect(ex_card.locator(".composer")).to_have_count(0)
+        assert reply_bounds["barRight"] <= reply_bounds["threadRight"] + 0.5, f"Mobile reply bar overflows thread: {reply_bounds}"
+        assert reply_bounds["barLeft"] >= reply_bounds["threadLeft"] - 0.5, f"Mobile reply bar clips left: {reply_bounds}"
 
     # Add line comment on docs/使用说明.md (untouched in c3 -> stays inline)
     act(doc_card.locator(".lno").first)
@@ -326,7 +330,7 @@ def exercise(page, url, cli, first, last, git, root, folder, mobile):
     assert resp.value.ok
     expect(doc_card).to_have_class(re.compile(r"\bis-collapsed\b"))
     expect(doc_card.locator(".file-body")).to_be_hidden()
-    expect(doc_card.locator(".file-mode")).to_be_hidden()
+    expect(doc_card.locator(".card-float-tools")).to_be_hidden()
     page.screenshot(path=folder / "stream-collapsed.png")
 
     # Clicking collapsed header re-expands it cleanly
@@ -482,23 +486,34 @@ def exercise(page, url, cli, first, last, git, root, folder, mobile):
     expect(page.locator(".inbox-card")).to_have_count(expected_open)
     expect(page.locator('.inbox-card[data-cid="2"]')).to_contain_text("Agent replied")
     expect(page.locator('.inbox-card[data-cid="2"]')).to_contain_text("Outdated")
-    act(page.locator('.inbox-card[data-cid="1"] [data-reply="1"]'))
-    expect(page.locator(".composer textarea")).to_be_focused()
+    reply_inp = page.locator('.inbox-card[data-cid="1"] .c-reply-input')
+    act(reply_inp)
+    expect(reply_inp).to_be_focused()
     page.keyboard.press("Escape")
-    expect(page.locator(".composer")).to_have_count(0)
+    expect(reply_inp).not_to_be_focused()
     expect(page.locator("#inboxBtn")).to_have_attribute("aria-pressed", "true")
     expect(page.locator(".inbox-card")).to_have_count(expected_open)
 
-    act(page.locator('.inbox-card [data-resolve="1"]'))
+    card1 = page.locator('.inbox-card[data-cid="1"]')
+    if not mobile:
+        card1.hover()
+    act(card1.locator('[data-resolve="1"]'))
     expect(page.locator(".inbox-card")).to_have_count(expected_open - 1)
     expect(page.locator("#toast .toast-act")).to_have_text("Undo")
     act(page.locator("#toast .toast-act"))
     expect(page.locator(".inbox-card")).to_have_count(expected_open)
-    act(page.locator('.inbox-card [data-resolve="1"]'))
+    if not mobile:
+        card1.hover()
+    act(card1.locator('[data-resolve="1"]'))
     expect(page.locator(".inbox-card")).to_have_count(expected_open - 1)
     act(page.locator('#inboxSeg button[data-inbox="resolved"]'))
     expect(page.locator(".inbox-card")).to_have_count(1)
-    act(page.locator('.inbox-card [data-delete="1"]'))
+    res_card = page.locator('.inbox-card[data-cid="1"]')
+    if not mobile:
+        res_card.hover()
+    act(res_card.locator('[data-thread-menu="1"]'))
+    expect(page.locator("#floatingMenu")).to_be_visible()
+    act(page.locator('#floatingMenu [data-delete="1"]'))
     expect(page.locator(".inbox-card")).to_have_count(0)
 
 
@@ -577,6 +592,25 @@ def _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mo
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert_english_chrome(page)
     page.screenshot(path=folder / f"pr-bar-{width}.png")
+
+    # PR pill click opens Linear dropdown menu (Open in GitHub, Copy branch name, Copy checkout command, Copy PR number...)
+    page.locator("#prGhBtn").click()
+    expect(page.locator("#prPillMenu")).to_be_visible()
+    expect(page.locator("#prPillMenu")).to_contain_text("Open in GitHub")
+    expect(page.locator("#prPillMenu")).to_contain_text("Copy GitHub URL")
+    expect(page.locator("#prPillMenu")).to_contain_text("Copy branch name")
+    expect(page.locator("#prPillMenu")).to_contain_text("Copy checkout command")
+    expect(page.locator("#prPillMenu")).to_contain_text("Copy pull request number")
+    if not mobile:
+        page.screenshot(path=folder / f"w9c-pr-pill-menu-{width}.png")
+    page.locator('#prPillMenu [data-pr-pill-act="copy-checkout"]').click()
+    expect(page.locator("#prPillMenu")).to_have_count(0)
+    expect(page.locator("#toast")).to_contain_text("Checkout command copied")
+    # Reopen and verify Escape closes cleanly
+    page.locator("#prGhBtn").click()
+    expect(page.locator("#prPillMenu")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.locator("#prPillMenu")).to_have_count(0)
 
     # Overview PR description frameless block + expanded scroll restore + relative link jump with #anchor
     expect(page.locator("#prDescCard")).to_be_visible()
@@ -992,7 +1026,8 @@ def exercise_pr_and_regressions(browser, url, folder):
     page_big.goto(url + "?file=example.txt")
     ex_big = card_loc(page_big, "example.txt")
     expect(ex_big.locator(".diff-body")).to_contain_text("示例内容")
-    ex_big.locator('.file-mode button[data-set-mode="full"]').click()
+    ex_big.hover()
+    ex_big.locator('.float-mode-pill button[data-set-mode="full"]').click()
     expect(ex_big.locator(".raw-chunk-row")).to_have_count(14)
     chunk_check = ex_big.evaluate(
         """card => {
@@ -1441,6 +1476,7 @@ def exercise_hub_single_shell(browser, url, folder):
                         "updatedAt": "2026-12-25T20:00:00Z",
                         "additions": 11,
                         "deletions": 2,
+                        "changedFiles": 7,
                         "author": "AtticusZeller",
                     },
                     {
@@ -1480,7 +1516,11 @@ def exercise_hub_single_shell(browser, url, folder):
         st = json.loads(json.dumps(real_state))
         st["pr"] = num
         st["title"] = pr_titles.get(num, f"PR #{num}")
-        st["pr_body"] = f"## Summary\n\nDetails for PR #{num}."
+        st["pr_body"] = (
+            f"## Summary\n\nDetails for PR #{num}. Builds on skills#143 for docs alignment."
+            if num == 144
+            else f"## Summary\n\nDetails for PR #{num}."
+        )
         st["pr_meta"] = {
             "state": "MERGED" if num == 143 else "OPEN",
             "isDraft": False,
@@ -1546,11 +1586,26 @@ def exercise_hub_single_shell(browser, url, folder):
     expect(page.locator('#sidebar .tree-file[data-open-file="docs/使用说明.md"] .stale-dot')).to_be_visible()
     page.screenshot(path=folder / "hub-diff-1440.png")
 
-    # Toggle full-width focus via ⤢ button and `[` keyboard shortcut
+    # Verify sleek hidden scrollbars on #hubSidebar and #sidebar (zero thick gray track)
+    sb_scroll = page.evaluate(
+        "() => ({ hub: getComputedStyle(document.querySelector('#hubSidebar')).scrollbarWidth, tree: getComputedStyle(document.querySelector('#sidebar')).scrollbarWidth })"
+    )
+    assert sb_scroll["hub"] == "none" and sb_scroll["tree"] == "none", sb_scroll
+
+    # P0 Fix: Toggle full-width focus via ⤢ button expands #workspacePane to >= 95% viewport width; `[` restores 260px sidebar!
+    before_sb = page.locator("#hubSidebar").bounding_box()
+    before_ws = page.locator("#workspacePane").bounding_box()
+    assert before_sb and 250 <= before_sb["width"] <= 270, f"Unexpected sidebar width before toggle: {before_sb}"
+    assert before_ws and before_ws["width"] <= 1200, f"Unexpected workspace width before toggle: {before_ws}"
     page.locator("#focusToggleBtn").click()
     expect(page.locator("#hubSidebar")).to_be_hidden()
+    collapsed_ws = page.locator("#workspacePane").bounding_box()
+    assert collapsed_ws and collapsed_ws["width"] >= 1440 * 0.95, f"P0 grid collapse bug: workspace squished to {collapsed_ws}"
+    page.screenshot(path=folder / "hub-collapsed-1440.png")
     page.keyboard.press("[")
     expect(page.locator("#hubSidebar")).to_be_visible()
+    restored_sb = page.locator("#hubSidebar").bounding_box()
+    assert restored_sb and 250 <= restored_sb["width"] <= 270, f"Sidebar failed to restore 260px: {restored_sb}"
 
     # Hub search via `/` shortcut filters across groups (including Closed/Archived) and clears via Esc
     page.keyboard.press("/")
@@ -1568,6 +1623,21 @@ def exercise_hub_single_shell(browser, url, folder):
     expect(page.locator("#prTitle")).to_have_text("feat(ui): Linear Reviews single-shell")
     assert "/r/AtticusZeller/skills/pr/144/" in page.url
     assert page.evaluate("() => window.__hubNoReload === true"), "popstate triggered full page reload!"
+
+    # Overview PR ref pill for skills#143 + hover preview card + in-app zero-reload jump!
+    pr_pill = page.locator('#prDescBody .pr-ref-pill[data-pr-num="143"]')
+    expect(pr_pill).to_be_visible()
+    expect(pr_pill).to_contain_text("docs(repo): align docs allowlist")
+    pr_pill.hover()
+    expect(page.locator("#prHoverCard")).to_be_visible()
+    expect(page.locator("#prHoverCard")).to_contain_text("skills#143")
+    expect(page.locator("#prHoverCard")).to_contain_text("Merged")
+    expect(page.locator("#prHoverCard")).to_contain_text("7 files")
+    page.screenshot(path=folder / "w9c-pr-hover-card.png")
+    pr_pill.click()
+    expect(page.locator("#prTitle")).to_have_text("docs(repo): align docs allowlist")
+    assert "/r/AtticusZeller/skills/pr/143/" in page.url
+    assert page.evaluate("() => window.__hubNoReload === true"), "PR ref pill click triggered full page reload!"
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert_english_chrome(page)
     assert not errors, errors
@@ -1592,6 +1662,206 @@ def exercise_hub_single_shell(browser, url, folder):
     assert mpage.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert not merrors, merrors
     mctx.close()
+
+
+
+
+def exercise_linear_w9c_features(browser, folder):
+    """Verify Wave 9C Linear features on a real multi-hunk git repo:
+    - Right-rail semantic Files changed grouping (Implementation / Documentation / Tests, zero '(root)', indented tree)
+    - Overview bottom real Linear 'Leave a comment...' composer + PR-level general comment card (reply/edit/delete)
+    - Diff expandable '↕ N unchanged lines' context expander via real /api/file
+    - Markdown Preview visual diff highlighting (.md-diff-add / .md-diff-del) via floating [Source | Preview]
+    - Left gutter hover 💬 bubble Draft card + saved thread card (inline Leave a reply..., Edit..., direct Delete unresolved)
+    - Floating circular 💬 file comment button + file-head ⋯ menu + green added filename & comment count pill in file tree
+    """
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+        def run(*args):
+            return sp.check_output(args, cwd=root, text=True, env=env).strip()
+
+        def git(*args):
+            return run("git", *args)
+
+        git("init", "-q", "-b", "main")
+        git("config", "core.autocrlf", "false")
+        git("config", "user.name", "Linear Tester")
+        git("config", "user.email", "tester@example.invalid")
+
+        (root / "scripts").mkdir()
+        (root / "tests").mkdir()
+        (root / "README.md").write_text("# Root Guide\n\nBase root doc.\n", encoding="utf-8")
+        md_lines = [
+            "# Architecture Guide",
+            "",
+            "| Path | Purpose |",
+            "|---|---|",
+            "| `scripts/` | Core helpers |",
+            "| `legacy/` | Old deprecated folder |",
+            "",
+        ]
+        md_lines += [f"Unchanged paragraph line {i} explaining steady system invariants." for i in range(1, 22)]
+        md_lines += ["", "## Footer", "", "Original footer note."]
+        (root / "AGENTS.md").write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+
+        py_lines = ["def alpha():", "    return 1", ""]
+        py_lines += [f"CONST_{i} = {i}" for i in range(1, 25)]
+        py_lines += ["", "def omega():", "    return 2"]
+        (root / "scripts/app.py").write_text("\n".join(py_lines) + "\n", encoding="utf-8")
+        (root / "tests/test_app.py").write_text("def test_alpha():\n    assert True\n", encoding="utf-8")
+        git("add", ".")
+        git("commit", "-qm", "base")
+
+        git("switch", "-qc", "feat/linear-w9c")
+        (root / "README.md").write_text("# Root Guide\n\nUpdated root doc.\n", encoding="utf-8")
+        md_lines_new = [
+            "# Architecture Guide",
+            "",
+            "| Path | Purpose |",
+            "|---|---|",
+            "| `scripts/` | Core helpers |",
+            "| `docs/` | Allowlisted repository docs |",
+            "",
+        ]
+        md_lines_new += [f"Unchanged paragraph line {i} explaining steady system invariants." for i in range(1, 22)]
+        md_lines_new += ["", "## Footer", "", "Updated footer note with Linear diff highlight."]
+        (root / "AGENTS.md").write_text("\n".join(md_lines_new) + "\n", encoding="utf-8")
+
+        py_lines_new = ["def alpha():", "    return 10", ""]
+        py_lines_new += [f"CONST_{i} = {i}" for i in range(1, 25)]
+        py_lines_new += ["", "def omega():", "    return 20"]
+        (root / "scripts/app.py").write_text("\n".join(py_lines_new) + "\n", encoding="utf-8")
+        (root / "tests/test_app.py").write_text("def test_alpha():\n    assert 10 == 10\n", encoding="utf-8")
+        (root / "scripts/new_helper.py").write_text("def helper():\n    return 'fresh'\n", encoding="utf-8")
+        git("add", ".")
+        git("commit", "-qm", "feat: multi-hunk edits and new helper")
+
+        cli = [sys.executable, SKILL / "scripts/review.py", "--review", "w9c"]
+        run(*cli, "init", "--base", "main", "--head", "feat/linear-w9c", "--title", "Linear W9C Verification")
+
+        with sp.Popen([*cli, "serve", "--port", "0"], cwd=root, env=env, stdout=sp.PIPE, text=True) as server:
+            try:
+                url = server.stdout.readline().strip()
+                ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+                page = ctx.new_page()
+                page.set_default_timeout(6000)
+                errors = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.on(
+                    "response",
+                    lambda r: errors.append([r.status, r.url]) if _is_unexpected_http_error(r) else None,
+                )
+
+                # 1. Overview: semantic Files changed groups (Implementation / Documentation / Tests), ZERO '(root)'!
+                page.goto(url + "?view=outline")
+                rail_text = page.locator(".ov-rail").inner_text()
+                assert "(root)" not in rail_text, f"Ugly (root) still present in rail: {rail_text}"
+                expect(page.locator(".rail-group .rg-name", has_text="Implementation")).to_have_count(1)
+                expect(page.locator(".rail-group .rg-name", has_text="Documentation")).to_have_count(1)
+                expect(page.locator(".rail-group .rg-name", has_text="Tests")).to_have_count(1)
+                # Root README.md shows basename only with no dir span
+                readme_row = page.locator('.rail-file[data-jump-file="README.md"]')
+                expect(readme_row.locator(".rf-base")).to_have_text("README.md")
+                expect(readme_row.locator(".rf-dir")).to_have_count(0)
+
+                # 2. Overview bottom REAL Linear 'Leave a comment...' composer + general PR comment card
+                expect(page.locator("#ovCommentForm")).to_be_visible()
+                expect(page.locator("#ovCommentSubmit")).to_be_disabled()
+                page.locator("#ovCommentInput").fill("Overall architecture looks super clean.")
+                expect(page.locator("#ovCommentSubmit")).to_be_enabled()
+                page.locator("#ovCommentSubmit").click()
+                gen_thread = page.locator("#ovGeneralThreads .inline-thread").first
+                expect(gen_thread).to_contain_text("Overall architecture looks super clean.")
+                expect(gen_thread.locator(".c-reply-input")).to_be_visible()
+                page.screenshot(path=folder / "w9c-overview-comment.png")
+
+                # Inline reply directly inside general comment card
+                gen_thread.locator(".c-reply-input").fill("Confirmed via automated check.")
+                gen_thread.locator(".c-reply-send").click()
+                expect(gen_thread).to_contain_text("Confirmed via automated check.")
+
+                # 3. Switch to Diff view -> verify borderless pills, file icons, green added file, expandable unchanged lines
+                page.locator('#viewSwitch button[data-view="files"]').click()
+                py_card = card_loc(page, "scripts/app.py")
+                md_card = card_loc(page, "AGENTS.md")
+                expect(py_card.locator(".diff-body")).to_contain_text("return 10")
+                expect(md_card.locator(".diff-body")).to_contain_text("Allowlisted repository docs")
+                expect(page.locator('#sidebar .tree-file[data-open-file="scripts/new_helper.py"]')).to_have_class(
+                    re.compile(r"\bis-added\b")
+                )
+
+                # Expandable '↕ N unchanged lines' separator in scripts/app.py
+                hunk_pill = py_card.locator(".hunk-expand-pill", has_text="unchanged lines").first
+                expect(hunk_pill).to_be_visible()
+                hunk_pill.click()
+                expect(py_card.locator(".diff-body .dline.ctx-expanded")).to_contain_text(["CONST_12 = 12"])
+
+                # 4. Markdown Preview visual diff highlighting via floating [Source | Preview] capsule
+                md_card.hover()
+                expect(md_card.locator('.float-mode-pill button[data-set-mode="diff"]')).to_have_text("Source")
+                expect(md_card.locator('.float-mode-pill button[data-set-mode="full"]')).to_have_text("Preview")
+                md_card.locator('.float-mode-pill button[data-set-mode="full"]').click()
+                expect(md_card.locator(".md-body")).to_be_visible()
+                expect(md_card.locator(".md-body .md-diff-add").first).to_be_visible()
+                expect(md_card.locator(".md-body .md-diff-del").first).to_be_visible()
+                page.screenshot(path=folder / "w9c-md-preview.png")
+
+                # Floating circular 💬 file comment button works even in Preview mode!
+                md_card.hover()
+                md_card.locator('.float-comment-btn[data-file-comment="AGENTS.md"]').click()
+                expect(md_card.locator(".file-comments-slot .composer")).to_be_visible()
+                md_card.locator(".file-comments-slot .composer textarea").fill("File-level note on AGENTS.md")
+                md_card.locator('.file-comments-slot .composer [type="submit"]').click()
+                expect(md_card.locator(".file-comments-slot .inline-thread")).to_contain_text("File-level note on AGENTS.md")
+                expect(page.locator('#sidebar .tree-file[data-open-file="AGENTS.md"] .tree-cnt-pill')).to_have_text("1")
+
+                # 5. Linear Inline Comment Draft -> Saved Thread -> Edit... -> Direct Delete (unresolved!)
+                py_card.locator(".diff-body .dline.add .code").first.click()
+                expect(page.locator(".composer")).to_have_count(0)
+                py_card.locator(".diff-body .dline.add .lno").first.click()
+                expect(py_card.locator(".composer")).to_be_visible()
+                expect(py_card.locator('.composer [type="submit"]')).to_be_disabled()
+                py_card.locator(".composer textarea").fill("Initial draft comment")
+                expect(py_card.locator('.composer [type="submit"]')).to_be_enabled()
+                page.screenshot(path=folder / "w9c-draft-composer.png")
+                py_card.locator('.composer [type="submit"]').click()
+                thread = py_card.locator(".diff-body .inline-thread").first
+                expect(thread).to_contain_text("Initial draft comment")
+                expect(thread.locator(".c-reply-input")).to_be_visible()
+
+                # Open ⋯ menu -> Edit...
+                thread.hover()
+                thread.locator("[data-thread-menu]").click()
+                expect(page.locator("#floatingMenu")).to_be_visible()
+                page.screenshot(path=folder / "w9c-thread-menu.png")
+                page.locator("#floatingMenu [data-edit-comment]").click()
+                expect(thread.locator(".c-edit-input")).to_be_visible()
+                thread.locator(".c-edit-input").fill("Edited comment body")
+                thread.locator('.c-edit-form [type="submit"]').click()
+                expect(thread).to_contain_text("Edited comment body")
+                expect(thread).to_contain_text("(edited)")
+
+                # Open ⋯ menu -> Direct Delete on UNRESOLVED comment (no Resolve step required!)
+                thread.hover()
+                thread.locator("[data-thread-menu]").click()
+                page.locator("#floatingMenu [data-delete]").click()
+                expect(py_card.locator(".diff-body .inline-thread")).to_have_count(0)
+
+                # File-head ⋯ menu -> Copy file path
+                py_card.locator('[data-file-menu="scripts/app.py"]').click()
+                expect(page.locator("#floatingMenu")).to_contain_text("Copy file path")
+                page.locator('#floatingMenu [data-fmenu-copy="scripts/app.py"]').click()
+                expect(page.locator("#toast")).to_contain_text("File path copied")
+
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                assert_english_chrome(page)
+                assert not errors, errors
+                ctx.close()
+            finally:
+                server.terminate()
+                server.wait(timeout=10)
 
 
 def _run_viewport_suite(browser, out, width, height, *, doctor=False):
@@ -1621,6 +1891,7 @@ def _run_viewport_suite(browser, out, width, height, *, doctor=False):
             exercise_batch_diffs_commit_and_fallback(browser, url, last)
             exercise_lazy_inbox_jump(browser, folder)
             exercise_hub_single_shell(browser, url, folder)
+            exercise_linear_w9c_features(browser, folder)
         assert not errors, errors
     print(width, "OK")
     return False
