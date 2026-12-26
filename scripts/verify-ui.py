@@ -9,7 +9,7 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -22,6 +22,12 @@ def write(path, data):
 
 def card_loc(page, path):
     return page.locator(f'#fileStream .file-card[data-file="{path}"]')
+
+
+def _is_unexpected_http_error(resp):
+    if resp.status < 400:
+        return False
+    return not (resp.status == 404 and urlsplit(resp.url).path.endswith("/api/diffs"))
 
 
 FORBIDDEN_CHROME = (
@@ -398,6 +404,204 @@ def exercise(page, url, cli, first, last, git, root, folder, mobile):
     expect(page.locator(".inbox-card")).to_have_count(0)
 
 
+def _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mobile):
+    page = browser.new_page(viewport={"width": width, "height": height}, is_mobile=mobile, has_touch=mobile)
+    page.set_default_timeout(6000)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+
+    pr_state = {
+        "state": "OPEN",
+        "isDraft": False,
+        "author": "octocat",
+        "url": "https://github.com/org/repo/pull/42",
+        "baseRefName": "main",
+        "headRefName": "feat/w4-ui",
+        "mergeable": "MERGEABLE",
+        "mergeStateStatus": "CLEAN",
+        "reviewDecision": "REVIEW_REQUIRED",
+    }
+    review_calls = []
+    merge_calls = []
+    close_calls = []
+    reopen_calls = []
+
+    def build_state(orig):
+        data = dict(orig)
+        data["pr"] = 42
+        data["items"] = []
+        data["pr_body"] = long_body
+        data["pr_meta"] = dict(pr_state)
+        return data
+
+    def handle_state(route):
+        resp = route.fetch()
+        if resp.status == 304:
+            route.fulfill(response=resp)
+            return
+        route.fulfill(response=resp, json=build_state(resp.json()))
+
+    def handle_review(route):
+        payload = route.request.post_data_json
+        review_calls.append(payload)
+        if payload["action"] == "approve":
+            pr_state["reviewDecision"] = "APPROVED"
+        elif payload["action"] == "request_changes":
+            pr_state["reviewDecision"] = "CHANGES_REQUESTED"
+        resp = page.request.get(url + "/api/state")
+        route.fulfill(status=200, json=build_state(resp.json()))
+
+    def handle_merge(route):
+        payload = route.request.post_data_json
+        merge_calls.append(payload)
+        pr_state["state"] = "MERGED"
+        resp = page.request.get(url + "/api/state")
+        route.fulfill(status=200, json=build_state(resp.json()))
+
+    def handle_close(route):
+        close_calls.append(route.request.post_data_json)
+        pr_state["state"] = "CLOSED"
+        resp = page.request.get(url + "/api/state")
+        route.fulfill(status=200, json=build_state(resp.json()))
+
+    def handle_reopen(route):
+        reopen_calls.append(route.request.post_data_json)
+        pr_state["state"] = "OPEN"
+        resp = page.request.get(url + "/api/state")
+        route.fulfill(status=200, json=build_state(resp.json()))
+
+    page.route("**/api/state*", handle_state)
+    page.route("**/api/pr/review", handle_review)
+    page.route("**/api/pr/merge", handle_merge)
+    page.route("**/api/pr/close", handle_close)
+    page.route("**/api/pr/reopen", handle_reopen)
+
+    page.goto(url)
+    expect(page.locator("#prActions")).to_be_visible()
+    expect(page.locator("#prReviewBtn")).to_be_visible()
+    expect(page.locator("#prMergeTrigger")).to_have_text("Squash & Merge")
+    expect(page.locator("#prGhBtn")).to_have_attribute("href", "https://github.com/org/repo/pull/42")
+    if not mobile:
+        expect(page.locator("#heroStatePill")).to_have_text("Open")
+        expect(page.locator(".pr-branch")).to_contain_text("main")
+        expect(page.locator(".pr-branch")).to_contain_text("feat/w4-ui")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert_english_chrome(page)
+    page.screenshot(path=folder / f"pr-bar-{width}.png")
+
+    # Outline PR description card + relative link jump with #anchor
+    page.locator('#viewSwitch button[data-view="outline"]').click()
+    expect(page.locator("#prDescCard")).to_be_visible()
+    expect(page.locator("#prDescCard .pr-state-pill")).to_have_text("Open")
+    expect(page.locator(".pr-desc-author")).to_have_text("@octocat")
+    expect(page.locator("#prDescClip")).to_have_class("pr-desc-clip is-collapsed")
+    expect(page.locator("#prDescToggle")).to_have_text("Show more")
+    page.locator("#prDescToggle").click()
+    expect(page.locator("#prDescToggle")).to_have_text("Collapse")
+    # Click relative link inside PR description card -> switches to files view & scrolls to #参数说明
+    page.locator("#prDescBody a", has_text="参数说明").click()
+    doc_card = card_loc(page, "docs/使用说明.md")
+    expect(doc_card.locator(".md-body h2")).to_have_text("参数说明")
+
+    # Approve flow (one-click Approve + Request changes validation)
+    page.locator("#prReviewBtn").click()
+    expect(page.locator("#prReviewPop")).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator('[data-review-act="request_changes"]').click()
+    page.locator("#prReviewSubmit").click()
+    expect(page.locator("#prReviewErr")).to_contain_text("Please enter a review comment")
+    assert len(review_calls) == 0
+    page.locator("#prReviewBody").fill("请补充单测")
+    page.locator("#prReviewSubmit").click()
+    expect(page.locator("#prReviewPop")).to_have_count(0)
+    assert review_calls[-1] == {"action": "request_changes", "body": "请补充单测"}
+
+    page.locator("#prReviewBtn").click()
+    page.locator('[data-review-act="approve"]').click()
+    page.locator("#prReviewSubmit").click()
+    expect(page.locator("#prReviewPop")).to_have_count(0)
+    assert review_calls[-1] == {"action": "approve", "body": ""}
+    expect(page.locator("#prReviewBtn")).to_have_class(re.compile(r"\bis-approved\b"))
+
+    # Close PR -> Closed -> Reopen PR -> Open
+    page.locator("#prMergeMenuBtn").click()
+    expect(page.locator("#prMergePop")).to_be_visible()
+    page.locator("#prCloseMenuBtn").click()
+    expect(page.locator("#prCloseConfirmPop")).to_be_visible()
+    assert len(close_calls) == 0
+    page.locator("#prCloseConfirmBtn").click()
+    expect(page.locator("#prReopenBtn")).to_be_visible()
+    assert len(close_calls) == 1
+    if not mobile:
+        expect(page.locator("#heroStatePill")).to_have_text("Closed")
+    page.locator("#prReopenBtn").click()
+    expect(page.locator("#prMergeTrigger")).to_be_visible()
+    assert len(reopen_calls) == 1
+
+    # Merge flow with mandatory 2-step confirmation
+    page.locator("#prMergeMenuBtn").click()
+    page.locator('[data-merge-method="rebase"]').click()
+    page.locator('#prMergePop [data-delete-branch]').check()
+    assert len(merge_calls) == 0
+    page.locator("#prMergeNextBtn").click()
+    expect(page.locator("#prMergeConfirmPop")).to_be_visible()
+    expect(page.locator("#prMergeConfirmPop")).to_contain_text("Rebase & Merge")
+    assert len(merge_calls) == 0
+    page.screenshot(path=folder / f"pr-merge-confirm-{width}.png")
+    page.locator("#prMergeConfirmBtn").click()
+    expect(page.locator("#prMergeTrigger")).to_have_count(0)
+    expect(page.locator("#prReviewBtn")).to_have_count(0)
+    assert merge_calls == [{"method": "rebase", "delete_branch": True}]
+    if not mobile:
+        expect(page.locator("#heroStatePill")).to_have_text("Merged")
+    assert not errors, errors
+    page.close()
+
+
+def _exercise_archived_pr_viewport(browser, url, folder, width, height, mobile):
+    page_arch = browser.new_page(viewport={"width": width, "height": height}, is_mobile=mobile, has_touch=mobile)
+    page_arch.set_default_timeout(6000)
+    arch_errors = []
+    page_arch.on("pageerror", lambda e: arch_errors.append(str(e)))
+
+    def inject_archived(route):
+        resp = route.fetch()
+        if resp.status == 304:
+            route.fulfill(response=resp)
+            return
+        data = resp.json()
+        data["pr"] = 44
+        data["items"] = []
+        data["pr_meta"] = {
+            "state": "OPEN",
+            "isDraft": False,
+            "isArchived": True,
+            "author": "octocat",
+            "url": "https://github.com/org/archived-repo/pull/44",
+            "baseRefName": "main",
+            "headRefName": "feat/frozen",
+        }
+        route.fulfill(response=resp, json=data)
+
+    page_arch.route("**/api/state*", inject_archived)
+    page_arch.goto(url)
+    expect(page_arch.locator("#prActions")).to_be_visible()
+    expect(page_arch.locator("#prArchivedBadge")).to_have_text("Archived")
+    expect(page_arch.locator("#prArchivedBadge")).to_have_attribute("title", "Repository is archived (read-only)")
+    if not mobile:
+        expect(page_arch.locator("#heroArchivedPill")).to_have_text("Archived")
+    expect(page_arch.locator("#prReviewBtn")).to_have_count(0)
+    expect(page_arch.locator("#prMergeTrigger")).to_have_count(0)
+    expect(page_arch.locator("#prMergeMenuBtn")).to_have_count(0)
+    expect(page_arch.locator("#prReopenBtn")).to_have_count(0)
+    expect(page_arch.locator("#prGhBtn")).to_have_attribute("href", "https://github.com/org/archived-repo/pull/44")
+    assert page_arch.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert_english_chrome(page_arch)
+    page_arch.screenshot(path=folder / f"pr-archived-{width}.png")
+    assert not arch_errors, arch_errors
+    page_arch.close()
+
+
 def exercise_pr_and_regressions(browser, url, folder):
     long_body = (
         "## Summary\n\n"
@@ -408,157 +612,7 @@ def exercise_pr_and_regressions(browser, url, folder):
 
     # 1. Linear PR Action Bar (Approve, Request changes, Merge 2-step confirm, Close/Reopen) + PR desc relative link + 1440 & 390 zero overflow
     for width, height, mobile in ((1440, 900, False), (390, 844, True)):
-        page = browser.new_page(viewport={"width": width, "height": height}, is_mobile=mobile, has_touch=mobile)
-        page.set_default_timeout(6000)
-        errors = []
-        page.on("pageerror", lambda e: errors.append(str(e)))
-
-        pr_state = {
-            "state": "OPEN",
-            "isDraft": False,
-            "author": "octocat",
-            "url": "https://github.com/org/repo/pull/42",
-            "baseRefName": "main",
-            "headRefName": "feat/w4-ui",
-            "mergeable": "MERGEABLE",
-            "mergeStateStatus": "CLEAN",
-            "reviewDecision": "REVIEW_REQUIRED",
-        }
-        review_calls = []
-        merge_calls = []
-        close_calls = []
-        reopen_calls = []
-
-        def build_state(orig):
-            data = dict(orig)
-            data["pr"] = 42
-            data["items"] = []
-            data["pr_body"] = long_body
-            data["pr_meta"] = dict(pr_state)
-            return data
-
-        def handle_state(route):
-            resp = route.fetch()
-            if resp.status == 304:
-                route.fulfill(response=resp)
-                return
-            route.fulfill(response=resp, json=build_state(resp.json()))
-
-        def handle_review(route):
-            payload = route.request.post_data_json
-            review_calls.append(payload)
-            if payload["action"] == "approve":
-                pr_state["reviewDecision"] = "APPROVED"
-            elif payload["action"] == "request_changes":
-                pr_state["reviewDecision"] = "CHANGES_REQUESTED"
-            resp = page.request.get(url + "/api/state")
-            route.fulfill(status=200, json=build_state(resp.json()))
-
-        def handle_merge(route):
-            payload = route.request.post_data_json
-            merge_calls.append(payload)
-            pr_state["state"] = "MERGED"
-            resp = page.request.get(url + "/api/state")
-            route.fulfill(status=200, json=build_state(resp.json()))
-
-        def handle_close(route):
-            close_calls.append(route.request.post_data_json)
-            pr_state["state"] = "CLOSED"
-            resp = page.request.get(url + "/api/state")
-            route.fulfill(status=200, json=build_state(resp.json()))
-
-        def handle_reopen(route):
-            reopen_calls.append(route.request.post_data_json)
-            pr_state["state"] = "OPEN"
-            resp = page.request.get(url + "/api/state")
-            route.fulfill(status=200, json=build_state(resp.json()))
-
-        page.route("**/api/state*", handle_state)
-        page.route("**/api/pr/review", handle_review)
-        page.route("**/api/pr/merge", handle_merge)
-        page.route("**/api/pr/close", handle_close)
-        page.route("**/api/pr/reopen", handle_reopen)
-
-        page.goto(url)
-        expect(page.locator("#prActions")).to_be_visible()
-        expect(page.locator("#prReviewBtn")).to_be_visible()
-        expect(page.locator("#prMergeTrigger")).to_have_text("Squash & Merge")
-        expect(page.locator("#prGhBtn")).to_have_attribute("href", "https://github.com/org/repo/pull/42")
-        if not mobile:
-            expect(page.locator("#heroStatePill")).to_have_text("Open")
-            expect(page.locator(".pr-branch")).to_contain_text("main")
-            expect(page.locator(".pr-branch")).to_contain_text("feat/w4-ui")
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        assert_english_chrome(page)
-        page.screenshot(path=folder / f"pr-bar-{width}.png")
-
-        # Outline PR description card + relative link jump with #anchor
-        page.locator('#viewSwitch button[data-view="outline"]').click()
-        expect(page.locator("#prDescCard")).to_be_visible()
-        expect(page.locator("#prDescCard .pr-state-pill")).to_have_text("Open")
-        expect(page.locator(".pr-desc-author")).to_have_text("@octocat")
-        expect(page.locator("#prDescClip")).to_have_class("pr-desc-clip is-collapsed")
-        expect(page.locator("#prDescToggle")).to_have_text("Show more")
-        page.locator("#prDescToggle").click()
-        expect(page.locator("#prDescToggle")).to_have_text("Collapse")
-        # Click relative link inside PR description card -> switches to files view & scrolls to #参数说明
-        page.locator("#prDescBody a", has_text="参数说明").click()
-        doc_card = card_loc(page, "docs/使用说明.md")
-        expect(doc_card.locator(".md-body h2")).to_have_text("参数说明")
-
-        # Approve flow (one-click Approve + Request changes validation)
-        page.locator("#prReviewBtn").click()
-        expect(page.locator("#prReviewPop")).to_be_visible()
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        page.locator('[data-review-act="request_changes"]').click()
-        page.locator("#prReviewSubmit").click()
-        expect(page.locator("#prReviewErr")).to_contain_text("Please enter a review comment")
-        assert len(review_calls) == 0
-        page.locator("#prReviewBody").fill("请补充单测")
-        page.locator("#prReviewSubmit").click()
-        expect(page.locator("#prReviewPop")).to_have_count(0)
-        assert review_calls[-1] == {"action": "request_changes", "body": "请补充单测"}
-
-        page.locator("#prReviewBtn").click()
-        page.locator('[data-review-act="approve"]').click()
-        page.locator("#prReviewSubmit").click()
-        expect(page.locator("#prReviewPop")).to_have_count(0)
-        assert review_calls[-1] == {"action": "approve", "body": ""}
-        expect(page.locator("#prReviewBtn")).to_have_class(re.compile(r"\bis-approved\b"))
-
-        # Close PR -> Closed -> Reopen PR -> Open
-        page.locator("#prMergeMenuBtn").click()
-        expect(page.locator("#prMergePop")).to_be_visible()
-        page.locator("#prCloseMenuBtn").click()
-        expect(page.locator("#prCloseConfirmPop")).to_be_visible()
-        assert len(close_calls) == 0
-        page.locator("#prCloseConfirmBtn").click()
-        expect(page.locator("#prReopenBtn")).to_be_visible()
-        assert len(close_calls) == 1
-        if not mobile:
-            expect(page.locator("#heroStatePill")).to_have_text("Closed")
-        page.locator("#prReopenBtn").click()
-        expect(page.locator("#prMergeTrigger")).to_be_visible()
-        assert len(reopen_calls) == 1
-
-        # Merge flow with mandatory 2-step confirmation
-        page.locator("#prMergeMenuBtn").click()
-        page.locator('[data-merge-method="rebase"]').click()
-        page.locator('#prMergePop [data-delete-branch]').check()
-        assert len(merge_calls) == 0
-        page.locator("#prMergeNextBtn").click()
-        expect(page.locator("#prMergeConfirmPop")).to_be_visible()
-        expect(page.locator("#prMergeConfirmPop")).to_contain_text("Rebase & Merge")
-        assert len(merge_calls) == 0
-        page.screenshot(path=folder / f"pr-merge-confirm-{width}.png")
-        page.locator("#prMergeConfirmBtn").click()
-        expect(page.locator("#prMergeTrigger")).to_have_count(0)
-        expect(page.locator("#prReviewBtn")).to_have_count(0)
-        assert merge_calls == [{"method": "rebase", "delete_branch": True}]
-        if not mobile:
-            expect(page.locator("#heroStatePill")).to_have_text("Merged")
-        assert not errors, errors
-        page.close()
+        _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mobile)
 
     # 2. C-Blocking #2: base_changed outdated comment with matching file commit must NOT mount inline!
     page_b2 = browser.new_page(viewport={"width": 1366, "height": 844})
@@ -791,47 +845,7 @@ def exercise_pr_and_regressions(browser, url, folder):
 
     # 7. Archived repository read-only PR UI (desktop & mobile) + READ permission + 400 archived recovery
     for width, height, mobile in ((1440, 900, False), (390, 844, True)):
-        page_arch = browser.new_page(viewport={"width": width, "height": height}, is_mobile=mobile, has_touch=mobile)
-        page_arch.set_default_timeout(6000)
-        arch_errors = []
-        page_arch.on("pageerror", lambda e: arch_errors.append(str(e)))
-
-        def inject_archived(route):
-            resp = route.fetch()
-            if resp.status == 304:
-                route.fulfill(response=resp)
-                return
-            data = resp.json()
-            data["pr"] = 44
-            data["items"] = []
-            data["pr_meta"] = {
-                "state": "OPEN",
-                "isDraft": False,
-                "isArchived": True,
-                "author": "octocat",
-                "url": "https://github.com/org/archived-repo/pull/44",
-                "baseRefName": "main",
-                "headRefName": "feat/frozen",
-            }
-            route.fulfill(response=resp, json=data)
-
-        page_arch.route("**/api/state*", inject_archived)
-        page_arch.goto(url)
-        expect(page_arch.locator("#prActions")).to_be_visible()
-        expect(page_arch.locator("#prArchivedBadge")).to_have_text("Archived")
-        expect(page_arch.locator("#prArchivedBadge")).to_have_attribute("title", "Repository is archived (read-only)")
-        if not mobile:
-            expect(page_arch.locator("#heroArchivedPill")).to_have_text("Archived")
-        expect(page_arch.locator("#prReviewBtn")).to_have_count(0)
-        expect(page_arch.locator("#prMergeTrigger")).to_have_count(0)
-        expect(page_arch.locator("#prMergeMenuBtn")).to_have_count(0)
-        expect(page_arch.locator("#prReopenBtn")).to_have_count(0)
-        expect(page_arch.locator("#prGhBtn")).to_have_attribute("href", "https://github.com/org/archived-repo/pull/44")
-        assert page_arch.evaluate("document.documentElement.scrollWidth <= innerWidth")
-        assert_english_chrome(page_arch)
-        page_arch.screenshot(path=folder / f"pr-archived-{width}.png")
-        assert not arch_errors, arch_errors
-        page_arch.close()
+        _exercise_archived_pr_viewport(browser, url, folder, width, height, mobile)
 
     # 7b. viewerPermission READ hides Merge/Close/Reopen while keeping Approve + GitHub ↗;
     #     400 archived error closes popover, refreshes into Archived read-only UI, and shows toast
@@ -912,7 +926,10 @@ def exercise_lazy_inbox_jump(browser, folder):
                 page.set_default_timeout(6000)
                 errors = []
                 page.on("pageerror", lambda e: errors.append(str(e)))
-                page.on("response", lambda r: errors.append([r.status, r.url]) if r.status >= 400 else None)
+                page.on(
+                    "response",
+                    lambda r: errors.append([r.status, r.url]) if _is_unexpected_http_error(r) else None,
+                )
 
                 # Create a real line comment on f07.txt (line ~30) via UI
                 page.goto(url + "?file=f07.txt")
@@ -931,21 +948,34 @@ def exercise_lazy_inbox_jump(browser, folder):
                 page = ctx.new_page()
                 page.set_default_timeout(6000)
                 page.on("pageerror", lambda e: errors.append(str(e)))
-                page.on("response", lambda r: errors.append([r.status, r.url]) if r.status >= 400 else None)
+                page.on(
+                    "response",
+                    lambda r: errors.append([r.status, r.url]) if _is_unexpected_http_error(r) else None,
+                )
                 range_reqs = []
+                batch_reqs = []
+                batch_ok = []
                 page.on("request", lambda r: range_reqs.append(r.url) if "/api/range?" in r.url else None)
+                page.on("request", lambda r: batch_reqs.append(r.url) if "/api/diffs?" in r.url else None)
+                page.on(
+                    "response",
+                    lambda r: batch_ok.append(r.url) if "/api/diffs?" in r.url and r.status == 200 else None,
+                )
 
                 page.goto(url + "?panel=comments")
                 expect(page.locator(".inbox-card")).to_have_count(1)
                 expect(page.locator(".inbox-card")).to_contain_text("f07.txt")
-                assert not range_reqs, range_reqs
+                assert not range_reqs and not batch_reqs, (range_reqs, batch_reqs)
 
-                # Jump from inbox to f07.txt -> f06.txt lazy-hydrates via network above f07.txt; activeJumpPin keeps target row in view & sidebar locked
+                # Jump from inbox to f07.txt -> f06.txt lazy-hydrates above f07.txt; activeJumpPin keeps target row in view & sidebar locked
                 page.locator(".inbox-card .inbox-loc").click()
                 expect(card_loc(page, "f07.txt").locator(".diff-body .inline-thread")).to_be_visible()
                 expect(card_loc(page, "f06.txt").locator(".diff-body")).to_contain_text("file 06 line 60")
-                assert any("file=f06.txt" in u for u in range_reqs), f"Expected lazy network fetch for f06.txt: {range_reqs}"
-                assert any("file=f07.txt" in u for u in range_reqs), f"Expected fetch for f07.txt: {range_reqs}"
+                if batch_ok:
+                    assert len(batch_ok) == 1 and not range_reqs, (batch_ok, range_reqs)
+                else:
+                    assert any("file=f06.txt" in u for u in range_reqs), f"Expected lazy fetch for f06.txt: {range_reqs}"
+                    assert any("file=f07.txt" in u for u in range_reqs), f"Expected fetch for f07.txt: {range_reqs}"
                 page.wait_for_timeout(1050)
 
                 check = page.evaluate(
@@ -960,19 +990,248 @@ def exercise_lazy_inbox_jump(browser, folder):
                         innerHeight: window.innerHeight,
                         activeFile: activeBtn ? activeBtn.dataset.openFile : '',
                         overflow: document.documentElement.scrollWidth > window.innerWidth,
+                        contentVisibility: f7 ? getComputedStyle(f7).contentVisibility : '',
                       }
                     }"""
                 )
                 assert 48 <= check["top"] and check["bottom"] <= check["innerHeight"], f"Target row shifted out of viewport: {check}"
                 assert check["activeFile"] == "f07.txt", f"Sidebar highlight stolen after lazy load: {check}"
+                assert check["contentVisibility"] == "auto", check
                 assert not check["overflow"], check
                 assert_english_chrome(page)
                 page.screenshot(path=folder / "lazy-jump-f07.png")
                 assert not errors, errors
                 ctx.close()
+
+                # Exercise mocked /api/diffs batch hydration, 0-network lazy scroll, and partial-omission fallback on 7-file PR
+                _exercise_batch_diffs_seven_files(browser, url)
             finally:
                 server.terminate()
                 server.wait(timeout=10)
+
+
+def _fetch_real_range_diffs(page, url):
+    state = page.request.get(url + "/api/state").json()
+    base = state["base"]
+    head = state["head"]
+    diffs = {}
+    for path in state["stats"]:
+        resp = page.request.get(f"{url}/api/range", params={"base": base, "head": head, "file": path})
+        assert resp.ok, resp.status
+        diffs[path] = resp.json()["diff"]
+    return state, diffs
+
+
+def _exercise_batch_diffs_seven_files(browser, url):
+    # A. Full batch hit: 1 /api/diffs request warms all 7 files; lazy cards hydrate with 0 /api/range requests
+    ctx = browser.new_context(viewport={"width": 1366, "height": 844})
+    page = ctx.new_page()
+    page.set_default_timeout(6000)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    state, real_diffs = _fetch_real_range_diffs(page, url)
+
+    batch_reqs = []
+    range_reqs = []
+    page.on("request", lambda r: range_reqs.append(r.url) if "/api/range?" in r.url else None)
+
+    def handle_full_batch(route):
+        batch_reqs.append(route.request.url)
+        route.fulfill(
+            status=200,
+            json={"base": state["base"], "head": state["head"], "diffs": real_diffs},
+        )
+
+    page.route("**/api/diffs*", handle_full_batch)
+    page.goto(url + "?view=files")
+    for idx in range(1, 6):
+        expect(card_loc(page, f"f{idx:02d}.txt").locator(".diff-body")).to_contain_text(f"file {idx:02d} line 01")
+    assert len(batch_reqs) == 1, f"Expected exactly 1 batch /api/diffs request, got {batch_reqs}"
+    assert not range_reqs, f"Expected 0 single-file /api/range requests on batch hit, got {range_reqs}"
+    cv = card_loc(page, "f01.txt").evaluate("el => getComputedStyle(el).contentVisibility")
+    assert cv == "auto", f"Expected content-visibility: auto, got {cv}"
+
+    # Scroll / jump to lazy cards f06.txt and f07.txt -> 0 network requests, instant diffCache hit
+    page.locator('#sidebar .tree-file[data-open-file="f06.txt"]').click()
+    expect(card_loc(page, "f06.txt").locator(".diff-body")).to_contain_text("file 06 line 60")
+    page.locator('#sidebar .tree-file[data-open-file="f07.txt"]').click()
+    expect(card_loc(page, "f07.txt").locator(".diff-body")).to_contain_text("file 07 line 60")
+    assert len(batch_reqs) == 1, batch_reqs
+    assert not range_reqs, f"Expected 0 fallback /api/range requests after lazy scroll, got {range_reqs}"
+    assert not errors, errors
+    ctx.close()
+
+    # B. Partial batch (oversized files omitted or null) -> eager hits use cache, omitted files fall back to /api/range
+    ctx = browser.new_context(viewport={"width": 1366, "height": 844})
+    page = ctx.new_page()
+    page.set_default_timeout(6000)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    partial_diffs = {f"f{idx:02d}.txt": real_diffs[f"f{idx:02d}.txt"] for idx in range(1, 6)}
+    partial_diffs["f06.txt"] = None
+
+    batch_reqs = []
+    range_reqs = []
+    page.on("request", lambda r: range_reqs.append(r.url) if "/api/range?" in r.url else None)
+
+    def handle_partial_batch(route):
+        batch_reqs.append(route.request.url)
+        route.fulfill(
+            status=200,
+            json={"base": state["base"], "head": state["head"], "diffs": partial_diffs},
+        )
+
+    page.route("**/api/diffs*", handle_partial_batch)
+    page.goto(url + "?view=files")
+    expect(card_loc(page, "f05.txt").locator(".diff-body")).to_contain_text("file 05 line 01")
+    assert len(batch_reqs) == 1, batch_reqs
+    assert not range_reqs, range_reqs
+
+    page.locator('#sidebar .tree-file[data-open-file="f06.txt"]').click()
+    expect(card_loc(page, "f06.txt").locator(".diff-body")).to_contain_text("file 06 line 60")
+    page.locator('#sidebar .tree-file[data-open-file="f07.txt"]').click()
+    expect(card_loc(page, "f07.txt").locator(".diff-body")).to_contain_text("file 07 line 60")
+    assert len(batch_reqs) == 1, f"Should not re-fetch /api/diffs on omitted files: {batch_reqs}"
+    assert any("file=f06.txt" in u for u in range_reqs), range_reqs
+    assert any("file=f07.txt" in u for u in range_reqs), range_reqs
+    assert not any("file=f01.txt" in u for u in range_reqs), range_reqs
+    assert not errors, errors
+    ctx.close()
+
+
+def exercise_batch_diffs_commit_and_fallback(browser, url, last):
+    # C. Range + single-commit batch /api/diffs?commit=<sha>, plus zero-refetch when returning to cached range
+    ctx = browser.new_context(viewport={"width": 1366, "height": 844})
+    page = ctx.new_page()
+    page.set_default_timeout(6000)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    state, range_diffs = _fetch_real_range_diffs(page, url)
+    commit_entry = next(c for c in state["commits"] if c["sha"] == last)
+    commit_diffs = {}
+    for path in commit_entry["files"]:
+        resp = page.request.get(f"{url}/api/diff", params={"commit": last, "file": path})
+        assert resp.ok, resp.status
+        commit_diffs[path] = resp.json()["diff"]
+
+    batch_reqs = []
+    single_reqs = []
+    page.on(
+        "request",
+        lambda r: single_reqs.append(r.url) if ("/api/range?" in r.url or "/api/diff?" in r.url) else None,
+    )
+
+    def handle_state_unread(route):
+        resp = route.fetch()
+        if resp.status == 304:
+            route.fulfill(response=resp)
+            return
+        data = resp.json()
+        data["reviewed"] = {"items": {}, "files": {}}
+        route.fulfill(response=resp, json=data)
+
+    def handle_batch(route):
+        batch_reqs.append(route.request.url)
+        qs = parse_qs(urlsplit(route.request.url).query)
+        if "commit" in qs:
+            route.fulfill(status=200, json={"commit": qs["commit"][0], "diffs": commit_diffs})
+        else:
+            route.fulfill(
+                status=200,
+                json={"base": state["base"], "head": state["head"], "diffs": range_diffs},
+            )
+
+    page.route("**/api/state*", handle_state_unread)
+    page.route("**/api/diffs*", handle_batch)
+    page.goto(url + "?view=files")
+    expect(card_loc(page, "example.txt").locator(".diff-body")).to_contain_text("示例内容")
+    assert len(batch_reqs) == 1 and "base=" in batch_reqs[0], batch_reqs
+    assert not single_reqs, single_reqs
+
+    page.locator("#scopeToggle").click()
+    page.locator(f'#scopePop [data-pick-commit="{last}"]').click()
+    expect(card_loc(page, "example.txt").locator(".diff-body")).to_contain_text("示例内容")
+    assert len(batch_reqs) == 2 and f"commit={last}" in batch_reqs[1], batch_reqs
+    assert not single_reqs, single_reqs
+
+    # Back to All changes -> range diffCache is already warm (0 extra requests!)
+    page.locator("#scopeClear").click()
+    expect(card_loc(page, "docs/使用说明.md").locator(".diff-body")).to_contain_text("使用说明")
+    assert len(batch_reqs) == 2, f"Expected cached range without re-fetching /api/diffs: {batch_reqs}"
+    assert not single_reqs, single_reqs
+    assert not errors, errors
+    ctx.close()
+
+    # D. 404 fallback: probes /api/diffs once, falls back cleanly to /api/range and /api/diff without retrying 404
+    ctx = browser.new_context(viewport={"width": 1366, "height": 844})
+    page = ctx.new_page()
+    page.set_default_timeout(6000)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    batch_reqs = []
+    range_reqs = []
+    diff_reqs = []
+    page.on("request", lambda r: range_reqs.append(r.url) if "/api/range?" in r.url else None)
+    page.on("request", lambda r: diff_reqs.append(r.url) if "/api/diff?" in r.url else None)
+
+    def handle_state_unread_404(route):
+        resp = route.fetch()
+        if resp.status == 304:
+            route.fulfill(response=resp)
+            return
+        data = resp.json()
+        data["reviewed"] = {"items": {}, "files": {}}
+        route.fulfill(response=resp, json=data)
+
+    def handle_404(route):
+        batch_reqs.append(route.request.url)
+        route.fulfill(status=404, json={"error": "Not Found"})
+
+    page.route("**/api/state*", handle_state_unread_404)
+    page.route("**/api/diffs*", handle_404)
+    page.goto(url + "?view=files")
+    expect(card_loc(page, "example.txt").locator(".diff-body")).to_contain_text("示例内容")
+    assert len(batch_reqs) == 1, batch_reqs
+    assert any("file=example.txt" in u for u in range_reqs), range_reqs
+
+    page.locator("#scopeToggle").click()
+    page.locator(f'#scopePop [data-pick-commit="{last}"]').click()
+    expect(card_loc(page, "example.txt").locator(".diff-body")).to_contain_text("示例内容")
+    assert len(batch_reqs) == 1, f"Should not retry /api/diffs after 404: {batch_reqs}"
+    assert any(f"commit={last}" in u for u in diff_reqs), diff_reqs
+    assert not errors, errors
+    ctx.close()
+
+
+def _run_viewport_suite(browser, out, width, height, *, doctor=False):
+    folder = out / str(width)
+    folder.mkdir()
+    errors = []
+    with TemporaryDirectory() as tmp, fixture(Path(tmp)) as (url, cli, first, last, git, root):
+        page = browser.new_page(
+            viewport={"width": width, "height": height},
+            is_mobile=width < 780,
+            has_touch=width < 780,
+        )
+        page.set_default_timeout(6000)
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on(
+            "response",
+            lambda r: errors.append([r.status, r.url]) if _is_unexpected_http_error(r) else None,
+        )
+        if doctor:
+            page.goto(url)
+            expect(page.locator("#prTitle")).to_have_text("审阅使用说明")
+            return True
+        exercise(page, url, cli, first, last, git, root, folder, width < 780)
+        page.close()
+        if width == 1366:
+            exercise_pr_and_regressions(browser, url, folder)
+            exercise_batch_diffs_commit_and_fallback(browser, url, last)
+            exercise_lazy_inbox_jump(browser, folder)
+        assert not errors, errors
+    print(width, "OK")
+    return False
 
 
 def main():
@@ -985,29 +1244,8 @@ def main():
         browser = pw.chromium.launch()
         try:
             for width, height in ((390, 844), (1366, 844), (1440, 900)):
-                folder = out / str(width)
-                folder.mkdir()
-                errors = []
-                with TemporaryDirectory() as tmp, fixture(Path(tmp)) as (url, cli, first, last, git, root):
-                    page = browser.new_page(
-                        viewport={"width": width, "height": height},
-                        is_mobile=width < 780,
-                        has_touch=width < 780,
-                    )
-                    page.set_default_timeout(6000)
-                    page.on("pageerror", lambda e: errors.append(str(e)))
-                    page.on("response", lambda r: errors.append([r.status, r.url]) if r.status >= 400 else None)
-                    if args.doctor:
-                        page.goto(url)
-                        expect(page.locator("#prTitle")).to_have_text("审阅使用说明")
-                        return
-                    exercise(page, url, cli, first, last, git, root, folder, width < 780)
-                    page.close()
-                    if width == 1366:
-                        exercise_pr_and_regressions(browser, url, folder)
-                        exercise_lazy_inbox_jump(browser, folder)
-                    assert not errors, errors
-                print(width, "OK")
+                if _run_viewport_suite(browser, out, width, height, doctor=args.doctor):
+                    return
         finally:
             browser.close()
 

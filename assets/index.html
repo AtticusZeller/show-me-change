@@ -616,6 +616,10 @@
         scroll-margin-top: 56px;
         transition: border-color 0.15s, background 0.15s;
       }
+      .file-card:not(.is-collapsed) {
+        content-visibility: auto;
+        contain-intrinsic-size: auto 280px;
+      }
       .file-card.is-collapsed { box-shadow: none; }
       .file-card.is-read.is-collapsed { background: #fbfcfd; }
       .file-head {
@@ -1405,7 +1409,7 @@
           <svg viewBox="0 0 24 24"><path d="M19 12H5m6-7-7 7 7 7"/></svg>
           <span class="crumb" id="crumb"></span>
         </a>
-        <div class="seg views" id="viewSwitch" hidden>
+        <div class="seg" id="viewSwitch" hidden>
           <button type="button" data-view="files" aria-pressed="true">Files</button>
           <button type="button" data-view="outline" aria-pressed="false">Overview</button>
         </div>
@@ -1421,7 +1425,7 @@
     </header>
     <div class="wrap">
       <div class="sync-banner" id="syncBanner" hidden>
-        <span id="syncBannerText">New commits or comments available (draft preserved)</span>
+        <span>New commits or comments available (draft preserved)</span>
         <button type="button" id="syncApplyBtn">Refresh</button>
       </div>
       <div class="hero" id="hero" hidden>
@@ -1499,7 +1503,11 @@
       const fileModes = new Map()
       const userExpandedFiles = new Set()
       const userCollapsedFiles = new Set()
-      const cache = new Map()
+      const fileCache = new Map()
+      const diffCache = new Map()
+      const batchDiffInFlight = new Map()
+      const batchDiffDone = new Set()
+      let batchDiffsUnavailable = false
       const drafts = new Map()
       const closedFolders = new Set()
       let topicGroups = []
@@ -1716,24 +1724,51 @@
         return json
       }
 
-      function fetchCached(reqPath) {
-        const hit = cache.get(reqPath)
+      function fetchIntoCache(store, reqPath, maxSize) {
+        const hit = store.get(reqPath)
         if (hit && !(hit instanceof Promise)) return Promise.resolve(hit)
         if (hit) return hit
         const p = fetch('./api/' + reqPath)
           .then(async (r) => {
             const j = await r.json().catch(() => ({}))
             if (!r.ok) throw new Error(j.error || `Failed to load (${r.status})`)
-            cache.set(reqPath, j)
-            if (cache.size > 120) cache.delete(cache.keys().next().value)
+            store.set(reqPath, j)
+            if (store.size > maxSize) store.delete(store.keys().next().value)
             return j
           })
           .catch((e) => {
-            cache.delete(reqPath)
+            store.delete(reqPath)
             throw e
           })
-        cache.set(reqPath, p)
+        store.set(reqPath, p)
         return p
+      }
+
+      function currentDiffScope() {
+        if (!data) return null
+        if (selectedCommit) {
+          return {
+            kind: 'commit',
+            key: `commit:${selectedCommit}`,
+            commit: selectedCommit,
+            query: 'diffs?' + new URLSearchParams({ commit: selectedCommit }),
+          }
+        }
+        if (!data.base || !data.head) return null
+        return {
+          kind: 'range',
+          key: `range:${data.base}:${data.head}`,
+          base: data.base,
+          head: data.head,
+          query: 'diffs?' + new URLSearchParams({ base: data.base, head: data.head }),
+        }
+      }
+
+      function scopeFileReqPath(scope, path) {
+        if (scope.kind === 'commit') {
+          return 'diff?' + new URLSearchParams({ commit: scope.commit, file: path })
+        }
+        return 'range?' + new URLSearchParams({ base: scope.base, head: scope.head, file: path })
       }
 
       function fileReqPath(path, full) {
@@ -1745,6 +1780,56 @@
           return 'diff?' + new URLSearchParams({ commit: selectedCommit, file: path })
         }
         return 'range?' + new URLSearchParams({ base: data.base, head: data.head, file: path })
+      }
+
+      function ensureBatchDiffs(scope = currentDiffScope()) {
+        if (!scope || batchDiffsUnavailable || batchDiffDone.has(scope.key)) return Promise.resolve(null)
+        const existing = batchDiffInFlight.get(scope.key)
+        if (existing) return existing
+        const p = fetch('./api/' + scope.query)
+          .then(async (r) => {
+            if (r.status === 404) {
+              batchDiffsUnavailable = true
+              return null
+            }
+            if (!r.ok) {
+              batchDiffDone.add(scope.key)
+              return null
+            }
+            const j = await r.json().catch(() => null)
+            if (j && j.diffs && typeof j.diffs === 'object') {
+              const entries = Object.entries(j.diffs)
+              for (const [filePath, patchText] of entries) {
+                if (typeof patchText !== 'string') continue
+                diffCache.set(scopeFileReqPath(scope, filePath), { diff: patchText })
+              }
+              const cap = Math.max(600, entries.length + 64)
+              while (diffCache.size > cap) {
+                diffCache.delete(diffCache.keys().next().value)
+              }
+              batchDiffDone.add(scope.key)
+              return j
+            }
+            batchDiffDone.add(scope.key)
+            return null
+          })
+          .catch(() => null)
+          .finally(() => {
+            if (batchDiffInFlight.get(scope.key) === p) batchDiffInFlight.delete(scope.key)
+          })
+        batchDiffInFlight.set(scope.key, p)
+        return p
+      }
+
+      async function fetchDiffCached(reqPath, epoch) {
+        const hit = diffCache.get(reqPath)
+        if (hit) return hit
+        const scope = currentDiffScope()
+        if (scope) await ensureBatchDiffs(scope)
+        if (epoch !== renderEpoch) return null
+        const afterBatch = diffCache.get(reqPath)
+        if (afterBatch) return afterBatch
+        return fetchIntoCache(diffCache, reqPath, 600)
       }
 
       function ensureMdMod() {
@@ -1967,7 +2052,7 @@
           if (!isDel) newN++
           const body = hl.get(i) ?? esc(line)
           out.push(
-            `<div class="dline${isDel ? ' del' : isAdd ? ' add' : ''}" data-line="${i + 1}" data-side="${isDel ? 'deletions' : 'additions'}" data-num="${num}"><button type="button" class="lno" data-line-btn="${i + 1}" aria-label="Comment on line ${num}" title="Click to add a comment">${num}</button><span class="code">${body || ' '}</span></div>`,
+            `<div class="dline${isDel ? ' del' : isAdd ? ' add' : ''}" data-line="${i + 1}" data-num="${num}"><button type="button" class="lno" data-line-btn="${i + 1}" aria-label="Comment on line ${num}" title="Click to add a comment">${num}</button><span class="code">${body || ' '}</span></div>`,
           )
         }
         return out.length ? `<div class="diff-inner">${out.join('')}</div>` : '<div class="empty">No text diff</div>'
@@ -2046,7 +2131,7 @@
         renderHero()
         if (view === 'files') {
           mountAllCardComments()
-          syncAllCardReadStates()
+          syncAllCardHeaders()
           updateSidebarBadges()
           renderMobileDrawer(renderTreeHtml(activeFiles()))
         } else if (view === 'outline') {
@@ -2197,7 +2282,7 @@
           if (context?.file) mountFileCommentsForCard(context.file)
           else mountAllCardComments()
           updateSidebarBadges()
-          syncAllCardNoteDots()
+          syncAllCardHeaders()
         }
       }
 
@@ -2292,7 +2377,7 @@
             </label>
             <div class="pr-pop-foot">
               <span class="pr-pop-err" id="prMergeErr" role="alert"></span>
-              <button type="button" class="btn-ghost" id="prMergeCancel" data-close-pr-pop>Cancel</button>
+              <button type="button" class="btn-ghost" data-close-pr-pop>Cancel</button>
               <button type="button" class="btn-primary" id="prMergeConfirmBtn" ${prActionBusy || st.raw !== 'OPEN' ? 'disabled' : ''}>Confirm merge</button>
             </div>
           </div>`
@@ -2538,11 +2623,7 @@
         }
       }
 
-      function syncAllCardReadStates() {
-        for (const path of cardByPath.keys()) syncCardHeaderState(path)
-      }
-
-      function syncAllCardNoteDots() {
+      function syncAllCardHeaders() {
         for (const path of cardByPath.keys()) syncCardHeaderState(path)
       }
 
@@ -2759,16 +2840,16 @@
         const epoch = renderEpoch
         card.dataset.loadingKey = reqPath
 
-        const cached = cache.get(reqPath)
+        const cached = (full ? fileCache : diffCache).get(reqPath)
         if (!cached || cached instanceof Promise) {
           bodyWrap.innerHTML = '<div class="file-loading">Loading...</div>'
         }
         try {
           const [res, md] = await Promise.all([
-            fetchCached(reqPath),
+            full ? fetchIntoCache(fileCache, reqPath, 120) : fetchDiffCached(reqPath, epoch),
             full && isMd(path) ? ensureMdMod() : null,
           ])
-          if (epoch !== renderEpoch || !card.isConnected || card.dataset.loadingKey !== reqPath) return
+          if (epoch !== renderEpoch || !card.isConnected || card.dataset.loadingKey !== reqPath || !res) return
           card.dataset.loadedKey = reqPath
           cardMdApi.delete(path)
 
@@ -2823,7 +2904,7 @@
             <span class="file-path" data-head-toggle="${esc(path)}" title="${esc(path)}">${splitPathHtml(path)}</span>
             ${dot}
             <div class="file-head-actions">
-              <span class="file-counts">${countHtml(fileStat(path))}</span>
+              ${countHtml(fileStat(path))}
               <div class="seg file-mode" data-card-mode="${esc(path)}">
                 <button type="button" data-set-mode="diff" aria-pressed="${!full}">Diff</button>
                 <button type="button" data-set-mode="full" aria-pressed="${full}">Full</button>
@@ -2921,6 +3002,15 @@
           { rootMargin: '-88px 0px -65% 0px', threshold: 0 },
         )
 
+        const hasUncachedVisibleDiff = orderedFiles.some((p) => {
+          const card = cardByPath.get(p)
+          return card && !card.classList.contains('is-collapsed') && !isFileFull(p) && !diffCache.has(fileReqPath(p, false))
+        })
+        if (hasUncachedVisibleDiff) ensureBatchDiffs()
+
+        const epoch = renderEpoch
+        const eagerPromises = []
+        const lazyCards = []
         let eagerCount = 0
         for (const p of orderedFiles) {
           const card = cardByPath.get(p)
@@ -2929,10 +3019,20 @@
           if (card.classList.contains('is-collapsed')) continue
           if (eagerCount < 5 || p === selectedFile || p === jumpTarget?.file || p === pendingMdHash?.file) {
             eagerCount++
-            loadFileCard(p)
+            eagerPromises.push(loadFileCard(p))
           } else {
-            lazyObserver.observe(card)
+            lazyCards.push(card)
           }
+        }
+        if (lazyCards.length) {
+          Promise.allSettled(eagerPromises).then(() => {
+            requestAnimationFrame(() => {
+              if (epoch !== renderEpoch || !lazyObserver) return
+              for (const card of lazyCards) {
+                if (card.isConnected && !card.dataset.loadedKey) lazyObserver.observe(card)
+              }
+            })
+          })
         }
 
         updateMobileChrome()
@@ -3344,7 +3444,12 @@
 
         const headChanged = prevHead !== data.head || prevBase !== data.base
         const filesChanged = prevStatsKeys !== Object.keys(data.stats).join('\0')
-        if (headChanged) cache.clear()
+        if (headChanged) {
+          fileCache.clear()
+          diffCache.clear()
+          batchDiffInFlight.clear()
+          batchDiffDone.clear()
+        }
 
         if (keepComposer) {
           pendingRender = true
@@ -3362,7 +3467,7 @@
           renderHero()
           if (view === 'files') {
             mountAllCardComments()
-            syncAllCardReadStates()
+            syncAllCardHeaders()
             updateSidebarBadges()
             renderMobileDrawer(renderTreeHtml(activeFiles()))
           } else if (view === 'outline') {

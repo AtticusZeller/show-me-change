@@ -275,16 +275,6 @@
       .st.draft { background: var(--faint); }
       .st.merged { background: #7c3aed; }
       .st.closed { background: #d1d5db; }
-      .local-pill {
-        font-size: 11px;
-        line-height: 1.3;
-        padding: 1px 6px;
-        border-radius: 5px;
-        background: #e0f2fe;
-        color: #0369a1;
-        font-weight: 560;
-        flex-shrink: 0;
-      }
       .title {
         font-size: 14.5px;
         font-weight: 560;
@@ -459,16 +449,14 @@
         for (const repo of payload.repositories) {
           const shortRepo = repo.name.split('/').at(-1)
           const localByPr = new Map()
-          const standalone = []
-          for (const [slug, info] of Object.entries(repo.local || {})) {
+          for (const info of Object.values(repo.local || {})) {
             if (info?.pr) localByPr.set(info.pr, info)
-            else if (info) standalone.push([slug, info])
           }
           for (const pr of repo.prs || []) {
             if (isHistory ? pr.state === 'OPEN' : pr.state !== 'OPEN') continue
             const loc = localByPr.get(pr.number)
+            const archived = Boolean(pr.repoArchived || repo.isArchived || repo.archived)
             rows.push({
-              kind: 'pr',
               href: `/r/${repo.name}/pr/${pr.number}/`,
               repo: repo.name,
               shortRepo,
@@ -483,38 +471,11 @@
               topics: loc?.topics || 0,
               notes: loc?.notes || 0,
               awaitingHuman: loc?.awaiting_human || 0,
-              awaitingAgent: loc?.awaiting_agent || 0,
               reviewedFiles: loc?.reviewed_files || 0,
               totalFiles: loc?.total_files || 0,
-              archived: Boolean(pr.repoArchived || repo.isArchived || repo.archived),
-              hay: `${repo.name} ${shortRepo} #${pr.number} ${pr.number} ${pr.title || ''} ${pr.author || ''}${pr.repoArchived || repo.isArchived || repo.archived ? ' archived' : ''}`.toLowerCase(),
+              archived,
+              hay: `${repo.name} ${shortRepo} #${pr.number} ${pr.number} ${pr.title || ''} ${pr.author || ''}${archived ? ' archived' : ''}`.toLowerCase(),
             })
-          }
-          if (!isHistory) {
-            for (const [slug, info] of standalone) {
-              const ts = info.updated_at ? info.updated_at * 1000 : 0
-              rows.push({
-                kind: 'local',
-                href: `/r/${repo.name}/local/${encodeURIComponent(slug)}/`,
-                repo: repo.name,
-                shortRepo,
-                tag: `${shortRepo} · ${slug}`,
-                title: info.title || slug,
-                state: 'local',
-                add: 0,
-                del: 0,
-                author: '',
-                updated: ts ? new Date(ts).toISOString() : '',
-                ts,
-                topics: info.topics || 0,
-                notes: info.notes || 0,
-                awaitingHuman: info.awaiting_human || 0,
-                awaitingAgent: info.awaiting_agent || 0,
-                reviewedFiles: info.reviewed_files || 0,
-                totalFiles: info.total_files || 0,
-                hay: `${repo.name} ${shortRepo} ${slug} ${info.title || ''} local`.toLowerCase(),
-              })
-            }
           }
         }
         rows.sort((a, b) => (b.ts - a.ts) || a.title.localeCompare(b.title))
@@ -578,11 +539,9 @@
         const shown = matched.slice(0, limit)
         const html = shown
           .map((r) => {
-            const lead = r.kind === 'local'
-              ? '<span class="local-pill">Local</span>'
-              : r.state !== 'open'
-                ? `<span class="st ${r.state}" title="${r.state}"></span>`
-                : ''
+            const lead = r.state !== 'open'
+              ? `<span class="st ${r.state}" title="${r.state}"></span>`
+              : ''
             const diff = `${r.add ? `<span class="add">+${r.add}</span>` : ''}${r.del ? `<span class="del">−${r.del}</span>` : ''}`
             const time = relTime(r.updated)
             const parts = []
