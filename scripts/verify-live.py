@@ -747,13 +747,23 @@ def verify_single_pr(
             if "is-collapsed" in md_cls:
                 md_card.locator(".file-toggle").click()
             md_card.scroll_into_view_if_needed()
+            page.mouse.move(10, 10)
+            page.wait_for_timeout(200)
+            md_float_off = md_card.locator(".card-float-tools").evaluate(
+                "el => ({ opacity: getComputedStyle(el).opacity, pe: getComputedStyle(el).pointerEvents })"
+            )
+            if md_float_off != {"opacity": "0", "pe": "none"}:
+                pr_errors.append(f"{label} md .card-float-tools not hidden by default: {md_float_off}")
             md_card.hover()
             src_btn = md_card.locator(".float-mode-pill button[data-set-mode='diff']")
-            prev_btn = md_card.locator(".float-mode-pill button[data-set-mode='full']")
-            if src_btn.inner_text().strip() != "Source" or prev_btn.inner_text().strip() != "Preview":
+            prev_btn = md_card.locator(".float-mode-pill button[data-set-mode='preview']")
+            if (
+                src_btn.get_attribute("data-tip") != "Show source diff"
+                or prev_btn.get_attribute("data-tip") != "Show Markdown preview"
+            ):
                 pr_errors.append(
-                    f"{label} md floating mode pill expected Source/Preview, got "
-                    f"{src_btn.inner_text().strip()!r}/{prev_btn.inner_text().strip()!r}"
+                    f"{label} md floating mode pill tooltips mismatch: "
+                    f"{src_btn.get_attribute('data-tip')!r}/{prev_btn.get_attribute('data-tip')!r}"
                 )
             prev_btn.click()
             md_card.locator(".md-body, .empty").first.wait_for(state="visible", timeout=15000)
@@ -765,22 +775,24 @@ def verify_single_pr(
                     f"{label} md Preview ({md_card_path}) overflow: "
                     f"{ov_md['scrollWidth']} > {ov_md['innerWidth']}"
                 )
-            shot_md = f"pr-{idx}-{slug}-md-full-1440x900.png"
+            shot_md = f"pr-{idx}-{slug}-md-preview-1440x900.png"
             page.screenshot(path=str(out_dir / shot_md), full_page=False)
             pr_shots.append(shot_md)
             screenshots.append(shot_md)
             checks["md_full_checked"] = md_card_path
-            checks["floating_mode_checked"] = "Source/Preview"
+            checks["floating_mode_checked"] = "MarkdownPreview"
             md_card.hover()
             src_btn.click()
             md_card.locator(".diff-body, .empty").first.wait_for(state="visible", timeout=15000)
         elif card_count > 0:
             first_card = cards.first
+            if first_card.locator(".float-mode-pill").count() != 0:
+                pr_errors.append(f"{label} desktop: non-Markdown card must not render .float-mode-pill")
             first_card.hover()
-            if first_card.locator(".float-mode-pill").is_visible():
-                checks["floating_mode_checked"] = "Diff/Full"
+            if first_card.locator(".float-comment-btn").is_visible():
+                checks["floating_mode_checked"] = "CodeHoverCommentOnly"
             else:
-                pr_errors.append(f"{label} desktop: floating .float-mode-pill not visible on hover")
+                pr_errors.append(f"{label} desktop: floating .float-comment-btn not visible on hover")
 
         # Verify Comments panel opens cleanly and closes via Escape
         inbox_btn = page.locator("#inboxBtn")

@@ -631,35 +631,37 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
     assert_no_overflow(page, "s1-desktop-files")
     page.screenshot(path=out / "desktop-multi-file-stream.png")
 
-    # No static .file-mode in file headers; floating toolbar exposes Diff/Full (code) & Source/Preview (Markdown)
+    # No static .file-mode in file headers; non-Markdown cards NEVER render .float-mode-pill (Full via ⋯ menu + Back to diff)
     expect(f1.locator(".file-head .file-mode")).to_have_count(0)
-    f1.hover()
-    expect(
-        f1.locator('.float-mode-pill[data-card-mode="src/f01_auth.py"] button[data-set-mode="diff"]')
-    ).to_have_text("Diff")
-    expect(
-        f1.locator('.float-mode-pill[data-card-mode="src/f01_auth.py"] button[data-set-mode="full"]')
-    ).to_have_text("Full")
-    f1.locator('.float-mode-pill[data-card-mode="src/f01_auth.py"] button[data-set-mode="full"]').click()
+    expect(f1.locator(".float-mode-pill")).to_have_count(0)
+    f1.locator("[data-file-menu]").click()
+    page.locator('#floatingMenu [data-fmenu-mode="full"]').click()
     expect(f1.locator(".file-body")).to_contain_text("Module 01 revision 1")
     f1.hover()
-    f1.locator('.float-mode-pill[data-card-mode="src/f01_auth.py"] button[data-set-mode="diff"]').click()
+    expect(f1.locator(".float-back-diff")).to_be_visible()
+    f1.locator(".float-back-diff").click()
     expect(f1.locator(".diff-body .dline").first).to_be_visible()
 
-    # Floating [Source | Preview] on Markdown file f10_guide.md with visual diff highlighting
+    # Hover-only compact icon [</>|doc] pill on Markdown file f10_guide.md with visual diff highlighting
     page.locator('#sidebar .tree-file[data-open-file="src/f10_guide.md"]').click()
     f10 = card_loc(page, "src/f10_guide.md")
     expect(f10.locator(".diff-body .dline").first).to_be_visible()
     expect(f10.locator(".file-head .file-mode")).to_have_count(0)
+    page.mouse.move(10, 10)
+    page.wait_for_timeout(200)
+    f10_float_off = f10.locator(".card-float-tools").evaluate(
+        "el => ({ opacity: getComputedStyle(el).opacity, pe: getComputedStyle(el).pointerEvents })"
+    )
+    assert f10_float_off == {"opacity": "0", "pe": "none"}, f10_float_off
     f10.hover()
     expect(
         f10.locator('.float-mode-pill[data-card-mode="src/f10_guide.md"] button[data-set-mode="diff"]')
-    ).to_have_text("Source")
+    ).to_have_attribute("data-tip", "Show source diff")
     expect(
-        f10.locator('.float-mode-pill[data-card-mode="src/f10_guide.md"] button[data-set-mode="full"]')
-    ).to_have_text("Preview")
-    f10.locator('.float-mode-pill[data-card-mode="src/f10_guide.md"] button[data-set-mode="full"]').click()
-    expect(f10.locator(".md-body")).to_be_visible()
+        f10.locator('.float-mode-pill[data-card-mode="src/f10_guide.md"] button[data-set-mode="preview"]')
+    ).to_have_attribute("data-tip", "Show Markdown preview")
+    f10.locator('.float-mode-pill[data-card-mode="src/f10_guide.md"] button[data-set-mode="preview"]').click()
+    expect(f10.locator(".md-body.is-md-preview")).to_be_visible()
     expect(f10.locator(".md-body .md-diff-add").first).to_be_visible()
     expect(f10.locator(".md-body .md-diff-del").first).to_be_visible()
     f10.hover()

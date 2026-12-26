@@ -429,15 +429,22 @@ else:
                 doc_card = desktop.locator('.file-card[data-file="doc.md"]')
                 expect(doc_card.locator(".file-body")).to_contain_text("alpha 改后的全文")
                 expect(doc_card.locator(".file-head .file-mode")).to_have_count(0)
+                desktop.mouse.move(10, 10)
+                desktop.wait_for_timeout(200)
+                hub_float_off = doc_card.locator(".card-float-tools").evaluate(
+                    "el => ({ opacity: getComputedStyle(el).opacity, pe: getComputedStyle(el).pointerEvents })"
+                )
+                assert hub_float_off == {"opacity": "0", "pe": "none"}, hub_float_off
                 doc_card.hover()
+                desktop.wait_for_timeout(180)
                 expect(
                     doc_card.locator('.float-mode-pill[data-card-mode="doc.md"] button[data-set-mode="diff"]')
-                ).to_have_text("Source")
+                ).to_have_attribute("data-tip", "Show source diff")
                 expect(
-                    doc_card.locator('.float-mode-pill[data-card-mode="doc.md"] button[data-set-mode="full"]')
-                ).to_have_text("Preview")
-                doc_card.locator('.float-mode-pill[data-card-mode="doc.md"] button[data-set-mode="full"]').click()
-                expect(doc_card.locator(".md-body h1")).to_have_text("alpha 改后的全文")
+                    doc_card.locator('.float-mode-pill[data-card-mode="doc.md"] button[data-set-mode="preview"]')
+                ).to_have_attribute("data-tip", "Show Markdown preview")
+                doc_card.locator('.float-mode-pill[data-card-mode="doc.md"] button[data-set-mode="preview"]').click()
+                expect(doc_card.locator(".md-body.is-md-preview h1")).to_have_text("alpha 改后的全文")
                 doc_card.hover()
                 doc_card.locator('.float-mode-pill[data-card-mode="doc.md"] button[data-set-mode="diff"]').click()
                 expect(doc_card.locator(".diff-body")).to_contain_text("alpha 改后的全文")

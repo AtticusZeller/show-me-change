@@ -233,8 +233,21 @@ def exercise(page, url, cli, first, last, git, root, folder, mobile):
         expect(page.locator("#mMode")).to_have_text("Preview")
         expect(page.locator("#mMode")).to_have_attribute("aria-pressed", "true")
     else:
+        # Non-Markdown cards must NOT render .float-mode-pill; .md tools are hidden until hover
+        expect(ex_card.locator(".float-mode-pill")).to_have_count(0)
+        page.mouse.move(10, 10)
+        page.wait_for_timeout(200)
+        default_float = doc_card.locator(".card-float-tools").evaluate(
+            "el => ({ opacity: getComputedStyle(el).opacity, pe: getComputedStyle(el).pointerEvents })"
+        )
+        assert default_float == {"opacity": "0", "pe": "none"}, default_float
         doc_card.hover()
-        act(doc_card.locator('.float-mode-pill button[data-set-mode="full"]'))
+        page.wait_for_timeout(200)
+        hover_float = doc_card.locator(".card-float-tools").evaluate(
+            "el => ({ opacity: getComputedStyle(el).opacity, pe: getComputedStyle(el).pointerEvents })"
+        )
+        assert hover_float == {"opacity": "1", "pe": "auto"}, hover_float
+        act(doc_card.locator('.float-mode-pill button[data-set-mode="preview"]'))
     expect(doc_card.locator(".md-body h1")).to_have_text("使用说明")
     expect(doc_card.locator(".md-body .table-wrap table")).to_have_count(1)
     table_style = doc_card.locator(".md-body td:first-child code").first.evaluate(
@@ -1045,8 +1058,9 @@ def exercise_pr_and_regressions(browser, url, folder):
     page_big.goto(url + "?file=example.txt")
     ex_big = card_loc(page_big, "example.txt")
     expect(ex_big.locator(".diff-body")).to_contain_text("示例内容")
-    ex_big.hover()
-    ex_big.locator('.float-mode-pill button[data-set-mode="full"]').click()
+    expect(ex_big.locator(".float-mode-pill")).to_have_count(0)
+    ex_big.locator("[data-file-menu]").click()
+    page_big.locator('#floatingMenu [data-fmenu-mode="full"]').click()
     expect(ex_big.locator(".raw-chunk-row")).to_have_count(14)
     chunk_check = ex_big.evaluate(
         """card => {
@@ -1745,8 +1759,21 @@ def exercise_linear_w9c_features(browser, folder):
             "| `legacy/` | Old deprecated folder |",
             "",
         ]
-        md_lines += [f"Unchanged paragraph line {i} explaining steady system invariants." for i in range(1, 22)]
-        md_lines += ["", "## Footer", "", "Original footer note."]
+        md_lines += [
+            "Context paragraph immediately below the table.",
+            "",
+            "Unchanged paragraph 1 explaining steady system invariants.",
+            "",
+            "Unchanged paragraph 2 covering deterministic validation rules.",
+            "",
+            "Unchanged paragraph 3 describing offline bundle hygiene.",
+            "",
+            "Unchanged paragraph 4 documenting release checklists.",
+            "",
+            "## Footer",
+            "",
+            "Original footer note.",
+        ]
         (root / "AGENTS.md").write_text("\n".join(md_lines) + "\n", encoding="utf-8")
 
         py_lines = ["def alpha():", "    return 1", ""]
@@ -1770,8 +1797,21 @@ def exercise_linear_w9c_features(browser, folder):
             "| `docs/` | Allowlisted repository docs |",
             "",
         ]
-        md_lines_new += [f"Unchanged paragraph line {i} explaining steady system invariants." for i in range(1, 22)]
-        md_lines_new += ["", "## Footer", "", "Updated footer note with Linear diff highlight."]
+        md_lines_new += [
+            "Context paragraph immediately below the table.",
+            "",
+            "Unchanged paragraph 1 explaining steady system invariants.",
+            "",
+            "Unchanged paragraph 2 covering deterministic validation rules.",
+            "",
+            "Unchanged paragraph 3 describing offline bundle hygiene.",
+            "",
+            "Unchanged paragraph 4 documenting release checklists.",
+            "",
+            "## Footer",
+            "",
+            "Updated footer note with Linear diff highlight.",
+        ]
         (root / "AGENTS.md").write_text("\n".join(md_lines_new) + "\n", encoding="utf-8")
 
         py_lines_new = ["def alpha():", "    return 10", ""]
@@ -1886,33 +1926,122 @@ def exercise_linear_w9c_features(browser, folder):
                 hunk_pill.click()
                 expect(py_card.locator(".diff-body .dline.ctx-expanded")).to_contain_text(["CONST_12 = 12"])
 
-                # 4. Markdown Preview visual diff highlighting via floating [Source | Preview] capsule
+                # 4. Floating icon-only [</>|doc] pill ONLY exists on .md (NOT code files), hidden until hover,
+                #    and Preview uses native markdown.js diff folding + amber table accent (separate from Full file)
+                expect(py_card.locator(".float-mode-pill")).to_have_count(0)
+                expect(offset_card.locator(".float-mode-pill")).to_have_count(0)
+                py_card.scroll_into_view_if_needed()
+                py_card.hover()
+                page.wait_for_timeout(180)
+                page.screenshot(path=folder / "w12-code-card-hover.png")
+
                 md_card.scroll_into_view_if_needed()
+                expect(md_card.locator(".float-mode-pill")).to_have_count(1)
+                page.mouse.move(10, 10)
+                page.wait_for_timeout(220)
+                md_float_off = md_card.locator(".card-float-tools").evaluate(
+                    "el => ({ opacity: getComputedStyle(el).opacity, pe: getComputedStyle(el).pointerEvents })"
+                )
+                assert md_float_off == {"opacity": "0", "pe": "none"}, md_float_off
+
                 md_card.hover()
-                expect(md_card.locator('.float-mode-pill button[data-set-mode="diff"]')).to_have_text("Source")
-                expect(md_card.locator('.float-mode-pill button[data-set-mode="full"]')).to_have_text("Preview")
-                md_card.locator('.float-mode-pill button[data-set-mode="full"]').click()
-                expect(md_card.locator(".md-body")).to_be_visible()
+                page.wait_for_timeout(200)
+                md_float_on = md_card.locator(".card-float-tools").evaluate(
+                    "el => ({ opacity: getComputedStyle(el).opacity, pe: getComputedStyle(el).pointerEvents })"
+                )
+                assert md_float_on == {"opacity": "1", "pe": "auto"}, md_float_on
+                src_btn = md_card.locator('.float-mode-pill button[data-set-mode="diff"]')
+                prev_btn = md_card.locator('.float-mode-pill button[data-set-mode="preview"]')
+                expect(src_btn).to_have_attribute("data-tip", "Show source diff")
+                expect(prev_btn).to_have_attribute("data-tip", "Show Markdown preview")
+                prev_btn.click()
+                expect(md_card.locator(".md-body.is-md-preview")).to_be_visible()
+                assert "mode=preview" in page.url, page.url
                 expect(md_card.locator(".md-body .md-diff-add").first).to_be_visible()
                 expect(md_card.locator(".md-body .md-diff-del").first).to_be_visible()
-                # Table thead diff th must retain red/green background (not overwritten by gray .md-body th)
-                thead_styles = md_card.locator(".md-body").evaluate(
+                # Modified Markdown table has warm amber left accent bar and thead diff red/green styling
+                table_styles = md_card.locator(".md-body").evaluate(
                     """el => {
+                        const tw = el.querySelector('.table-wrap.md-diff-table-mod');
                         const addTh = el.querySelector('thead tr.md-diff-add th');
                         const delTh = el.querySelector('thead tr.md-diff-del th');
                         return {
+                            hasModWrap: Boolean(tw),
+                            wrapBorderLeft: tw ? getComputedStyle(tw).borderLeftColor : null,
                             addBg: addTh ? getComputedStyle(addTh).backgroundColor : null,
                             delBg: delTh ? getComputedStyle(delTh).backgroundColor : null,
                             delDeco: delTh ? getComputedStyle(delTh).textDecorationLine : null,
                         };
                     }"""
                 )
-                assert thead_styles["addBg"] == "rgb(236, 253, 243)", thead_styles
-                assert thead_styles["delBg"] == "rgb(254, 242, 242)", thead_styles
-                assert "line-through" in (thead_styles["delDeco"] or ""), thead_styles
+                assert table_styles["hasModWrap"], table_styles
+                assert table_styles["wrapBorderLeft"] == "rgb(234, 179, 8)", table_styles
+                assert table_styles["addBg"] == "rgb(236, 253, 243)", table_styles
+                assert table_styles["delBg"] == "rgb(254, 242, 242)", table_styles
+                assert "line-through" in (table_styles["delDeco"] or ""), table_styles
+
+                # Native markdown.js block folding hides unchanged middle blocks and expands on click
+                fold_btn = md_card.locator(".md-body .md-preview-fold").first
+                expect(fold_btn).to_be_visible()
+                expect(fold_btn).to_contain_text("unchanged line")
+                expect(md_card.locator(".md-body [data-md-fold-group]").first).to_be_hidden()
+
+                # Moving mouse away in preview mode MUST hide .card-float-tools (never stuck visible!)
+                page.mouse.move(10, 10)
+                page.wait_for_timeout(220)
+                md_prev_float_off = md_card.locator(".card-float-tools").evaluate(
+                    "el => ({ opacity: getComputedStyle(el).opacity, pe: getComputedStyle(el).pointerEvents })"
+                )
+                assert md_prev_float_off == {"opacity": "0", "pe": "none"}, md_prev_float_off
+
+                # Hover over preview pill to capture clean tooltip + folded diff preview screenshot
+                md_card.hover()
+                prev_btn.hover()
+                page.wait_for_timeout(180)
                 page.screenshot(path=folder / "w9c-md-preview.png")
 
-                # Floating circular 💬 file comment button works even in Preview mode!
+                # Expand folded unchanged blocks on click
+                fold_btn.click()
+                expect(md_card.locator(".md-body")).to_contain_text("Unchanged paragraph 2 covering deterministic validation rules.")
+
+                # Card ⋯ menu -> View full file enters Full Markdown mode (distinct from diff preview)
+                md_card.locator("[data-file-menu]").click()
+                expect(page.locator('#floatingMenu [data-fmenu-mode="diff"]')).to_have_count(1)
+                expect(page.locator('#floatingMenu [data-fmenu-mode="full"]')).to_have_count(1)
+                expect(page.locator('#floatingMenu [data-fmenu-mode="preview"]')).to_have_count(0)
+                page.locator('#floatingMenu [data-fmenu-mode="full"]').click()
+                expect(md_card).to_have_class(re.compile(r"\bis-full-mode\b"))
+                assert "mode=full" in page.url, page.url
+                expect(md_card.locator(".md-body.is-md-preview")).to_have_count(0)
+                expect(md_card.locator(".md-body .md-preview-fold")).to_have_count(0)
+                expect(md_card.locator(".md-body .md-diff-add")).to_have_count(0)
+                expect(md_card.locator(".md-body")).to_contain_text("Unchanged paragraph 3 describing offline bundle hygiene.")
+                # In full mode, ⋯ menu shows exactly Show Markdown preview + Show source diff (no duplicate diff item)
+                md_card.locator("[data-file-menu]").click()
+                expect(page.locator('#floatingMenu [data-fmenu-mode="preview"]')).to_have_count(1)
+                expect(page.locator('#floatingMenu [data-fmenu-mode="diff"]')).to_have_count(1)
+                expect(page.locator('#floatingMenu [data-fmenu-mode="full"]')).to_have_count(0)
+                page.keyboard.press("Escape")
+                # Back to diff chip works on hover in full mode
+                md_card.hover()
+                expect(md_card.locator(".float-back-diff")).to_be_visible()
+                md_card.locator(".float-back-diff").click()
+                expect(md_card.locator(".diff-body")).to_contain_text("Allowlisted repository docs")
+
+                # URL ?mode=preview vs ?mode=full parse cleanly into their respective modes
+                page.goto(url + "?file=AGENTS.md&mode=preview")
+                md_card = card_loc(page, "AGENTS.md")
+                expect(md_card.locator(".md-body.is-md-preview .md-preview-fold").first).to_be_visible()
+                page.goto(url + "?file=AGENTS.md&mode=full")
+                md_card = card_loc(page, "AGENTS.md")
+                expect(md_card.locator(".md-body")).to_be_visible()
+                expect(md_card.locator(".md-body .md-preview-fold")).to_have_count(0)
+                expect(md_card.locator(".md-body .md-diff-add")).to_have_count(0)
+
+                # Switch back to preview and verify floating circular 💬 file comment button works!
+                md_card.hover()
+                md_card.locator('.float-mode-pill button[data-set-mode="preview"]').click()
+                expect(md_card.locator(".md-body.is-md-preview")).to_be_visible()
                 md_card.hover()
                 md_card.locator('.float-comment-btn[data-file-comment="AGENTS.md"]').click()
                 expect(md_card.locator(".file-comments-slot .composer")).to_be_visible()
