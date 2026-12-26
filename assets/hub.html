@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" /><title>审阅中心 · Show Me Change</title
+  ><meta name="viewport" content="width=device-width,initial-scale=1" /><link rel="icon" href="data:," /><style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: #22252e;
+      font:
+        14px/1.6 system-ui,
+        'Noto Sans CJK SC',
+        sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    header,
+    .row,
+    nav,
+    section,
+    .heading {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    header {
+      height: 54px;
+      padding: 0 3vw;
+      border-bottom: 1px solid #e7e8ed;
+    }
+    header b {
+      font-weight: 650;
+      letter-spacing: -0.4px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    header svg {
+      width: 24px;
+      height: 24px;
+    }
+    .push {
+      margin-left: auto;
+    }
+    button,
+    a,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+    }
+    button,
+    a,
+    select {
+      cursor: pointer;
+    }
+    button,
+    select,
+    input {
+      border: 0;
+      background: none;
+      border-radius: 6px;
+      padding: 6px 9px;
+      font-size: 13px;
+      min-width: 0;
+    }
+    button:hover,
+    a:hover,
+    select:hover {
+      background: #f4f4f7;
+    }
+    a {
+      text-decoration: none;
+    }
+    button:disabled {
+      color: #848795;
+      cursor: progress;
+    }
+    main {
+      width: min(1120px, 94vw);
+      margin: 34px auto 80px;
+    }
+    h1 {
+      font-size: 23px;
+      line-height: 1.45;
+      letter-spacing: -0.6px;
+      margin: 0;
+      font-weight: 620;
+    }
+    section {
+      margin: 20px 0 6px;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    select,
+    input {
+      background: #f5f5f8;
+    }
+    input {
+      width: 240px;
+    }
+    nav {
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+    nav button {
+      border-radius: 0;
+      padding: 8px 1px;
+      border-bottom: 2px solid transparent;
+      color: #606572;
+    }
+    nav button[aria-pressed='true'] {
+      border-color: #282933;
+      color: #20212b;
+      font-weight: 600;
+    }
+    small,
+    time,
+    #status {
+      font-size: 12px;
+      color: #636876;
+      font-weight: 400;
+    }
+    nav small {
+      margin-left: 5px;
+      font-variant-numeric: tabular-nums;
+    }
+    .row {
+      gap: 16px;
+      min-height: 66px;
+      border-bottom: 1px solid #efeff3;
+      padding: 9px 8px;
+    }
+    .row:hover {
+      background: #f8f8fb;
+    }
+    .row a:hover {
+      background: none;
+      color: #5150a5;
+    }
+    .detail {
+      flex: 1;
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .detail strong {
+      font-weight: 520;
+    }
+    .meta {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex-wrap: wrap;
+      color: #656978;
+      font-size: 12px;
+    }
+    .count {
+      font:
+        12px/1.6 ui-monospace,
+        monospace;
+      white-space: nowrap;
+    }
+    .count i {
+      color: #117246;
+      font-style: normal;
+    }
+    .count span {
+      color: #af383c;
+      margin-left: 7px;
+    }
+    .open {
+      color: #187344;
+    }
+    .closed {
+      color: #a24439;
+    }
+    .merged {
+      color: #8050ba;
+    }
+    .draft,
+    .local {
+      color: #656978;
+    }
+    .row > svg {
+      width: 18px;
+      flex: none;
+    }
+    .github {
+      color: #626777;
+      font-size: 16px;
+      padding: 4px;
+    }
+    #list {
+      border-top: 1px solid #e1e2e8;
+    }
+    #status {
+      font-variant-numeric: tabular-nums;
+    }
+    .empty {
+      padding: 55px 0;
+      color: #616774;
+      text-align: center;
+    }
+    #issue {
+      color: #93511a;
+      font-size: 13px;
+    }
+    #repo {
+      max-width: 270px;
+    }
+    #sync {
+      border: 1px solid #e2e3e8;
+    }
+    #more {
+      display: block;
+      margin: 18px auto;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    :focus-visible {
+      outline: 2px solid #605bc0;
+      outline-offset: 1px;
+    }
+    @media (max-width: 780px) {
+      main {
+        width: 100%;
+        padding: 0 14px;
+        margin: 20px auto;
+      }
+      header {
+        padding: 0 14px;
+        gap: 6px;
+      }
+      .heading {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .heading .push {
+        margin: 0;
+      }
+      section {
+        margin-top: 10px;
+      }
+      nav {
+        width: 100%;
+        gap: 10px;
+        justify-content: space-between;
+      }
+      nav button {
+        padding: 9px 1px;
+      }
+      nav small {
+        margin-left: 3px;
+      }
+      input,
+      select {
+        min-height: 40px;
+        font-size: 16px;
+        min-width: 0;
+        flex: 1;
+        width: 0;
+      }
+      .row {
+        gap: 6px;
+        display: grid;
+        grid-template-columns: 20px 1fr auto;
+        align-items: start;
+        padding: 12px 0;
+      }
+      .row > svg {
+        margin-top: 3px;
+      }
+      .detail {
+        grid-column: 2/4;
+      }
+      .row .meta {
+        gap: 4px 8px;
+      }
+      .count {
+        grid-column: 2;
+      }
+      .row time {
+        grid-column: 3;
+        font-size: 11px;
+      }
+      .row .github {
+        display: none;
+      }
+      #list {
+        margin-top: 12px;
+      }
+      .meta .mobile-link {
+        display: inline;
+      }
+      h1 {
+        font-size: 21px;
+      }
+    }
+    @media (min-width: 781px) {
+      .mobile-link {
+        display: none;
+      }
+    }
+  </style>
+  <body>
+    <header>
+      <b
+        ><svg viewBox="0 0 24 24" aria-hidden="true">
+          <rect width="24" height="24" rx="7" fill="#282935" />
+          <path
+            d="M5 7h14M5 12h9M5 17h6M17 13v6m-3-3h6"
+            stroke="#fff"
+            stroke-width="1.6"
+            stroke-linecap="round"
+          /></svg
+        >Show Me Change</b
+      ><button class="push" id="sync">同步 GitHub</button>
+    </header>
+    <main>
+      <div class="heading">
+        <h1>审阅中心</h1>
+        <span class="push" role="status" id="status">正在读取仓库…</span>
+      </div>
+      <p id="issue" role="alert" hidden></p>
+      <section>
+        <nav aria-label="PR 状态"></nav>
+        <select class="push" aria-label="仓库" id="repo"></select
+        ><input type="search" placeholder="搜索标题、编号或作者" aria-label="搜索" id="q" />
+      </section>
+      <div id="list"></div>
+      <button id="more" hidden>显示更多</button>
+    </main>
+    <script type="module">
+      const $ = (s) => document.querySelector(s),
+        esc = (value) =>
+          String(value ?? '').replace(
+            /[&<>"']/g,
+            (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+          )
+      const params = new URLSearchParams(location.search)
+      const labels = { OPEN: '进行中', MERGED: '已合并', CLOSED: '已关闭', LOCAL: '本地' }
+      let current = Object.hasOwn(labels, params.get('state')) ? params.get('state') : 'OPEN',
+        data,
+        all = [],
+        limit = 60,
+        timer,
+        seq = 0
+      $('#q').value = params.get('q') || ''
+      const dt = (t) =>
+        new Date(t).toLocaleString('zh-CN', {
+          month: 'numeric',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        })
+      function icon(p) {
+        let path = 'M6 9v9m0-15a3 3 0 1 1 0 6 3 3 0 1 1 0-6m0 15a2 2 0 1 1 0 4 2 2 0 1 1 0-4'
+        path +=
+          p.state === 'MERGED'
+            ? 'M6 9q0 10 10 10m0 0a2 2 0 1 1 4 0 2 2 0 1 1-4 0'
+            : p.state === 'CLOSED'
+              ? 'M13 5l7 7m0-7-7 7'
+              : p.state === 'LOCAL'
+                ? 'M12 6h8M12 11h8M12 16h6'
+                : 'M12 6h3q4 0 4 4v7m-7-11 3-3m-3 3 3 3m4 8a2 2 0 1 1 0 4 2 2 0 1 1 0-4'
+        return `<svg role="img" aria-label="${labels[p.state]}" class="${p.isDraft ? 'draft' : p.state.toLowerCase()}" viewBox="0 0 24 24"><path d="${path}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+      }
+      function draw() {
+        if (!data) return
+        const repo = $('#repo').value,
+          q = $('#q').value.trim().toLowerCase()
+        const url = new URL(location.href)
+        for (const [k, v] of Object.entries({ state: current, repo, q }))
+          v ? url.searchParams.set(k, v) : url.searchParams.delete(k)
+        history.replaceState(null, '', url)
+        const filtered = all.filter(
+          (p) =>
+            (!repo || p.repo === repo) &&
+            [p.repo, p.title, p.author, '#' + p.number, p.key].join(' ').toLowerCase().includes(q),
+        )
+        $('nav').innerHTML = Object.entries(labels)
+          .map(
+            ([key, label]) =>
+              `<button data-key="${key}" aria-pressed="${current === key}">${label}<small>${filtered.filter((p) => p.state === key).length}</small></button>`,
+          )
+          .join('')
+        const rows = filtered.filter((p) => p.state === current)
+        $('#more').hidden = rows.length <= limit
+        $('#list').innerHTML =
+          rows
+            .slice(0, limit)
+            .map((p) => {
+              const local = p.state === 'LOCAL',
+                ref = local ? 'local/' + p.key : 'pr/' + p.number,
+                gh = `https://github.com/${p.repo}/pull/${p.number}`
+              const jump = local
+                ? ''
+                : `<a href="${gh}" target="_blank" rel="noreferrer" class="github" aria-label="在 GitHub 打开 #${p.number}">↗</a>`
+              const info = [
+                p.repo,
+                local ? p.key : `#${p.number}`,
+                p.isDraft ? '草稿' : '',
+                p.author,
+                p.topics ? `${p.topics} 个主题` : '',
+                p.notes ? `${p.notes} 条批注` : '',
+              ]
+                .filter(Boolean)
+                .map((x) => `<span>${esc(x)}</span>`)
+                .join('')
+              return `<div class="row">${icon(p)}<div class="detail"><a href="/r/${p.repo}/${ref}/"><strong>${esc(p.title)}</strong></a><div class="meta">${info}${local ? '' : `<a class="mobile-link" href="${gh}" rel="noreferrer" target="_blank">GitHub ↗</a>`}</div></div>${local ? '' : `<div class="count"><i>+${p.additions}</i><span>−${p.deletions}</span></div><time datetime="${esc(p.updatedAt)}">${dt(p.updatedAt)}</time>${jump}`}</div>`
+            })
+            .join('') ||
+          `<div class="empty">${data.syncing ? '正在同步…' : q ? '没有匹配的记录' : current === 'LOCAL' ? '还没有本地审阅记录' : '这个范围没有' + labels[current] + '的 PR'}</div>`
+      }
+      function report(text) {
+        $('#issue').textContent = text
+        $('#issue').hidden = !text
+      }
+      async function api(path, post = false) {
+        const response = await fetch(
+          '/api/' + path,
+          post
+            ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }
+            : { cache: 'no-store' },
+        )
+        if (!response.ok) throw Error('同步失败，请稍后再试。')
+        return response.json()
+      }
+      async function load(manual = false) {
+        clearTimeout(timer)
+        const id = ++seq
+        $('#sync').disabled = true
+        try {
+          if (manual) await api('sync', true)
+          const result = await api('pulls')
+          if (id !== seq) return
+          const repos = result.repositories
+          const last = Math.max(...repos.map((r) => r.updated || 0))
+          $('#status').textContent =
+            `${repos.length} 个仓库 · ` +
+            (result.syncing ? '正在同步…' : last ? '上次同步 ' + dt(last * 1000) : '还没有同步记录')
+          const failed = repos.filter((r) => r.failed)
+          report(failed.length ? `${failed.map((r) => r.name).join('、')} 暂未同步，已有记录会保留。` : '')
+          const sel = $('#repo')
+          if (!sel.options.length) {
+            sel.add(new Option('全部仓库', ''))
+            for (const r of repos) sel.add(new Option(r.name, r.name))
+            if (repos.some((r) => r.name === params.get('repo'))) sel.value = params.get('repo')
+          }
+          data = result
+          all = repos
+            .flatMap((r) => [
+              ...(r.prs || []).map((p) => ({
+                ...p,
+                repo: r.name,
+                topics: r.local['pr-' + p.number]?.topics,
+                notes: r.local['pr-' + p.number]?.notes,
+              })),
+              ...Object.entries(r.local)
+                .filter(([k, v]) => !v.pr || k !== `pr-${v.pr}` || !r.prs?.some((p) => p.number === v.pr))
+                .map(([key, v]) => ({ ...v, key, repo: r.name, state: 'LOCAL' })),
+            ])
+            .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
+          draw()
+        } catch {
+          report('连接中断，请重新载入页面。')
+        } finally {
+          if (id === seq) {
+            $('#sync').disabled = !!data?.syncing
+            timer = setTimeout(() => load(), data?.syncing ? 1800 : 30000)
+          }
+        }
+      }
+      $('nav').onclick = (e) => {
+        const b = e.target.closest('button')
+        if (b) {
+          current = b.dataset.key
+          limit = 60
+          draw()
+          $('nav [aria-pressed=true]').focus({ preventScroll: true })
+        }
+      }
+      $('#repo').onchange = $('#q').oninput = () => {
+        limit = 60
+        draw()
+      }
+      $('#more').onclick = () => {
+        limit += 60
+        draw()
+      }
+      $('#sync').onclick = () => load(true)
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) clearTimeout(timer)
+        else load()
+      })
+      load()
+    </script>
+  </body>
+</html>

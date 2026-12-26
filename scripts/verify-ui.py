@@ -84,6 +84,101 @@ def fixture(root):
         assert sock.connect_ex(("127.0.0.1", urlsplit(url).port)) != 0
 
 
+def scoped_progress(page, url, cli, git, root, folder):
+    path = "orders.py"
+    lines = ["amount = 10", *[""] * 24, "tax = 1"]
+
+    def commit(message):
+        (root / path).write_text("\n".join(lines) + "\n")
+        git("add", path)
+        git("commit", "-qm", message)
+        return git("rev-parse", "HEAD")
+
+    base = commit("初始金额")
+    git("branch", "-f", "main", base)
+    lines[0] = "amount = 20"
+    a = commit("A 调整价格")
+    git("commit", "--allow-empty", "-qm", "B 无关提交")
+    lines[-1] = "tax = 3"
+    c = commit("C 调整税费")
+    item = {
+        "id": "orders",
+        "group": "订单金额和税费都增加了。",
+        "section": "结算",
+        "text": "价格调到 20 元，税费调到 3 元。",
+        "commits": [a, c],
+        "files": [path],
+    }
+    write(root / "scoped.json", {"head": c, "items": [item]})
+    cli("update", "scoped.json")
+    page.goto(url)
+    topic = page.locator(".intent").filter(has_text=item["group"])
+    mark = topic.locator(".batch")
+
+    def select(sha):
+        page.locator("#selection").click()
+        page.locator(f'[data-sha="{sha}"]').check()
+        page.get_by_role("button", name="完成", exact=True).click()
+
+    def toggle(button):
+        with page.expect_response("**/api/reviewed") as response:
+            button.click()
+        assert response.value.ok
+        return response.value.json()
+
+    file_button = page.locator(".tree-reader .file-state")
+
+    def open_file():
+        page.get_by_role("link", name="按文件").click()
+        page.locator('.tree-node[data-path="orders.py"]').click()
+        expect(page.locator(".tree-reader pre")).to_contain_text("tax = 3")
+
+    for first, other in [(c, a), (a, c)]:
+        select(first)
+        toggle(mark)
+        expect(mark).to_have_attribute("aria-pressed", "true")
+        page.locator("#reset").click()
+        page.locator("#unread").click()
+        expect(topic).to_be_visible()
+        expect(mark).to_have_attribute("aria-pressed", "mixed")
+        page.screenshot(path=folder / f"unread-{first[:7]}.png")
+        reviewed = cli("status")["reviewed"]
+        assert item["id"] not in reviewed["items"] and path not in reviewed["files"]
+        page.locator("#unread").click()
+        open_file()
+        toggle(file_button)
+        toggle(file_button)
+        page.reload()
+        page.get_by_role("link", name="提交时间线").click()
+        expect(page.locator(f"#c{first} [data-read]")).to_be_checked()
+        expect(page.locator(f"#c{other} [data-read]")).not_to_be_checked()
+        page.get_by_role("link", name="功能清单").click()
+        select(other)
+        expect(mark).to_have_attribute("aria-pressed", "false")
+        assert toggle(mark)["files"][path] == c
+        page.locator("#reset").click()
+        expect(mark).to_have_attribute("aria-pressed", "true")
+        open_file()
+        select(c)
+        expect(file_button).to_have_count(0)
+        expect(page.locator(".patch-tools")).to_contain_text("仅部分提交")
+        page.locator("#reset").click()
+        toggle(file_button)
+        page.get_by_role("link", name="功能清单").click()
+        toggle(mark)
+        expect(mark).to_have_attribute("aria-pressed", "false")
+    git("branch", "-f", "main", a)
+    page.reload()
+    expect(page.locator("#meta")).to_contain_text(a[:7])
+    toggle(mark)
+    git("branch", "-f", "main", base)
+    page.reload()
+    expect(page.locator("#meta")).to_contain_text(base[:7])
+    page.locator("#unread").click()
+    expect(topic).to_be_visible()
+    assert path not in cli("status")["reviewed"]["files"]
+
+
 def review_by_file(page, url, cli, folder):
     page.goto(url)
     topic = page.locator(".intent .batch")
@@ -493,6 +588,7 @@ def main():
                                 folder,
                                 traffic,
                             )
+                        scoped_progress(page, url, comments, git, Path(tmp), folder)
                         write(folder / "metrics.json", metrics)
                         expected = [503, 400] if width == 390 else [503]
                         assert [

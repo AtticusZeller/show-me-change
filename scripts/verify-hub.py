@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+import json
+import os
+import subprocess as sp
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory, mkdtemp
+
+from playwright.sync_api import expect, sync_playwright
+
+APP = Path(__file__).resolve().parents[1]
+
+
+def main():
+    out = Path(mkdtemp(prefix="show-me-change-hub-"))
+    print(out, flush=True)
+    with TemporaryDirectory() as tmp, sync_playwright() as pw:
+        root = Path(tmp)
+        env = dict(
+            os.environ,
+            PATH=f"{root}:{os.environ['PATH']}",
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_CONFIG_NOSYSTEM="1",
+        )
+        gh = root / "gh"
+        gh.write_text("""#!/usr/bin/env python3
+import json,sys
+from pathlib import Path
+args=sys.argv[1:]
+if args[:2]==['api','graphql']:
+ name=next(v[5:] for v in args if v.startswith('name='))
+ row=json.loads((Path(__file__).parent/name/'pr.json').read_text())
+ print(json.dumps({'data':{'repository':{'pullRequests':{'nodes':[row],'pageInfo':{'hasNextPage':False,'endCursor':None}}}}}))
+elif args[:2]==['pr','view']:print(Path('pr.json').read_text())
+else:sys.exit(1)
+""")
+        gh.chmod(0o755)
+
+        def cmd(repo, *args):
+            return sp.check_output(args, cwd=repo, env=env, text=True).strip()
+
+        def cli(repo, *args):
+            return json.loads(
+                cmd(repo, sys.executable, APP / "scripts/review.py", "--review", "pr-12", *args)
+            )
+
+        for key in ("alpha", "beta"):
+            repo = root / key
+            repo.mkdir()
+
+            def git(*args, repo=repo):
+                return cmd(repo, "git", *args)
+
+            git("init", "-q", "-b", "main")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "demo@example.invalid")
+            git("remote", "add", "origin", f"https://github.com/demo/{key}.git")
+            git("commit", "-qm", "base", "--allow-empty")
+            base = git("rev-parse", "HEAD")
+            git("switch", "-qc", "topic")
+            (repo / "doc.md").write_text(key + " 改后的全文\n")
+            git("add", ".")
+            git("commit", "-qm", "更新说明")
+            head = git("rev-parse", "HEAD")
+            pr = {
+                "number": 12,
+                "state": "OPEN",
+                "isDraft": False,
+                "title": key + " 示例改动",
+                "url": f"https://github.com/demo/{key}/pull/12",
+                "headRefOid": head,
+                "baseRefOid": base,
+                "author": {"login": "demo"},
+                "updatedAt": "2026-01-01T00:00:00Z",
+                "additions": 1,
+                "deletions": 0,
+                "changedFiles": 1,
+            }
+            (repo / "pr.json").write_text(json.dumps(pr))
+            if key == "alpha":
+                cli(repo, "init", "--pr", "12")
+                (repo / "items.json").write_text(
+                    json.dumps(
+                        {
+                            "head": head,
+                            "items": [
+                                {
+                                    "id": "topic",
+                                    "group": "打开文档就能看到示例。",
+                                    "section": "新手入门",
+                                    "text": "首页增加一段例子。",
+                                    "commits": [head],
+                                    "files": ["doc.md"],
+                                }
+                            ],
+                        }
+                    )
+                )
+                cli(repo, "update", "items.json")
+        with sp.Popen(
+            [
+                sys.executable,
+                APP / "scripts/hub.py",
+                "--root",
+                root,
+                "--cache",
+                root / "cache",
+                "--port",
+                "0",
+            ],
+            env=env,
+            stdout=sp.PIPE,
+            text=True,
+        ) as server:
+            try:
+                url = server.stdout.readline().strip()
+                b = pw.chromium.launch()
+                errors = []
+
+                def open_page(width):
+                    page = b.new_page(
+                        viewport={"width": width, "height": 844}, is_mobile=width < 780, has_touch=width < 780
+                    )
+                    page.set_default_timeout(6000)
+                    page.on("pageerror", lambda e: errors.append(e.stack))
+                    page.on(
+                        "response", lambda r: errors.append([r.status, r.url]) if r.status >= 400 else None
+                    )
+                    page.goto(url)
+                    expect(page.locator("#list .row")).to_have_count(2)
+                    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+                    page.screenshot(path=out / f"{width}.png")
+                    return page
+
+                desktop = open_page(1440)
+                phone = open_page(390)
+                desktop.get_by_label("仓库", exact=True).select_option("demo/alpha")
+                desktop.get_by_role("searchbox").fill("#12")
+                desktop.get_by_text("alpha 示例改动", exact=True).click()
+                expect(desktop.locator(".intent")).to_have_count(1)
+                with desktop.expect_response("**/api/reviewed"):
+                    desktop.locator(".batch").click()
+                phone.get_by_text("alpha 示例改动", exact=True).tap()
+                expect(phone.locator("#ratio")).to_have_text("1 / 1")
+                phone.get_by_role("link", name="按文件").tap()
+                expect(phone.locator("pre")).to_contain_text("alpha 改后的全文")
+                phone.get_by_role("button", name="差异", exact=True).tap()
+                phone.locator(".line-no").first.tap()
+                phone.locator("#compose textarea").fill("请补一个金额示例。")
+                phone.locator("#compose [type=submit]").tap()
+                expect(phone.locator(".discussion")).to_be_visible()
+                phone.screenshot(path=out / "phone-note.png")
+                desktop.locator("#refresh").click()
+                desktop.locator("#inbox").click()
+                expect(desktop.locator(".discussion")).to_contain_text("请补一个金额示例。")
+                desktop.get_by_role("link", name="Show Me Change").click()
+                desktop.get_by_text("beta 示例改动", exact=True).click()
+                desktop.get_by_role("link", name="按文件").click()
+                expect(desktop.locator("pre")).to_contain_text("beta 改后的全文")
+                assert (
+                    not cli(root / "beta", "comments")
+                    and not cli(root / "beta", "status")["reviewed"]["files"]
+                )
+                desktop.get_by_role("link", name="Show Me Change").click()
+                pr.update(state="MERGED", updatedAt="2026-01-02T00:00:00Z")
+                (repo / "pr.json").write_text(json.dumps(pr))
+                desktop.locator("#sync").click()
+                desktop.locator("[data-key=MERGED]").click()
+                expect(desktop.get_by_text("beta 示例改动", exact=True)).to_be_visible()
+                expect(desktop.locator("#list .row")).to_have_count(1)
+                desktop.screenshot(path=out / "merged.png")
+                assert not errors, errors
+                b.close()
+                print(
+                    "Desktop + touch, same PR number in two repos, shared progress, isolated notes and merge sync OK"
+                )
+            finally:
+                server.terminate()
+                server.wait(timeout=8)
+
+
+if __name__ == "__main__":
+    main()

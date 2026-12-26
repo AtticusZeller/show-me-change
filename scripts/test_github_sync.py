@@ -1,0 +1,465 @@
+from __future__ import annotations
+
+import copy
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import github_sync
+
+EXPECTED_KEYS = {
+    "number",
+    "title",
+    "url",
+    "state",
+    "isDraft",
+    "updatedAt",
+    "headRefOid",
+    "baseRefOid",
+    "additions",
+    "deletions",
+    "changedFiles",
+    "author",
+}
+
+FAKE_GH_SCRIPT = """#!{python}
+import json
+import os
+import sys
+from pathlib import Path
+
+state_path = Path(os.environ["FAKE_GH_STATE"])
+log_path = Path(os.environ["FAKE_GH_LOG"])
+args = sys.argv[1:]
+
+fields = {{}}
+idx = 0
+while idx < len(args):
+    if args[idx] in ("-f", "-F") and idx + 1 < len(args):
+        key, _, value = args[idx + 1].partition("=")
+        fields[key] = value
+        idx += 2
+    else:
+        idx += 1
+
+with log_path.open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps({{"args": args, "fields": fields, "prompt_disabled": os.environ.get("GH_PROMPT_DISABLED")}}) + "\\n")
+
+config = json.loads(state_path.read_text(encoding="utf-8"))
+cursor_key = fields.get("after") or "__FIRST__"
+responses = config["responses"]
+if isinstance(responses, list):
+    step_path = state_path.with_suffix(".step")
+    step = int(step_path.read_text(encoding="utf-8")) if step_path.exists() else 0
+    step_path.write_text(str(step + 1), encoding="utf-8")
+    resp = responses[step]
+else:
+    resp = responses[cursor_key]
+
+if resp.get("stderr"):
+    sys.stderr.write(resp["stderr"])
+if resp.get("stdout") is not None:
+    stdout = resp["stdout"]
+    sys.stdout.write(stdout if isinstance(stdout, str) else json.dumps(stdout))
+sys.exit(resp.get("exit_code", 0))
+"""
+
+
+def make_node(
+    number: int,
+    updated_at: str,
+    *,
+    state: str = "OPEN",
+    is_draft: bool = False,
+    title: str | None = None,
+    author: str | None = "octocat",
+    head: str | None = None,
+    base: str = "0" * 40,
+    additions: int = 10,
+    deletions: int = 2,
+    changed_files: int = 1,
+) -> dict:
+    return {
+        "number": number,
+        "title": title if title is not None else f"PR #{number}",
+        "url": f"https://github.com/octo/demo/pull/{number}",
+        "state": state,
+        "isDraft": is_draft,
+        "updatedAt": updated_at,
+        "headRefOid": head if head is not None else f"{number:040x}",
+        "baseRefOid": base,
+        "additions": additions,
+        "deletions": deletions,
+        "changedFiles": changed_files,
+        "author": None if author is None else {"login": author},
+    }
+
+
+def make_page(nodes: list[dict], *, has_next: bool = False, end_cursor: str | None = None) -> dict:
+    return {
+        "data": {
+            "repository": {
+                "pullRequests": {
+                    "pageInfo": {"hasNextPage": has_next, "endCursor": end_cursor},
+                    "nodes": nodes,
+                }
+            }
+        }
+    }
+
+
+class GithubSyncTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp_dir = Path(self._tmp.name)
+        self.bin_dir = self.tmp_dir / "bin"
+        self.bin_dir.mkdir()
+        self.gh_path = self.bin_dir / "gh"
+        self.gh_path.write_text(FAKE_GH_SCRIPT.format(python=sys.executable), encoding="utf-8")
+        self.gh_path.chmod(self.gh_path.stat().st_mode | stat.S_IXUSR)
+        self.state_path = self.tmp_dir / "state.json"
+        self.log_path = self.tmp_dir / "calls.jsonl"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _run_with_fake_gh(self, responses: dict | list) -> mock._patch_dict:
+        self.state_path.write_text(json.dumps({"responses": responses}), encoding="utf-8")
+        step_path = self.state_path.with_suffix(".step")
+        if step_path.exists():
+            step_path.unlink()
+        if self.log_path.exists():
+            self.log_path.unlink()
+        env = {
+            "PATH": f"{self.bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
+            "FAKE_GH_STATE": str(self.state_path),
+            "FAKE_GH_LOG": str(self.log_path),
+        }
+        return mock.patch.dict(os.environ, env, clear=False)
+
+    def _calls(self) -> list[dict]:
+        if not self.log_path.exists():
+            return []
+        return [json.loads(line) for line in self.log_path.read_text(encoding="utf-8").splitlines() if line]
+
+    def test_full_sync_pagination_schema_and_deleted_author(self) -> None:
+        responses = {
+            "__FIRST__": {
+                "stdout": make_page(
+                    [
+                        make_node(5, "2026-12-25T12:00:00Z", state="OPEN", is_draft=True, author="alice"),
+                        make_node(4, "2026-12-25T11:00:00Z", state="MERGED", author=None),
+                    ],
+                    has_next=True,
+                    end_cursor="cursor-1",
+                )
+            },
+            "cursor-1": {
+                "stdout": make_page(
+                    [
+                        make_node(3, "2026-12-25T10:00:00Z", state="CLOSED", author="bob"),
+                    ],
+                    has_next=True,
+                    end_cursor="cursor-2",
+                )
+            },
+            "cursor-2": {
+                "stdout": make_page(
+                    [
+                        make_node(2, "2026-12-25T09:00:00Z", state="OPEN", author="carol"),
+                    ],
+                    has_next=False,
+                    end_cursor="cursor-3",
+                )
+            },
+        }
+        with self._run_with_fake_gh(responses):
+            items = github_sync.sync("octo/demo")
+
+        self.assertEqual([item["number"] for item in items], [5, 4, 3, 2])
+        for item in items:
+            self.assertEqual(set(item.keys()), EXPECTED_KEYS)
+        self.assertEqual(items[0]["isDraft"], True)
+        self.assertEqual(items[0]["author"], "alice")
+        self.assertEqual(items[1]["state"], "MERGED")
+        self.assertEqual(items[1]["author"], "")
+        self.assertEqual(items[2]["state"], "CLOSED")
+
+        calls = self._calls()
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[0]["args"][:2], ["api", "graphql"])
+        self.assertEqual(calls[0]["fields"]["owner"], "octo")
+        self.assertEqual(calls[0]["fields"]["name"], "demo")
+        self.assertIn("pageInfo", calls[0]["fields"]["query"])
+        self.assertIn("states: [OPEN, CLOSED, MERGED]", calls[0]["fields"]["query"])
+        self.assertIn("UPDATED_AT", calls[0]["fields"]["query"])
+        self.assertNotIn("after", calls[0]["fields"])
+        self.assertEqual(calls[1]["fields"]["after"], "cursor-1")
+        self.assertEqual(calls[2]["fields"]["after"], "cursor-2")
+        self.assertEqual(calls[0]["prompt_disabled"], "1")
+
+    def test_empty_repo_returns_empty_list(self) -> None:
+        responses = {"__FIRST__": {"stdout": make_page([], has_next=False, end_cursor=None)}}
+        with self._run_with_fake_gh(responses):
+            self.assertEqual(github_sync.sync("octo/empty"), [])
+
+    def test_incremental_sync_conservatively_merges_matching_timestamps_across_pages(self) -> None:
+        initial = {
+            "__FIRST__": {
+                "stdout": make_page(
+                    [
+                        make_node(10, "2026-12-25T10:00:00Z", title="old #10"),
+                        make_node(9, "2026-12-25T09:00:00Z", title="old #9"),
+                        make_node(8, "2026-12-25T08:00:00Z", title="old #8"),
+                    ],
+                    has_next=False,
+                )
+            }
+        }
+        with self._run_with_fake_gh(initial):
+            cached = github_sync.sync("octo/demo")
+
+        cached_snapshot = copy.deepcopy(cached)
+        incremental = {
+            "__FIRST__": {
+                "stdout": make_page(
+                    [
+                        make_node(12, "2026-12-25T11:00:00Z", title="new #12"),
+                        make_node(11, "2026-12-25T10:00:00Z", title="same-second #11"),
+                    ],
+                    has_next=True,
+                    end_cursor="c1",
+                )
+            },
+            "c1": {
+                "stdout": make_page(
+                    [
+                        make_node(10, "2026-12-25T10:00:00Z", state="CLOSED", title="closed same-second #10"),
+                        make_node(9, "2026-12-25T09:00:00Z", title="old #9"),
+                    ],
+                    has_next=True,
+                    end_cursor="c2",
+                )
+            },
+            "c2": {
+                "exit_code": 1,
+                "stderr": "should not have fetched page 3",
+            },
+        }
+        with self._run_with_fake_gh(incremental):
+            updated = github_sync.sync("octo/demo", previous=cached)
+
+        self.assertEqual(len(self._calls()), 2)
+        self.assertEqual(cached, cached_snapshot)
+        self.assertEqual([item["number"] for item in updated], [12, 11, 10, 9, 8])
+        by_num = {item["number"]: item for item in updated}
+        self.assertEqual(by_num[10]["state"], "CLOSED")
+        self.assertEqual(by_num[10]["title"], "closed same-second #10")
+        self.assertEqual(by_num[8]["title"], "old #8")
+
+    def test_incremental_sync_update_close_merge_and_reopen(self) -> None:
+        initial = {
+            "__FIRST__": {
+                "stdout": make_page(
+                    [
+                        make_node(4, "2026-12-25T04:00:00Z", state="OPEN"),
+                        make_node(3, "2026-12-25T03:00:00Z", state="CLOSED"),
+                        make_node(2, "2026-12-25T02:00:00Z", state="OPEN"),
+                        make_node(
+                            1, "2026-12-25T01:00:00Z", state="OPEN", additions=5, deletions=1, changed_files=1
+                        ),
+                        make_node(0, "2026-12-25T00:30:00Z", state="MERGED"),
+                    ],
+                    has_next=False,
+                )
+            }
+        }
+        with self._run_with_fake_gh(initial):
+            cached = github_sync.sync("octo/demo")
+
+        next_responses = {
+            "__FIRST__": {
+                "stdout": make_page(
+                    [
+                        make_node(
+                            1,
+                            "2026-12-25T08:00:00Z",
+                            state="OPEN",
+                            is_draft=True,
+                            title="updated #1",
+                            head="a" * 40,
+                            additions=42,
+                            deletions=7,
+                            changed_files=5,
+                        ),
+                        make_node(2, "2026-12-25T07:00:00Z", state="CLOSED"),
+                        make_node(3, "2026-12-25T06:00:00Z", state="OPEN"),
+                        make_node(4, "2026-12-25T05:00:00Z", state="MERGED"),
+                        make_node(0, "2026-12-25T00:30:00Z", state="MERGED"),
+                    ],
+                    has_next=True,
+                    end_cursor="unused",
+                )
+            }
+        }
+        with self._run_with_fake_gh(next_responses):
+            updated = github_sync.sync("octo/demo", previous=cached)
+
+        self.assertEqual(len(self._calls()), 1)
+        self.assertEqual([item["number"] for item in updated], [1, 2, 3, 4, 0])
+        by_num = {item["number"]: item for item in updated}
+        self.assertEqual(by_num[1]["title"], "updated #1")
+        self.assertEqual(by_num[1]["isDraft"], True)
+        self.assertEqual(by_num[1]["headRefOid"], "a" * 40)
+        self.assertEqual(
+            (by_num[1]["additions"], by_num[1]["deletions"], by_num[1]["changedFiles"]), (42, 7, 5)
+        )
+        self.assertEqual(by_num[2]["state"], "CLOSED")
+        self.assertEqual(by_num[3]["state"], "OPEN")
+        self.assertEqual(by_num[4]["state"], "MERGED")
+        self.assertEqual(by_num[0]["state"], "MERGED")
+
+    def test_empty_previous_triggers_full_sync(self) -> None:
+        responses = {
+            "__FIRST__": {
+                "stdout": make_page([make_node(2, "2026-12-25T02:00:00Z")], has_next=True, end_cursor="c1")
+            },
+            "c1": {"stdout": make_page([make_node(1, "2026-12-25T01:00:00Z")], has_next=False)},
+        }
+        with self._run_with_fake_gh(responses):
+            items = github_sync.sync("octo/demo", previous=[])
+        self.assertEqual([item["number"] for item in items], [2, 1])
+        self.assertEqual(len(self._calls()), 2)
+
+    def test_duplicate_pr_across_pages_keeps_fresher_entry(self) -> None:
+        responses = {
+            "__FIRST__": {
+                "stdout": make_page(
+                    [make_node(5, "2026-12-25T10:00:00Z", title="fresh")],
+                    has_next=True,
+                    end_cursor="c1",
+                )
+            },
+            "c1": {
+                "stdout": make_page(
+                    [
+                        make_node(5, "2026-12-25T09:00:00Z", title="stale"),
+                        make_node(4, "2026-12-25T08:00:00Z", title="older"),
+                    ],
+                    has_next=False,
+                )
+            },
+        }
+        with self._run_with_fake_gh(responses):
+            items = github_sync.sync("octo/demo")
+        self.assertEqual([(item["number"], item["title"]) for item in items], [(5, "fresh"), (4, "older")])
+
+    def test_error_sanitizes_secrets_and_never_retries(self) -> None:
+        responses = [
+            {
+                "exit_code": 1,
+                "stderr": (
+                    "gh: auth failed for gho_secretToken123 and github_pat_private456 "
+                    "Authorization: Bearer superSecretBearer https://x-access-token:pw999@github.com/o/r"
+                ),
+            }
+        ]
+        with self._run_with_fake_gh(responses), self.assertRaises(RuntimeError) as ctx:
+            github_sync.sync("octo/demo")
+
+        msg = str(ctx.exception)
+        self.assertNotIn("gho_secretToken123", msg)
+        self.assertNotIn("github_pat_private456", msg)
+        self.assertNotIn("superSecretBearer", msg)
+        self.assertNotIn("pw999", msg)
+        self.assertNotIn("Authorization", msg)
+        self.assertEqual(len(self._calls()), 1)
+
+    def test_page_two_failure_raises_without_partial_data_or_retry(self) -> None:
+        responses = {
+            "__FIRST__": {
+                "stdout": make_page([make_node(2, "2026-12-25T02:00:00Z")], has_next=True, end_cursor="c1")
+            },
+            "c1": {"exit_code": 1, "stderr": "HTTP 502 Bad Gateway"},
+        }
+        with self._run_with_fake_gh(responses), self.assertRaises(RuntimeError) as ctx:
+            github_sync.sync("octo/demo")
+        self.assertIn("GitHub", str(ctx.exception))
+        self.assertEqual(len(self._calls()), 2)
+
+    def test_graphql_errors_with_partial_data_raise(self) -> None:
+        payload = make_page([make_node(1, "2026-12-25T01:00:00Z")], has_next=False)
+        payload["errors"] = [{"message": "API rate limit exceeded with ghp_leaked999"}]
+        responses = {"__FIRST__": {"stdout": payload}}
+        with self._run_with_fake_gh(responses), self.assertRaises(RuntimeError) as ctx:
+            github_sync.sync("octo/demo")
+        self.assertNotIn("ghp_leaked999", str(ctx.exception))
+        self.assertIn("不完整", str(ctx.exception))
+
+    def test_invalid_json_missing_repo_bad_cursor_and_bad_node(self) -> None:
+        cases = [
+            {"__FIRST__": {"stdout": "{not-json"}},
+            {"__FIRST__": {"stdout": {"data": {"repository": None}}}},
+            {
+                "__FIRST__": {
+                    "stdout": make_page(
+                        [make_node(1, "2026-12-25T01:00:00Z")], has_next=True, end_cursor=None
+                    )
+                }
+            },
+            {
+                "__FIRST__": {
+                    "stdout": make_page(
+                        [make_node(2, "2026-12-25T02:00:00Z")], has_next=True, end_cursor="loop"
+                    )
+                },
+                "loop": {
+                    "stdout": make_page(
+                        [make_node(1, "2026-12-25T01:00:00Z")], has_next=True, end_cursor="loop"
+                    )
+                },
+            },
+            {"__FIRST__": {"stdout": make_page([], has_next=True, end_cursor="c1")}},
+            {
+                "__FIRST__": {
+                    "stdout": make_page(
+                        [make_node(1, "2026-12-25T01:00:00Z", state="UNKNOWN")], has_next=False
+                    )
+                }
+            },
+            {"__FIRST__": {"stdout": make_page([make_node(1, "not-a-timestamp")], has_next=False)}},
+        ]
+        for responses in cases:
+            with self._run_with_fake_gh(responses), self.assertRaises(RuntimeError):
+                github_sync.sync("octo/demo")
+
+    def test_invalid_repo_and_missing_gh_and_timeout(self) -> None:
+        for bad_repo in ("", "no-slash", "a/b/c", "-bad/repo", "owner/..", "owner/.", "bad repo/name"):
+            with self.assertRaises(RuntimeError):
+                github_sync.sync(bad_repo)
+
+        with mock.patch.dict(os.environ, {"PATH": ""}, clear=False), self.assertRaises(RuntimeError):
+            github_sync.sync("octo/demo")
+
+        with (
+            mock.patch.object(
+                github_sync.subprocess,
+                "run",
+                side_effect=subprocess.TimeoutExpired(cmd=["gh"], timeout=30),
+            ) as mocked,
+            self.assertRaises(RuntimeError) as ctx,
+        ):
+            github_sync.sync("octo/demo")
+        self.assertIn("GitHub", str(ctx.exception))
+        self.assertEqual(mocked.call_count, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
