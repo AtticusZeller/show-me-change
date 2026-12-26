@@ -448,7 +448,7 @@ def verify_sla_5_playwright_first_paint(base_url: str) -> dict:
             page.on("request", lambda r: range_reqs.append(r.url) if "/api/range?" in r.url else None)
 
             t0 = time.perf_counter()
-            page.goto(f"{base_url}/r/demo/perf/pr/30/")
+            page.goto(f"{base_url}/r/demo/perf/pr/30/?view=files")
             page.locator("#fileStream .file-card .dline").first.wait_for(state="visible", timeout=5000)
             first_paint_ms = (time.perf_counter() - t0) * 1000.0
 

@@ -176,7 +176,6 @@ required = [
     "scripts/verify-ui.py",
     "scripts/verify-live.py",
     "assets/index.html",
-    "assets/hub.html",
     "assets/markdown.js",
     "assets/review-tools.js",
     "assets/markdown-it.js",

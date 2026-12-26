@@ -39,13 +39,18 @@ HUB_VIEWPORTS = (
     (844, 390, True),
 )
 
-HUB_CHROME_SELECTOR = (
-    "header, .tabs, .tabs button, .signal, .more-btn, .empty, #filterBar, #syncPop, button"
+PR_MOBILE_VIEWPORTS = (
+    (390, 844, "drawer_390"),
+    (360, 740, "drawer_360"),
+    (844, 390, "drawer_844"),
 )
-PR_CHROME_SELECTOR = (
-    "header, #viewSwitch, #viewSwitch button, #inboxBtn, #prActions, "
-    ".file-mode button, .read-btn, #scopeToggle, #scopePop, .m-bar, "
-    "#heroStateBadge, .read-stat, .stale-banner > summary, #inboxSeg, .empty"
+
+SHELL_CHROME_SELECTOR = (
+    "#hubHead, .hub-group-hdr, .hub-sig, .hub-more-btn, .hub-empty, #hubFilterBar, #hubSyncPop, "
+    "#viewSwitch button, #inboxBtn, #prActions, #filesTreeToggle, #scopeToggle, "
+    "#scopePop .scope-all, #scopePop .scope-section-hdr, .file-mode button, .read-btn, .stale-pill, "
+    ".topic-read-btn, .pr-desc-toggle, .m-bar, .rail-sec-title, .read-stat, "
+    ".stale-banner > summary, #inboxSeg, .empty"
 )
 ARCHIVED_WRITE_SELECTORS = (
     "#prReviewBtn",
@@ -185,7 +190,7 @@ def check_overflow(page) -> dict:
     return metrics
 
 
-def find_legacy_zh_chrome(page, selector: str) -> list[dict]:
+def find_legacy_zh_chrome(page, selector: str = SHELL_CHROME_SELECTOR) -> list[dict]:
     return page.evaluate(
         """({ selector, banned }) => {
           const hits = [];
@@ -204,15 +209,19 @@ def find_legacy_zh_chrome(page, selector: str) -> list[dict]:
           };
           for (const el of document.querySelectorAll(selector)) {
             const style = getComputedStyle(el);
-            if (style.display === 'none' || el.hidden) continue;
+            if (style.display === 'none' || style.visibility === 'hidden' || el.hidden || el.closest('[hidden]')) continue;
+            const rect = el.getBoundingClientRect();
+            if (rect.width === 0 && rect.height === 0) continue;
             checkText(el.tagName.toLowerCase() + (el.id ? '#' + el.id : ''), (el.innerText || '').trim());
             checkText(el.tagName.toLowerCase() + '[aria-label]', el.getAttribute('aria-label') || '');
             checkText(el.tagName.toLowerCase() + '[placeholder]', el.getAttribute('placeholder') || '');
           }
-          const searchInput = document.querySelector('#q');
-          if (searchInput) {
-            checkText('#q[placeholder]', searchInput.getAttribute('placeholder') || '');
-            checkText('#q[aria-label]', searchInput.getAttribute('aria-label') || '');
+          for (const id of ['hubSearchInput', 'fileFilterInput', 'mFileFilterInput']) {
+            const inp = document.getElementById(id);
+            if (inp) {
+              checkText('#' + id + '[placeholder]', inp.getAttribute('placeholder') || '');
+              checkText('#' + id + '[aria-label]', inp.getAttribute('aria-label') || '');
+            }
           }
           return hits;
         }""",
@@ -223,12 +232,18 @@ def find_legacy_zh_chrome(page, selector: str) -> list[dict]:
 def count_local_cards(page) -> dict:
     return page.evaluate(
         """() => {
-          const localLinks = document.querySelectorAll("a.row[href*='/local/']").length;
+          const localLinks = document.querySelectorAll("a[href*='/local/']").length;
+          const localPills = document.querySelectorAll(".local-pill").length;
           let localBadges = 0;
-          for (const el of document.querySelectorAll('.signal, .repo-tag, .badge')) {
+          for (const el of document.querySelectorAll('.hub-sig, .hub-repo-pill, .badge')) {
             if ((el.textContent || '').trim().toLowerCase() === 'local') localBadges += 1;
           }
-          return { local_links: localLinks, local_badges: localBadges, total: localLinks + localBadges };
+          return {
+            local_links: localLinks,
+            local_pills: localPills,
+            local_badges: localBadges,
+            total: localLinks + localPills + localBadges,
+          };
         }"""
     )
 
@@ -253,63 +268,90 @@ def verify_hub_viewports(
         attach_write_guard(ctx, write_attempts, global_errors)
         page = ctx.new_page()
         mon = attach_page_monitors(page)
-        tabs_checked = False
+        groups_checked = False
+        zero_reload_switched = None
         open_count = 0
-        history_count = 0
+        merged_count = 0
+        closed_count = 0
         try:
             page.goto(f"{base_url}/", wait_until="domcontentloaded", timeout=20000)
-            page.locator("#list .row, #list .empty").first.wait_for(state="visible", timeout=15000)
+            page.locator("#hubSidebar").wait_for(state="visible", timeout=15000)
+            page.locator("#hubList .hub-pr-item, #hubList .hub-empty").first.wait_for(
+                state="visible", timeout=15000
+            )
             page.wait_for_function(
-                "() => (document.querySelector('#list')?.textContent || '').trim() !== 'Loading...'",
+                "() => (document.querySelector('[data-hub-group=\"merged\"] .hub-group-cnt')?.textContent || '').trim() !== '…'",
                 timeout=15000,
             )
 
-            ov_open = check_overflow(page)
-            if ov_open["overflow"]:
-                vp_errors.append(
-                    f"hub {vp_label} Open overflow: {ov_open['scrollWidth']} > {ov_open['innerWidth']}"
+            if width > 900:
+                page.wait_for_function(
+                    "() => (document.querySelector('#prTitle')?.textContent || '').trim().length > 0",
+                    timeout=15000,
                 )
-            local_open = count_local_cards(page)
-            if local_open["total"] > 0:
-                vp_errors.append(f"hub {vp_label} Open found Local cards/badges: {local_open}")
-            zh_open = find_legacy_zh_chrome(page, HUB_CHROME_SELECTOR)
-            if zh_open:
-                vp_errors.append(f"hub {vp_label} Open legacy Chinese controls: {zh_open}")
+                if page.locator("#prReviewBtn").count() > 0:
+                    vp_errors.append(f"hub {vp_label}: unexpected #prReviewBtn (Approve button) rendered")
+            else:
+                body_cls = page.locator("body").get_attribute("class") or ""
+                if "hub-list-only" not in body_cls.split():
+                    vp_errors.append(f"hub {vp_label}: expected body.hub-list-only on narrow '/', got {body_cls!r}")
 
-            open_count = page.locator("#list .row").count()
+            ov_init = check_overflow(page)
+            if ov_init["overflow"]:
+                vp_errors.append(
+                    f"hub {vp_label} overflow: {ov_init['scrollWidth']} > {ov_init['innerWidth']}"
+                )
+            local_chk = count_local_cards(page)
+            if local_chk["total"] > 0:
+                vp_errors.append(f"hub {vp_label} found Local cards/badges: {local_chk}")
+            archived_in_open = page.locator('[data-hub-group="open"] .hub-sig.is-archived').count()
+            if archived_in_open > 0:
+                vp_errors.append(f"hub {vp_label} found {archived_in_open} archived PRs inside Open group")
+            zh_chk = find_legacy_zh_chrome(page)
+            if zh_chk:
+                vp_errors.append(f"hub {vp_label} legacy Chinese controls: {zh_chk}")
+
+            open_count = page.locator('[data-hub-group="open"] .hub-pr-item').count()
+            merged_count = page.locator('[data-hub-group="merged"] .hub-pr-item').count()
+
             shot_name = f"hub-{vp_label}.png"
             page.screenshot(path=str(out_dir / shot_name), full_page=False)
             screenshots.append(shot_name)
 
-            hist_btn = page.locator("button[data-tab='history']")
-            open_btn = page.locator("button[data-tab='open']")
-            hist_btn.click()
+            # Expand Closed group to verify all 3 groups render cleanly without overflow
+            closed_toggle = page.locator('[data-hub-toggle-group="closed"]')
+            closed_toggle.click()
             page.wait_for_function(
-                "() => document.querySelector(\"button[data-tab='history']\")?.getAttribute('aria-pressed') === 'true'"
-                " && (document.querySelector('#list')?.textContent || '').trim() !== 'Loading...'",
-                timeout=15000,
+                "() => document.querySelector('[data-hub-toggle-group=\"closed\"]')?.getAttribute('aria-expanded') === 'true'",
+                timeout=5000,
             )
-            page.locator("#list .row, #list .empty").first.wait_for(state="visible", timeout=15000)
-            history_count = page.locator("#list .row").count()
-            ov_hist = check_overflow(page)
-            if ov_hist["overflow"]:
+            closed_count = page.locator('[data-hub-group="closed"] .hub-pr-item').count()
+            ov_closed = check_overflow(page)
+            if ov_closed["overflow"]:
                 vp_errors.append(
-                    f"hub {vp_label} History overflow: {ov_hist['scrollWidth']} > {ov_hist['innerWidth']}"
+                    f"hub {vp_label} Closed-expanded overflow: {ov_closed['scrollWidth']} > {ov_closed['innerWidth']}"
                 )
-            local_hist = count_local_cards(page)
-            if local_hist["total"] > 0:
-                vp_errors.append(f"hub {vp_label} History found Local cards/badges: {local_hist}")
-            zh_hist = find_legacy_zh_chrome(page, HUB_CHROME_SELECTOR)
-            if zh_hist:
-                vp_errors.append(f"hub {vp_label} History legacy Chinese controls: {zh_hist}")
+            closed_toggle.click()
+            groups_checked = True
 
-            open_btn.click()
-            page.wait_for_function(
-                "() => document.querySelector(\"button[data-tab='open']\")?.getAttribute('aria-pressed') === 'true'",
-                timeout=10000,
-            )
-            page.locator("#list .row, #list .empty").first.wait_for(state="visible", timeout=15000)
-            tabs_checked = True
+            # Desktop: verify left Reviews sidebar zero-reload PR switch (pushState)
+            if width > 900 and open_count >= 2:
+                page.evaluate("() => { window.__liveShellToken = 'same-doc' }")
+                other = page.locator('[data-hub-group="open"] .hub-pr-item:not(.is-active)').first
+                target_href = other.get_attribute("href") or ""
+                other.click()
+                page.wait_for_function(
+                    "(href) => location.pathname === href && (document.querySelector('#prTitle')?.textContent || '').trim().length > 0",
+                    arg=target_href,
+                    timeout=15000,
+                )
+                token = page.evaluate("() => window.__liveShellToken")
+                if token != "same-doc":
+                    vp_errors.append(f"hub {vp_label} sidebar switch triggered full page reload (token={token!r})")
+                else:
+                    zero_reload_switched = target_href
+                if page.locator("#prReviewBtn").count() > 0:
+                    vp_errors.append(f"hub {vp_label}: unexpected #prReviewBtn after sidebar PR switch")
         except PlaywrightError as exc:
             vp_errors.append(f"hub {vp_label} exception: {exc}")
         finally:
@@ -328,8 +370,10 @@ def verify_hub_viewports(
                 "viewport": vp_label,
                 "is_mobile": is_mobile,
                 "open_rows": open_count,
-                "history_rows": history_count,
-                "tabs_switched": tabs_checked,
+                "merged_rows": merged_count,
+                "closed_rows": closed_count,
+                "groups_checked": groups_checked,
+                "zero_reload_switched": zero_reload_switched,
                 "pageerrors": len(mon["pageerrors"]),
                 "console_errors": len(mon["console_errors"]),
                 "http_errors": len(mon["http_errors"]),
@@ -370,9 +414,9 @@ def select_candidate_prs(base_url: str, max_prs: int) -> tuple[list[dict], dict]
                     total_files = len(stats)
                     md_files = [f for f in stats if f.lower().endswith(".md")]
                     commit_count = len(st.get("commits") or [])
-                    outline_topics = (st.get("outline") or {}).get("topics") or []
-                    pr_body = ((st.get("pr_meta") or {}).get("body") or "").strip()
-                    has_overview = bool(outline_topics or pr_body)
+                    items = st.get("items") or []
+                    pr_body = (st.get("pr_body") or "").strip()
+                    has_overview = bool(items or pr_body)
                     archived = archived or bool((st.get("pr_meta") or {}).get("isArchived"))
                 candidates.append(
                     {
@@ -424,6 +468,8 @@ def select_candidate_prs(base_url: str, max_prs: int) -> tuple[list[dict], dict]
 
 
 def assert_archived_controls(page, errors: list[str], label: str) -> dict:
+    if page.locator("#prReviewBtn").count() > 0:
+        errors.append(f"{label}: removed #prReviewBtn (Approve button) must not be rendered")
     hero_pill = page.locator("#heroArchivedPill")
     pr_pill = page.locator("#prArchivedBadge")
     if pr_pill.count() > 0:
@@ -474,13 +520,15 @@ def verify_single_pr(
     pr_errors: list[str] = []
     pr_shots: list[str] = []
     checks = {
+        "overview_dual_column": False,
         "files_stream_cards": 0,
-        "overview_switched": False,
+        "file_filter_checked": False,
         "md_full_checked": None,
         "comments_panel_checked": False,
         "scope_popover_desktop": None,
-        "scope_popover_390": None,
-        "scope_popover_360": None,
+        "drawer_390": None,
+        "drawer_360": None,
+        "drawer_844": None,
         "archived_verified": False,
     }
     browser_protocols: list[dict] = []
@@ -497,6 +545,40 @@ def verify_single_pr(
         page.wait_for_function(
             "() => (document.querySelector('#prTitle')?.textContent || '').trim().length > 0",
             timeout=20000,
+        )
+        # Single-shell defaults to Overview dual-column + right metadata rail
+        page.locator(".overview-layout").wait_for(state="visible", timeout=15000)
+        if not page.locator(".ov-rail").is_visible() or not page.locator("#ovStatusValue").is_visible():
+            pr_errors.append(f"{label} desktop: Overview right metadata rail not visible")
+        else:
+            checks["overview_dual_column"] = True
+
+        ov_outline = check_overflow(page)
+        if ov_outline["overflow"]:
+            pr_errors.append(
+                f"{label} Overview overflow: {ov_outline['scrollWidth']} > {ov_outline['innerWidth']}"
+            )
+        zh_outline = find_legacy_zh_chrome(page)
+        if zh_outline:
+            pr_errors.append(f"{label} desktop Overview legacy Chinese controls: {zh_outline}")
+
+        arch_info = assert_archived_controls(page, pr_errors, f"{label} desktop")
+        if arch_info["is_archived"] or pr["archived"]:
+            if not arch_info["is_archived"]:
+                pr_errors.append(f"{label} desktop: expected Archived pill for archived repository")
+            else:
+                checks["archived_verified"] = True
+
+        shot_ov = f"pr-{idx}-{slug}-overview-1440x900.png"
+        page.screenshot(path=str(out_dir / shot_ov), full_page=False)
+        pr_shots.append(shot_ov)
+        screenshots.append(shot_ov)
+
+        # Switch to Diff view
+        page.locator("#viewSwitch button[data-view='files']").click()
+        page.wait_for_function(
+            "() => document.querySelector(\"#viewSwitch button[data-view='files']\")?.getAttribute('aria-pressed') === 'true'",
+            timeout=10000,
         )
         page.locator(".file-card[data-file], #root .empty").first.wait_for(state="visible", timeout=20000)
 
@@ -516,6 +598,26 @@ def verify_single_pr(
                 timeout=15000,
             )
 
+            # Verify Filter files... input filters sidebar tree & Escape restores
+            filter_inp = page.locator("#fileFilterInput")
+            if filter_inp.count() > 0 and filter_inp.is_visible():
+                total_tree = page.locator("#sidebarTree .tree-file").count()
+                first_path = first_card.get_attribute("data-file") or ""
+                needle = first_path.rsplit("/", 1)[-1]
+                filter_inp.fill(needle)
+                filtered_tree = page.locator("#sidebarTree .tree-file").count()
+                if filtered_tree < 1 or filtered_tree > total_tree:
+                    pr_errors.append(
+                        f"{label} Filter files unexpected count: needle={needle!r} filtered={filtered_tree} total={total_tree}"
+                    )
+                filter_inp.press("Escape")
+                restored_tree = page.locator("#sidebarTree .tree-file").count()
+                if restored_tree != total_tree:
+                    pr_errors.append(
+                        f"{label} Filter files Escape did not restore tree: {restored_tree} != {total_tree}"
+                    )
+                checks["file_filter_checked"] = True
+
         browser_protocols = page.evaluate(
             """() => performance.getEntriesByType('resource')
               .filter((e) => e.name.includes('/api/state') || e.name.includes('/api/diffs'))
@@ -529,43 +631,41 @@ def verify_single_pr(
 
         ov_desktop = check_overflow(page)
         if ov_desktop["overflow"]:
-            pr_errors.append(f"{label} desktop overflow: {ov_desktop['scrollWidth']} > {ov_desktop['innerWidth']}")
-        zh_desktop = find_legacy_zh_chrome(page, PR_CHROME_SELECTOR)
+            pr_errors.append(f"{label} desktop Diff overflow: {ov_desktop['scrollWidth']} > {ov_desktop['innerWidth']}")
+        zh_desktop = find_legacy_zh_chrome(page)
         if zh_desktop:
-            pr_errors.append(f"{label} desktop legacy Chinese controls: {zh_desktop}")
-
-        arch_info = assert_archived_controls(page, pr_errors, f"{label} desktop")
-        if arch_info["is_archived"] or pr["archived"]:
-            if not arch_info["is_archived"]:
-                pr_errors.append(f"{label} desktop: expected Archived pill for archived repository")
-            else:
-                checks["archived_verified"] = True
+            pr_errors.append(f"{label} desktop Diff legacy Chinese controls: {zh_desktop}")
 
         shot_desktop = f"pr-{idx}-{slug}-1440x900.png"
         page.screenshot(path=str(out_dir / shot_desktop), full_page=False)
         pr_shots.append(shot_desktop)
         screenshots.append(shot_desktop)
 
-        overview_btn = page.locator("#viewSwitch button[data-view='outline']")
-        files_btn = page.locator("#viewSwitch button[data-view='files']")
-        if overview_btn.count() > 0 and overview_btn.first.is_visible():
-            overview_btn.first.click()
-            page.wait_for_function(
-                "() => document.querySelector(\"#viewSwitch button[data-view='outline']\")?.getAttribute('aria-pressed') === 'true'",
-                timeout=10000,
-            )
-            ov_outline = check_overflow(page)
-            if ov_outline["overflow"]:
+        # Verify Linear 2-line Commits popover on Diff sub-toolbar
+        scope_toggle = page.locator("#scopeToggle")
+        if scope_toggle.count() > 0 and scope_toggle.first.is_visible():
+            scope_toggle.first.click()
+            page.locator("#scopePop").wait_for(state="visible", timeout=5000)
+            bounds = check_popover_bounds(page, "#scopePop", 1440, f"{label} desktop", pr_errors)
+            commit_rows = page.locator("#scopePop .scope-commit").count()
+            subj_rows = page.locator("#scopePop .scope-commit .scope-subj").count()
+            meta_rows = page.locator("#scopePop .scope-commit .scope-meta").count()
+            if commit_rows != subj_rows or commit_rows != meta_rows:
                 pr_errors.append(
-                    f"{label} Overview overflow: {ov_outline['scrollWidth']} > {ov_outline['innerWidth']}"
+                    f"{label} desktop 2-line Commits popover structure mismatch: rows={commit_rows} subj={subj_rows} meta={meta_rows}"
                 )
-            checks["overview_switched"] = True
-            files_btn.first.click()
+            page.keyboard.press("Escape")
             page.wait_for_function(
-                "() => document.querySelector(\"#viewSwitch button[data-view='files']\")?.getAttribute('aria-pressed') === 'true'",
-                timeout=10000,
+                "() => !!document.querySelector('#scopePop')?.hidden",
+                timeout=5000,
             )
+            checks["scope_popover_desktop"] = {
+                "bounds": bounds,
+                "commit_rows": commit_rows,
+                "closed_by_escape": True,
+            }
 
+        # Verify Markdown Full rendering if PR has .md file
         md_card_path = page.evaluate(
             """() => {
               for (const el of document.querySelectorAll('.file-card[data-file]')) {
@@ -598,6 +698,7 @@ def verify_single_pr(
             checks["md_full_checked"] = md_card_path
             md_card.locator("button[data-set-mode='diff']").click()
 
+        # Verify Comments panel opens cleanly and closes via Escape
         inbox_btn = page.locator("#inboxBtn")
         if inbox_btn.count() > 0 and inbox_btn.first.is_visible():
             inbox_btn.first.click()
@@ -616,18 +717,6 @@ def verify_single_pr(
                 "() => document.querySelector('#inboxBtn')?.getAttribute('aria-pressed') === 'false'",
                 timeout=10000,
             )
-
-        scope_toggle = page.locator("#scopeToggle")
-        if scope_toggle.count() > 0 and scope_toggle.first.is_visible():
-            scope_toggle.first.click()
-            page.locator("#scopePop").wait_for(state="visible", timeout=5000)
-            bounds = check_popover_bounds(page, "#scopePop", 1440, f"{label} desktop", pr_errors)
-            page.keyboard.press("Escape")
-            page.wait_for_function(
-                "() => !!document.querySelector('#scopePop')?.hidden",
-                timeout=5000,
-            )
-            checks["scope_popover_desktop"] = {"bounds": bounds, "closed_by_escape": True}
     except PlaywrightError as exc:
         pr_errors.append(f"{label} desktop exception: {exc}")
     finally:
@@ -684,7 +773,7 @@ def verify_single_pr(
     finally:
         conn.close()
 
-    for width, height, scope_key in ((390, 844, "scope_popover_390"), (360, 740, "scope_popover_360")):
+    for width, height, drawer_key in PR_MOBILE_VIEWPORTS:
         vp_label = f"{width}x{height}"
         mctx = browser.new_context(
             viewport={"width": width, "height": height},
@@ -700,51 +789,49 @@ def verify_single_pr(
                 "() => (document.querySelector('#prTitle')?.textContent || '').trim().length > 0",
                 timeout=20000,
             )
-            mpage.locator(".file-card[data-file], #root .empty").first.wait_for(state="visible", timeout=20000)
-            ov_m = check_overflow(mpage)
-            if ov_m["overflow"]:
-                pr_errors.append(f"{label} {vp_label} overflow: {ov_m['scrollWidth']} > {ov_m['innerWidth']}")
-            zh_m = find_legacy_zh_chrome(mpage, PR_CHROME_SELECTOR)
+            mpage.locator(".overview-layout").wait_for(state="visible", timeout=20000)
+            ov_m_ov = check_overflow(mpage)
+            if ov_m_ov["overflow"]:
+                pr_errors.append(f"{label} {vp_label} Overview overflow: {ov_m_ov['scrollWidth']} > {ov_m_ov['innerWidth']}")
+            zh_m = find_legacy_zh_chrome(mpage)
             if zh_m:
                 pr_errors.append(f"{label} {vp_label} legacy Chinese controls: {zh_m}")
             assert_archived_controls(mpage, pr_errors, f"{label} {vp_label}")
+
+            drawer_result = {}
+            # Open & close mobile Reviews drawer
+            menu_btn = mpage.locator("#hubMenuBtn")
+            if menu_btn.count() > 0 and menu_btn.is_visible():
+                menu_btn.click()
+                mpage.locator("#hubSidebar").wait_for(state="visible", timeout=5000)
+                ov_hdrawer = check_overflow(mpage)
+                if ov_hdrawer["overflow"]:
+                    pr_errors.append(
+                        f"{label} {vp_label} hub drawer overflow: {ov_hdrawer['scrollWidth']} > {ov_hdrawer['innerWidth']}"
+                    )
+                mpage.keyboard.press("Escape")
+                mpage.wait_for_function(
+                    "() => !document.body.classList.contains('hub-drawer-open')",
+                    timeout=5000,
+                )
+                drawer_result["hub_drawer"] = True
+
+            # Switch to Diff view on mobile & inspect #mDrawer + .m-commits
+            mpage.locator("#viewSwitch button[data-view='files']").click()
+            mpage.wait_for_function(
+                "() => document.querySelector(\"#viewSwitch button[data-view='files']\")?.getAttribute('aria-pressed') === 'true'",
+                timeout=10000,
+            )
+            mpage.locator(".file-card[data-file], #root .empty").first.wait_for(state="visible", timeout=20000)
+            ov_m_diff = check_overflow(mpage)
+            if ov_m_diff["overflow"]:
+                pr_errors.append(f"{label} {vp_label} Diff overflow: {ov_m_diff['scrollWidth']} > {ov_m_diff['innerWidth']}")
 
             if width == 390:
                 shot_mobile = f"pr-{idx}-{slug}-{vp_label}.png"
                 mpage.screenshot(path=str(out_dir / shot_mobile), full_page=False)
                 pr_shots.append(shot_mobile)
                 screenshots.append(shot_mobile)
-
-            scope_result = {}
-            overview_btn = mpage.locator("#viewSwitch button[data-view='outline']")
-            files_btn = mpage.locator("#viewSwitch button[data-view='files']")
-            if overview_btn.count() > 0 and overview_btn.first.is_visible():
-                overview_btn.first.click()
-                mpage.wait_for_function(
-                    "() => document.querySelector(\"#viewSwitch button[data-view='outline']\")?.getAttribute('aria-pressed') === 'true'",
-                    timeout=10000,
-                )
-                mtoggle = mpage.locator("#scopeToggle")
-                if mtoggle.count() > 0 and mtoggle.first.is_visible():
-                    mtoggle.first.click()
-                    mpage.locator("#scopePop").wait_for(state="visible", timeout=5000)
-                    bounds = check_popover_bounds(mpage, "#scopePop", width, f"{label} {vp_label}", pr_errors)
-                    ov_pop = check_overflow(mpage)
-                    if ov_pop["overflow"]:
-                        pr_errors.append(
-                            f"{label} {vp_label} #scopePop overflow: {ov_pop['scrollWidth']} > {ov_pop['innerWidth']}"
-                        )
-                    mpage.keyboard.press("Escape")
-                    mpage.wait_for_function(
-                        "() => !!document.querySelector('#scopePop')?.hidden",
-                        timeout=5000,
-                    )
-                    scope_result["scope_pop"] = {"bounds": bounds, "closed_by_escape": True}
-                files_btn.first.click()
-                mpage.wait_for_function(
-                    "() => document.querySelector(\"#viewSwitch button[data-view='files']\")?.getAttribute('aria-pressed') === 'true'",
-                    timeout=10000,
-                )
 
             mpick = mpage.locator("#mPick")
             if mpick.count() > 0 and mpick.first.is_visible():
@@ -764,9 +851,9 @@ def verify_single_pr(
                     "() => !!document.querySelector('#mDrawer')?.hidden",
                     timeout=5000,
                 )
-                scope_result["m_drawer"] = {"bounds": d_bounds, "closed_by_escape": True}
+                drawer_result["m_drawer"] = {"bounds": d_bounds, "closed_by_escape": True}
 
-            checks[scope_key] = scope_result or None
+            checks[drawer_key] = drawer_result or None
         except PlaywrightError as exc:
             pr_errors.append(f"{label} {vp_label} exception: {exc}")
         finally:

@@ -134,21 +134,6 @@ elif args[:2] == ["pr", "view"]:
         sys.stderr.write(f"PR #{{pr_num}} not found\\n")
         sys.exit(1)
     print(json.dumps(match))
-elif args[:2] == ["pr", "review"]:
-    pr_num = int(args[2])
-    rdir = repo_dir_from_args(args)
-    if load_meta(rdir).get("isArchived"):
-        sys.stderr.write("GraphQL: Pull request is in an archived repository\\n  at graphql.mutation\\n")
-        sys.exit(1)
-    rows = load_prs(rdir)
-    for row in rows:
-        if row.get("number") == pr_num:
-            if "--approve" in args:
-                row["reviewDecision"] = "APPROVED"
-            elif "--request-changes" in args:
-                row["reviewDecision"] = "CHANGES_REQUESTED"
-    save_prs(rdir, rows)
-    print("reviewed")
 elif args[:2] in (["pr", "merge"], ["pr", "close"], ["pr", "reopen"]):
     pr_num = int(args[2])
     rdir = repo_dir_from_args(args)
@@ -193,9 +178,9 @@ def assert_english_chrome(page, label: str):
     visible_controls = page.evaluate(
         """() => {
           const selectors = [
-            'button', 'a.back', '.tabs', '.seg', '.signal', '.pr-state-pill',
-            '.pr-decision', '.stale-banner > summary', '.file-head-actions',
-            '.hero-meta', '.m-bar', '.inbox-head', '[role="dialog"]', '#filterBar'
+            'button', '#hubHead', '.hub-group-hdr', '.hub-sig', '.view-tabs', '.seg',
+            '.pr-state-pill', '.stale-pill', '.stale-banner > summary', '.file-head-actions',
+            '.diff-subbar', '.m-bar', '.inbox-bar', '[role="dialog"]', '#hubFilterBar', '.rail-sec-title'
           ]
           const texts = []
           for (const el of document.querySelectorAll(selectors.join(','))) {
@@ -309,7 +294,7 @@ def build_fixtures(root: Path, env: dict):
     c3 = git(webapp, "rev-parse", "HEAD")
 
     git(webapp, "switch", "-qc", "feat/pr-102", web_base)
-    (webapp / "app_actions.py").write_text("STATUS = 'approved-and-merged'\n", encoding="utf-8")
+    (webapp / "app_actions.py").write_text("STATUS = 'merged-via-single-shell'\n", encoding="utf-8")
     git(webapp, "add", ".")
     git(webapp, "commit", "-qm", "update app_actions for PR 102")
     head_102 = git(webapp, "rev-parse", "HEAD")
@@ -347,9 +332,9 @@ def build_fixtures(root: Path, env: dict):
             "number": 102,
             "state": "OPEN",
             "isDraft": False,
-            "title": "发布动作流审批与合并",
+            "title": "发布动作流合并验证",
             "url": "https://github.com/demo/webapp/pull/102",
-            "body": "验证 Approve 与 Merge 即时同步到 Hub。",
+            "body": "验证 Squash & Merge 二次确认与左侧 Reviews 分组即时同步。",
             "headRefOid": head_102,
             "baseRefOid": web_base,
             "baseRefName": "main",
@@ -369,7 +354,7 @@ def build_fixtures(root: Path, env: dict):
             "isDraft": False,
             "title": "特性开关关闭与重开",
             "url": "https://github.com/demo/webapp/pull/103",
-            "body": "验证 Close PR 与 Reopen PR 即时同步到 Hub。",
+            "body": "验证 Close PR 与 Reopen PR 即时同步到左侧 Reviews 边栏。",
             "headRefOid": head_103,
             "baseRefOid": web_base,
             "baseRefName": "main",
@@ -529,10 +514,44 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
     attach_monitors(page, errors)
     page.goto(f"{url}/r/demo/webapp/pr/101/")
 
-    expect(page.locator("#fileStream .file-card")).to_have_count(10)
-    expect(page.locator('#viewSwitch button[data-view="files"]')).to_have_text("Files")
+    # Single-shell defaults to Overview with dual-column rail and NO Approve button
     expect(page.locator('#viewSwitch button[data-view="outline"]')).to_have_text("Overview")
+    expect(page.locator('#viewSwitch button[data-view="outline"]')).to_have_attribute("aria-pressed", "true")
+    expect(page.locator('#viewSwitch button[data-view="files"]')).to_have_text("Diff")
     expect(page.locator("#inboxBtn .lbl")).to_have_text("Comments")
+    expect(page.locator("#prReviewBtn")).to_have_count(0)
+    expect(page.locator(".overview-layout")).to_be_visible()
+    expect(page.locator(".ov-rail")).to_be_visible()
+    expect(page.locator(".topic-card")).to_have_count(4)
+
+    # Switch to Diff view -> 10 files, Files 10 toggle, Filter files..., Commits 3 two-line popover
+    page.locator('#viewSwitch button[data-view="files"]').click()
+    expect(page.locator("#fileStream .file-card")).to_have_count(10)
+    expect(page.locator("#filesTreeToggle")).to_contain_text("Files")
+    expect(page.locator("#filesTreeToggle")).to_contain_text("10")
+    expect(page.locator("#scopeToggle")).to_contain_text("Commits")
+    expect(page.locator("#scopeToggle")).to_contain_text("3")
+
+    # Filter files... filters sidebar tree & Escape restores all 10
+    filter_inp = page.locator("#fileFilterInput")
+    filter_inp.fill("f09")
+    expect(page.locator("#sidebarTree .tree-file")).to_have_count(1)
+    expect(page.locator("#sidebarTree .tree-file").first).to_contain_text("f09_worker.py")
+    filter_inp.press("Escape")
+    expect(page.locator("#sidebarTree .tree-file")).to_have_count(10)
+
+    # Commits N 2-line popover + hover detail card
+    page.locator("#scopeToggle").click()
+    expect(page.locator("#scopePop")).to_be_visible()
+    expect(page.locator("#scopePop .scope-all")).to_contain_text("All commits")
+    expect(page.locator("#scopePop .scope-commit")).to_have_count(3)
+    expect(page.locator("#scopePop .scope-commit .scope-subj")).to_have_count(3)
+    expect(page.locator("#scopePop .scope-commit .scope-meta")).to_have_count(3)
+    page.locator(f'#scopePop .scope-commit[data-pick-commit="{c3}"]').hover()
+    expect(page.locator("#commitHoverCard")).to_be_visible()
+    expect(page.locator("#commitHoverCard")).to_contain_text(c3[:7])
+    page.keyboard.press("Escape")
+    expect(page.locator("#scopePop")).to_be_hidden()
 
     f1 = card_loc(page, "src/f01_auth.py")
     f2 = card_loc(page, "src/f02_billing.py")
@@ -550,26 +569,34 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
     f1.locator('[data-card-mode="src/f01_auth.py"] button[data-set-mode="diff"]').click()
     expect(f1.locator(".diff-body .dline").first).to_be_visible()
 
-    f3_read = f3.locator('[data-card-read="src/f03_cache.py"]')
-    expect(f3_read).to_have_text("Mark reviewed")
-    with page.expect_response("**/api/reviewed") as rev_resp:
-        f3_read.click()
-    assert rev_resp.value.ok
-    expect(f3_read).to_have_attribute("aria-pressed", "true")
-    expect(f3_read).to_have_text("✓ Reviewed")
-    expect(f3).to_have_class(re.compile(r"\bis-collapsed\b"))
-    expect(f3.locator(".file-body")).to_be_hidden()
-    page.screenshot(path=out / "desktop-collapsed.png")
-
+    # Leave comments on f01 & f02, then mark BOTH f01 (will become stale in c4!) and f03 (stays reviewed) as Reviewed
     f1.locator(".diff-body .dline.add .lno").first.click()
     f1.locator(".composer textarea").fill("文件一的认证边界需要补齐校验。")
     f1.locator('.composer [type="submit"]').click()
     expect(f1.locator(".diff-body .inline-thread")).to_contain_text("文件一的认证边界需要补齐校验。")
 
+    f1_read = f1.locator('[data-card-read="src/f01_auth.py"]')
+    expect(f1_read).to_contain_text("Reviewed")
+    with page.expect_response("**/api/reviewed") as f1_rev_resp:
+        f1_read.click()
+    assert f1_rev_resp.value.ok
+    expect(f1_read).to_have_attribute("aria-pressed", "true")
+    expect(f1).to_have_class(re.compile(r"\bis-collapsed\b"))
+
     f2.locator(".diff-body .dline.add .lno").first.click()
     f2.locator(".composer textarea").fill("文件二的计费精度请保留两位小数。")
     f2.locator('.composer [type="submit"]').click()
     expect(f2.locator(".diff-body .inline-thread")).to_contain_text("文件二的计费精度请保留两位小数。")
+
+    f3_read = f3.locator('[data-card-read="src/f03_cache.py"]')
+    expect(f3_read).to_contain_text("Reviewed")
+    with page.expect_response("**/api/reviewed") as rev_resp:
+        f3_read.click()
+    assert rev_resp.value.ok
+    expect(f3_read).to_have_attribute("aria-pressed", "true")
+    expect(f3).to_have_class(re.compile(r"\bis-collapsed\b"))
+    expect(f3.locator(".file-body")).to_be_hidden()
+    page.screenshot(path=out / "desktop-collapsed.png")
 
     page.locator('#viewSwitch button[data-view="outline"]').click()
     expect(page.locator(".topic-card")).to_have_count(4)
@@ -584,6 +611,7 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
     c_f2 = next(c for c in needs_reply if c.get("file") == "src/f02_billing.py")
     c_item = next(c for c in needs_reply if c.get("item") == "t-auth" and not c.get("file"))
 
+    # Round 2: new commit c4 modifies ONLY f01 -> f01 must surface orange "Modified after review" pill & auto-expand!
     (webapp / "src/f01_auth.py").write_text(file_payload(1, "src/f01_auth.py", revision=2), encoding="utf-8")
     run_cmd("git", "add", "src/f01_auth.py")
     run_cmd("git", "commit", "-qm", "c4: refine auth validation in f01 only")
@@ -626,15 +654,31 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
     page.locator('#viewSwitch button[data-view="files"]').click()
     page.locator("#refreshBtn").click()
 
+    # Untouched f02 retains inline comment + Agent replied; untouched f03 stays Reviewed & collapsed
     expect(f2.locator(".diff-body .inline-thread")).to_contain_text("文件二的计费精度请保留两位小数。")
     expect(f2.locator(".diff-body .inline-thread")).to_contain_text("Agent replied")
     expect(f2.locator(".diff-body .inline-thread")).to_contain_text("已核对计费精度逻辑，保持两位小数。")
+    expect(f3).to_have_class(re.compile(r"\bis-collapsed\b"))
+    expect(f3.locator(".stale-pill")).to_have_count(0)
 
+    # Modified f01 auto-expands, shows orange "Modified after review" pill & sidebar dot, and moves old comment into .stale-banner
+    expect(f1).not_to_have_class(re.compile(r"\bis-collapsed\b"))
+    expect(f1.locator(".stale-pill")).to_be_visible()
+    expect(f1.locator(".stale-pill")).to_have_text("Modified after review")
+    expect(page.locator('#sidebar .tree-file[data-open-file="src/f01_auth.py"] .stale-dot')).to_be_visible()
     expect(f1.locator(".diff-body .inline-thread")).to_have_count(0)
     expect(f1.locator(".stale-banner")).to_contain_text("Outdated comments (1)")
     expect(f1.locator(".stale-banner")).to_contain_text("Agent replied")
     f1.locator(".stale-banner summary").click()
     expect(f1.locator(".stale-banner")).to_contain_text("文件一的认证边界需要补齐校验。")
+
+    # Re-checking Reviewed on f01 removes "Modified after review" pill and auto-collapses f01
+    with page.expect_response("**/api/reviewed") as f1_recheck:
+        f1.locator('[data-card-read="src/f01_auth.py"]').click()
+    assert f1_recheck.value.ok
+    expect(f1.locator(".stale-pill")).to_have_count(0)
+    expect(f1.locator('[data-card-read="src/f01_auth.py"]')).to_have_attribute("aria-pressed", "true")
+    expect(f1).to_have_class(re.compile(r"\bis-collapsed\b"))
 
     page.locator('#viewSwitch button[data-view="outline"]').click()
     expect(page.locator(".topic-card")).to_have_count(3)
@@ -686,13 +730,13 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
         f"Sidebar highlight incorrect after file #9 jump: {jump_check}"
     )
 
-    # Cold sidebar jump to 9th file (f09) in 10-file PR -> precise landing (0 <= cardTop <= 180) & highlight stays locked
+    # Cold sidebar jump to 9th file (f09) in 10-file PR -> precise landing & highlight stays locked
     cold_jump_ctx = browser.new_context(viewport={"width": 1440, "height": 900})
     cj_page = cold_jump_ctx.new_page()
     cj_page.set_default_timeout(8000)
     attach_monitors(cj_page, errors)
     cj_page.goto(f"{url}/r/demo/webapp/pr/101/?view=files")
-    expect(card_loc(cj_page, "src/f01_auth.py").locator(".diff-body .dline").first).to_be_visible()
+    expect(card_loc(cj_page, "src/f02_billing.py").locator(".diff-body .dline").first).to_be_visible()
     cj_page.locator('#sidebar .tree-file[data-open-file="src/f09_worker.py"]').click()
     expect(card_loc(cj_page, "src/f09_worker.py").locator(".diff-body .dline").first).to_be_visible()
     expect(card_loc(cj_page, "src/f08_queue.py").locator(".diff-body .dline").first).to_be_visible()
@@ -710,7 +754,7 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
     assert 0 <= sidebar_jump["cardTop"] <= 180, f"Sidebar jump to f09 drifted: {sidebar_jump}"
     assert sidebar_jump["activeFile"] == "src/f09_worker.py", f"Sidebar highlight bounced: {sidebar_jump}"
 
-    # Overview file chip jump to 9th file (f09) -> precise landing (0 <= cardTop <= 180) & highlight stays locked
+    # Overview file chip jump to 9th file (f09) -> precise landing & highlight stays locked
     cj_page.locator('#viewSwitch button[data-view="outline"]').click()
     expect(cj_page.locator('.file-chip[data-jump-file="src/f09_worker.py"]')).to_be_visible()
     cj_page.locator('.file-chip[data-jump-file="src/f09_worker.py"]').click()
@@ -770,6 +814,7 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
         "needs_reply_round1": len(needs_reply),
         "batch_replied": len(batch_res["replied"]),
         "topic_removed": upd2["removed"],
+        "stale_pill_verified": True,
         "f9_jump_check": jump_check,
         "final_ready": summary["ready"],
         "final_files_read": len(summary["files"]["read"]),
@@ -782,80 +827,85 @@ def run_scenario_2_pr_actions_hub_sync(browser, url, gh_log: Path, errors: dict)
     page.set_default_timeout(8000)
     attach_monitors(page, errors)
 
+    # Open '/' -> single-shell auto-opens PR #101 with left Reviews sidebar visible
     page.goto(url)
-    expect(page.locator('#list .row[href="/r/demo/webapp/pr/102/"]')).to_be_visible()
-    expect(page.locator('#list .row[href="/r/demo/webapp/pr/103/"]')).to_be_visible()
+    expect(page.locator("#hubSidebar")).to_be_visible()
+    expect(page.locator('[data-hub-group="open"] .hub-pr-item[data-hub-repo="demo/webapp"][data-hub-pr="102"]')).to_be_visible()
+    expect(page.locator('[data-hub-group="open"] .hub-pr-item[data-hub-repo="demo/webapp"][data-hub-pr="103"]')).to_be_visible()
 
     gh_log.write_text("", encoding="utf-8")
+    page.evaluate("() => { window.__e2eShellToken = 'same-doc' }")
 
-    page.locator('#list .row[href="/r/demo/webapp/pr/102/"]').click()
+    # Zero-reload switch to PR #102 from left Reviews sidebar
+    page.locator('[data-hub-group="open"] .hub-pr-item[data-hub-repo="demo/webapp"][data-hub-pr="102"]').click()
+    expect(page.locator("#prTitle")).to_have_text("发布动作流合并验证")
     expect(page.locator("#prActions")).to_be_visible()
-    expect(page.locator("#heroStatePill")).to_have_text("Open")
+    expect(page.locator("#prReviewBtn")).to_have_count(0)
+    expect(page.locator("#ovStatusValue")).to_contain_text("Open")
+    assert page.evaluate("() => window.__e2eShellToken") == "same-doc"
 
-    page.locator("#prReviewBtn").click()
-    expect(page.locator("#prReviewPop")).to_be_visible()
-    # Outside click on #backLink while popover is open must close popover without navigating away
+    # Outside click while Merge confirm popover is open closes popover without navigating or firing gh pr merge
     pr_102_url = page.url
-    page.locator("#backLink").click()
-    expect(page.locator("#prReviewPop")).to_have_count(0)
-    page.wait_for_timeout(150)
-    assert page.url == pr_102_url, f"Outside click leaked through to #backLink navigation: {page.url}"
-
-    page.locator("#prReviewBtn").click()
-    expect(page.locator("#prReviewPop")).to_be_visible()
-    page.locator('[data-review-act="approve"]').click()
-    page.locator("#prReviewSubmit").click()
-    expect(page.locator("#prReviewPop")).to_have_count(0)
-    expect(page.locator("#prReviewBtn")).to_have_class(re.compile(r"\bis-approved\b"))
-    expect(page.locator("#heroMeta")).to_contain_text("Approved")
-
     page.locator("#prMergeTrigger").click()
     expect(page.locator("#prMergeConfirmPop")).to_be_visible()
+    page.locator(".hub-title").click()
+    expect(page.locator("#prMergeConfirmPop")).to_have_count(0)
+    page.wait_for_timeout(120)
+    assert page.url == pr_102_url, f"Outside click navigated unexpectedly: {page.url}"
     before_confirm = [entry["argv"] for entry in read_gh_log(gh_log) if entry["argv"][:2] == ["pr", "merge"]]
     assert not before_confirm, f"Merge fired before 2-step confirmation: {before_confirm}"
+
+    # Squash & Merge 2-step confirm -> left Reviews sidebar immediately moves #102 from Open to Merged
+    page.locator("#prMergeTrigger").click()
+    expect(page.locator("#prMergeConfirmPop")).to_be_visible()
     page.locator("#prMergeConfirmBtn").click()
-    expect(page.locator("#heroStatePill")).to_have_text("Merged")
+    expect(page.locator("#ovStatusValue")).to_contain_text("Merged")
     expect(page.locator("#prMergeTrigger")).to_have_count(0)
-    expect(page.locator("#prReviewBtn")).to_have_count(0)
+    expect(
+        page.locator('[data-hub-group="open"] .hub-pr-item[data-hub-repo="demo/webapp"][data-hub-pr="102"]')
+    ).to_have_count(0)
+    expect(
+        page.locator('[data-hub-group="merged"] .hub-pr-item[data-hub-repo="demo/webapp"][data-hub-pr="102"]')
+    ).to_be_visible()
+    assert page.evaluate("() => window.__e2eShellToken") == "same-doc"
 
-    page.locator("#backLink").click()
-    expect(page.locator('.tabs button[data-tab="open"]')).to_have_attribute("aria-pressed", "true")
-    expect(page.locator('#list .row[href="/r/demo/webapp/pr/102/"]')).to_have_count(0)
-    page.locator('.tabs button[data-tab="history"]').click()
-    expect(page.locator('#list .row[href="/r/demo/webapp/pr/102/"] .st.merged')).to_be_visible()
-
-    page.locator('.tabs button[data-tab="open"]').click()
-    page.locator('#list .row[href="/r/demo/webapp/pr/103/"]').click()
-    expect(page.locator("#heroStatePill")).to_have_text("Open")
+    # Zero-reload switch to PR #103 -> Close PR -> moves immediately from Open to Closed
+    page.locator('[data-hub-group="open"] .hub-pr-item[data-hub-repo="demo/webapp"][data-hub-pr="103"]').click()
+    expect(page.locator("#prTitle")).to_have_text("特性开关关闭与重开")
+    expect(page.locator("#ovStatusValue")).to_contain_text("Open")
     page.locator("#prMergeMenuBtn").click()
     expect(page.locator("#prMergePop")).to_be_visible()
     page.locator("#prCloseMenuBtn").click()
     expect(page.locator("#prCloseConfirmPop")).to_be_visible()
     page.locator("#prCloseConfirmBtn").click()
-    expect(page.locator("#heroStatePill")).to_have_text("Closed")
+    expect(page.locator("#ovStatusValue")).to_contain_text("Closed")
     expect(page.locator("#prReopenBtn")).to_be_visible()
+    expect(
+        page.locator('[data-hub-group="open"] .hub-pr-item[data-hub-repo="demo/webapp"][data-hub-pr="103"]')
+    ).to_have_count(0)
+    page.locator('[data-hub-toggle-group="closed"]').click()
+    expect(
+        page.locator('[data-hub-group="closed"] .hub-pr-item[data-hub-repo="demo/webapp"][data-hub-pr="103"]')
+    ).to_be_visible()
 
-    page.locator("#backLink").click()
-    expect(page.locator('#list .row[href="/r/demo/webapp/pr/103/"]')).to_have_count(0)
-    page.locator('.tabs button[data-tab="history"]').click()
-    expect(page.locator('#list .row[href="/r/demo/webapp/pr/103/"] .st.closed')).to_be_visible()
-
-    page.locator('#list .row[href="/r/demo/webapp/pr/103/"]').click()
-    expect(page.locator("#prReopenBtn")).to_be_visible()
+    # Reopen PR -> moves immediately from Closed back to Open (zero reload)
     page.locator("#prReopenBtn").click()
-    expect(page.locator("#heroStatePill")).to_have_text("Open")
+    expect(page.locator("#ovStatusValue")).to_contain_text("Open")
     expect(page.locator("#prMergeTrigger")).to_be_visible()
-
-    page.locator("#backLink").click()
-    expect(page.locator('#list .row[href="/r/demo/webapp/pr/103/"]')).to_have_count(0)
-    page.locator('.tabs button[data-tab="open"]').click()
-    expect(page.locator('.tabs button[data-tab="open"]')).to_have_attribute("aria-pressed", "true")
-    expect(page.locator('#list .row[href="/r/demo/webapp/pr/103/"]')).to_be_visible()
+    expect(
+        page.locator('[data-hub-group="open"] .hub-pr-item[data-hub-repo="demo/webapp"][data-hub-pr="103"]')
+    ).to_be_visible()
+    expect(
+        page.locator('[data-hub-group="closed"] .hub-pr-item[data-hub-repo="demo/webapp"][data-hub-pr="103"]')
+    ).to_have_count(0)
+    assert page.evaluate("() => window.__e2eShellToken") == "same-doc"
     page.close()
 
     gh_entries = [entry["argv"] for entry in read_gh_log(gh_log)]
+    review_calls = [argv for argv in gh_entries if argv[:2] == ["pr", "review"]]
+    assert not review_calls, f"Unexpected gh pr review calls: {review_calls}"
     action_calls = {}
-    for action, pr_num in (("review", "102"), ("merge", "102"), ("close", "103"), ("reopen", "103")):
+    for action, pr_num in (("merge", "102"), ("close", "103"), ("reopen", "103")):
         matched = [argv for argv in gh_entries if argv[:3] == ["pr", action, pr_num]]
         assert matched, f"Missing gh pr {action} {pr_num} call in {gh_entries}"
         argv = matched[-1]
@@ -867,6 +917,7 @@ def run_scenario_2_pr_actions_hub_sync(browser, url, gh_log: Path, errors: dict)
     return {
         "passed": True,
         "duration_ms": round((time.perf_counter() - t0) * 1000, 1),
+        "zero_reload_verified": True,
         "gh_action_calls": action_calls,
     }
 
@@ -878,13 +929,19 @@ def run_scenario_3_archived_readonly(browser, url, out: Path, errors: dict) -> d
     attach_monitors(page, errors)
 
     page.goto(url)
-    arch_row = page.locator('#list .row[href="/r/demo/legacy/pr/201/"]')
-    expect(arch_row).to_have_count(0)
-    page.locator('.tabs button[data-tab="history"]').click()
+    expect(page.locator("#hubSidebar")).to_be_visible()
+    # Archived repo PR must NOT appear in Open group
+    expect(
+        page.locator('[data-hub-group="open"] .hub-pr-item[data-hub-repo="demo/legacy"][data-hub-pr="201"]')
+    ).to_have_count(0)
+    # Expand Closed group -> archived PR appears with Archived label
+    page.locator('[data-hub-toggle-group="closed"]').click()
+    arch_row = page.locator('[data-hub-group="closed"] .hub-pr-item[data-hub-repo="demo/legacy"][data-hub-pr="201"]')
     expect(arch_row).to_be_visible()
-    expect(arch_row.locator(".signal-archived")).to_have_text("Archived")
+    expect(arch_row.locator(".hub-sig.is-archived")).to_have_text("Archived")
 
     arch_row.click()
+    expect(page.locator("#prTitle")).to_have_text("归档仓库历史补丁")
     expect(page.locator("#prActions")).to_be_visible()
     expect(page.locator("#prArchivedBadge")).to_have_count(0)
     expect(page.locator("#heroArchivedPill")).to_be_visible()
@@ -940,10 +997,11 @@ def run_scenario_4_pure_pr_hub_invariant(browser, url, root: Path, env: dict, er
     attach_monitors(page, errors)
 
     page.goto(url)
-    expect(page.locator("#list .row").first).to_be_visible()
+    expect(page.locator("#hubList .hub-pr-item").first).to_be_visible()
     expect(page.locator(".local-pill")).to_have_count(0)
-    expect(page.locator("#list")).not_to_contain_text("未绑定PR的本地草稿")
-    expect(page.locator("#list")).not_to_contain_text("local-only")
+    expect(page.locator('a[href*="/local/"]')).to_have_count(0)
+    expect(page.locator("#hubList")).not_to_contain_text("未绑定PR的本地草稿")
+    expect(page.locator("#hubList")).not_to_contain_text("local-only")
     page.close()
 
     with urllib.request.urlopen(f"{url}/api/pulls?scope=all", timeout=5) as resp:
@@ -1004,8 +1062,12 @@ def run_scenario_5_viewports_and_chrome(browser, url, out: Path, errors: dict) -
         attach_monitors(page, errors)
 
         page.goto(url)
-        expect(page.locator("#list .row").first).to_be_visible()
-        expect(page.locator("#syncBtn")).not_to_have_class("spin")
+        expect(page.locator("#hubList .hub-pr-item").first).to_be_visible()
+        expect(page.locator("#hubSyncBtn")).not_to_have_class(re.compile(r"\bspin\b"))
+        if width > 900:
+            expect(page.locator(".overview-layout")).to_be_visible()
+        else:
+            expect(page.locator("body")).to_have_class(re.compile(r"\bhub-list-only\b"))
         hub_dims = assert_no_overflow(page, f"hub-{width}x{height}")
         assert_english_chrome(page, f"hub-{width}x{height}")
         if width == 360:
