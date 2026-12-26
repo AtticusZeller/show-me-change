@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 import argparse
 import json
+import os
 import re
 import sqlite3
+import ssl
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -14,7 +16,7 @@ from time import time
 from urllib.parse import unquote
 
 from github_sync import sync
-from review import ASSETS, ERRORS, Handler, Review, run
+from review import ERRORS, Handler, Review, db_stamp, run
 
 
 def discover(root):
@@ -30,43 +32,46 @@ def discover(root):
     return repos
 
 
-def local_reviews(directory):
-    entries = {}
-    for file in directory.glob("*.sqlite3"):
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", file.stem):
-            continue
-        try:
-            with closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
-                row = db.execute("SELECT data FROM review WHERE id=1").fetchone()
-                if not row:
-                    continue
-                stored = json.loads(row[0])
-                source = stored["source"]
-                entries[file.stem] = {
-                    "title": source.get("title") or file.stem,
-                    "pr": source.get("pr"),
-                    "topics": len({i["group"] for i in stored["items"]}),
-                    "notes": sum(not c.get("resolved") for c in stored["comments"]),
-                }
-        except (sqlite3.Error, ValueError, KeyError):
-            continue
-    return entries
+SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+
+
+def read_local_review(file):
+    try:
+        with closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+            row = db.execute("SELECT data FROM review WHERE id=1").fetchone()
+            if not row:
+                return None
+            stored = json.loads(row[0])
+            source = stored["source"]
+            return {
+                "title": source.get("title") or file.stem,
+                "pr": source.get("pr"),
+                "topics": len({i["group"] for i in stored["items"]}),
+                "notes": sum(not c.get("resolved") for c in stored["comments"]),
+            }
+    except (sqlite3.Error, ValueError, KeyError, OSError):
+        return None
 
 
 class Hub:
     def __init__(self, repos, directory, interval):
         self.repos = repos
-        self.stores = {
-            name: Path(run(repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
-            / "show-me-change"
-            for name, repo in repos.items()
-        }
+        self.stores = {}
+        self.tops = {}
+        for name, repo in repos.items():
+            common, top = run(
+                repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"
+            ).splitlines()[:2]
+            self.stores[name] = Path(common) / "show-me-change"
+            self.tops[name] = Path(top)
         self.directory = directory
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.interval = interval
         self.lock = Lock()
         self.reviews = {}
         self.pages = {}
+        self._local_cache = {}
+        self._pr_slugs = {}
         self.syncing = False
         self.next_sync = 0
         self.failed = set()
@@ -114,6 +119,70 @@ class Hub:
                 self.syncing = False
                 self.next_sync = time() + self.interval
 
+    def _read_single_local(self, name, slug):
+        file = self.stores[name] / f"{slug}.sqlite3"
+        stamp = db_stamp(file)
+        with self.lock:
+            cache = self._local_cache.setdefault(name, {})
+            cached = cache.get(slug)
+            if stamp is not None and cached and cached[0] == stamp:
+                return cached[1]
+        if not file.is_file():
+            with self.lock:
+                self._local_cache.setdefault(name, {}).pop(slug, None)
+            return None
+        entry = read_local_review(file)
+        if entry is None:
+            return None
+        stamp2 = db_stamp(file)
+        if stamp is not None and stamp2 == stamp:
+            with self.lock:
+                self._local_cache.setdefault(name, {})[slug] = (stamp, entry)
+        return entry
+
+    def local_entries(self, name):
+        directory = self.stores[name]
+        try:
+            with os.scandir(directory) as it:
+                items = list(it)
+        except FileNotFoundError:
+            with self.lock:
+                self._local_cache.pop(name, None)
+            return {}
+        wals = set()
+        db_files = []
+        for entry in items:
+            fname = entry.name
+            if fname.endswith(".sqlite3-wal"):
+                try:
+                    if entry.stat().st_size > 0:
+                        wals.add(fname[:-4])
+                except OSError:
+                    pass
+            elif fname.endswith(".sqlite3"):
+                slug = fname[:-8]
+                if SLUG_RE.fullmatch(slug):
+                    db_files.append((slug, Path(entry.path), fname))
+        with self.lock:
+            prev = dict(self._local_cache.get(name, {}))
+        fresh_cache = {}
+        result = {}
+        for slug, file, fname in db_files:
+            stamp = db_stamp(file, has_wal=(fname in wals))
+            cached = prev.get(slug)
+            if stamp is not None and cached and cached[0] == stamp:
+                fresh_cache[slug] = cached
+                result[slug] = cached[1]
+            else:
+                info = read_local_review(file)
+                if info is not None:
+                    result[slug] = info
+                    if stamp is not None and db_stamp(file, has_wal=(fname in wals)) == stamp:
+                        fresh_cache[slug] = (stamp, info)
+        with self.lock:
+            self._local_cache[name] = fresh_cache
+        return result
+
     def snapshot(self):
         with self.lock:
             pages = dict(self.pages)
@@ -123,7 +192,7 @@ class Hub:
         for name in self.repos:
             page = pages.get(name, {})
             try:
-                local = local_reviews(self.stores[name])
+                local = self.local_entries(name)
             except ERRORS:
                 local = {}
                 failed.add(name)
@@ -139,7 +208,16 @@ class Hub:
         repo = self.repos[name]
         slug = key
         if number:
-            existing = local_reviews(self.stores[name])
+            with self.lock:
+                cached_slug = self._pr_slugs.get((name, number))
+                cached_review = self.reviews.get((name, cached_slug)) if cached_slug else None
+            if cached_review is not None:
+                entry = self._read_single_local(name, cached_slug)
+                if entry and entry.get("pr") == number:
+                    return cached_review
+                with self.lock:
+                    self._pr_slugs.pop((name, number), None)
+            existing = self.local_entries(name)
             bound = next((k for k, v in existing.items() if v["pr"] == number), None)
             if not bound and not any(x["number"] == number for x in self.pages.get(name, {}).get("prs", [])):
                 raise LookupError
@@ -148,7 +226,7 @@ class Hub:
                 slug = f"github-pr-{number}"
         with self.lock:
             if (name, slug) not in self.reviews:
-                review = Review(repo, slug)
+                review = Review(repo, slug, common_dir=self.stores[name].parent, toplevel=self.tops[name])
                 if not number and not review.path.is_file():
                     raise LookupError
                 self.reviews[name, slug] = review
@@ -164,10 +242,13 @@ class Hub:
                         "pr": number,
                         "github": name,
                     }
-                    with review.state(write=True, source=source) as state:
+                    with review.state(write=True, source=source, include_stats=True) as state:
                         review.last_head = state["head"]
-                elif local_reviews(self.stores[name]).get(slug, {}).get("pr") != number:
+                    self._read_single_local(name, slug)
+                elif (self._read_single_local(name, slug) or {}).get("pr") != number:
                     raise ValueError("同名本地审阅已存在，请打开本地记录。")
+            with self.lock:
+                self._pr_slugs[(name, number)] = slug
         return review
 
 
@@ -175,7 +256,9 @@ class Dashboard(Handler):
     def dispatch(self, path, query):
         hub = self.server.hub
         if path == "/" and self.command == "GET":
-            return self.respond((ASSETS / "hub.html").read_bytes(), content_type="text/html; charset=utf-8")
+            return self.asset("hub.html")
+        if path == "/manifest.webmanifest" and self.command == "GET":
+            return self.asset("manifest.webmanifest", "application/manifest+json")
         if path == "/api/pulls" and self.command == "GET":
             hub.refresh()
             return self.respond(hub.snapshot())
@@ -187,16 +270,12 @@ class Dashboard(Handler):
                 return self.send_error(403)
             hub.refresh(True)
             return self.respond({"syncing": True})
-        if path == "/review-tools.js" and self.command == "GET":
-            return self.respond(
-                (ASSETS / "review-tools.js").read_bytes(), content_type="text/javascript; charset=utf-8"
-            )
         match = re.fullmatch(r"/r/([\w.-]+/[\w.-]+)/(pr|local)/([\w.-]+)(/.*)", unquote(path))
         if not match:
             return self.send_error(404)
         name, kind, key, tail = match.groups()
         if tail == "/" and self.command == "GET":
-            return self.respond((ASSETS / "index.html").read_bytes(), content_type="text/html; charset=utf-8")
+            return self.asset("index.html")
         try:
             review = hub.open_review(name, kind, key)
         except LookupError:
@@ -211,7 +290,11 @@ def main():
     parser.add_argument("--port", type=int, default=42739)
     parser.add_argument("--host", choices=["127.0.0.1", "0.0.0.0"], default="127.0.0.1")
     parser.add_argument("--interval", type=int, default=180)
+    parser.add_argument("--cert", type=Path, help="HTTPS 证书链文件")
+    parser.add_argument("--key", type=Path, help="HTTPS 私钥文件")
     args = parser.parse_args()
+    if bool(args.cert) != bool(args.key):
+        parser.error("请同时指定 --cert 和 --key")
     if args.interval < 30:
         parser.error("同步间隔至少为 30 秒")
     repos = discover(args.root)
@@ -219,7 +302,12 @@ def main():
         parser.error("没有找到带 GitHub origin 的本地仓库。")
     with ThreadingHTTPServer((args.host, args.port), Dashboard) as server:
         server.hub = Hub(repos, args.cache, args.interval)
-        print(f"http://127.0.0.1:{server.server_port}", flush=True)
+        if args.cert:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(args.cert, args.key)
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+        scheme = "https" if args.cert else "http"
+        print(f"{scheme}://127.0.0.1:{server.server_port}", flush=True)
         server.hub.refresh()
         server.serve_forever()
 

@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 import argparse
+import gzip
 import json
 import re
 import sqlite3
+import ssl
 import subprocess
 import sys
+from collections import OrderedDict
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
+from functools import lru_cache
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address, IPv4Network
@@ -28,6 +32,61 @@ def run(repo, *command):
     return run_bytes(repo, *command).decode(errors="replace")
 
 
+_MERGE_BASE_LOCK = Lock()
+_MERGE_BASE_CACHE = OrderedDict()
+
+
+def db_stamp(path, *, has_wal=None):
+    try:
+        st = path.stat()
+        if st.st_size < 28:
+            return None
+        if has_wal is None:
+            wal = path.with_name(path.name + "-wal")
+            has_wal = wal.exists() and wal.stat().st_size > 0
+        if has_wal:
+            return None
+        with path.open("rb") as fh:
+            hdr = fh.read(28)
+        if len(hdr) < 28:
+            return None
+        return (st.st_ino, st.st_size, st.st_mtime_ns, hdr[24:28])
+    except OSError:
+        return None
+
+
+def _batch_check(repo, queries):
+    result = subprocess.run(
+        ["git", "cat-file", "--batch-check=%(objectname) %(objecttype)"],
+        input="".join(f"{q}\n" for q in queries).encode(),
+        cwd=repo,
+        check=False,
+        capture_output=True,
+        timeout=60,
+    )
+    if result.returncode:
+        raise RuntimeError(result.stderr.decode(errors="replace").strip() or "命令失败")
+    return result.stdout.decode(errors="replace").splitlines()
+
+
+def _merge_base(repo, base, head):
+    if base == head:
+        return base
+    key = (repo, base, head)
+    with _MERGE_BASE_LOCK:
+        cached = _MERGE_BASE_CACHE.get(key)
+        if cached is not None:
+            _MERGE_BASE_CACHE.move_to_end(key)
+            return cached
+    mb = run(repo, "git", "merge-base", base, head).strip()
+    with _MERGE_BASE_LOCK:
+        _MERGE_BASE_CACHE[key] = mb
+        _MERGE_BASE_CACHE.move_to_end(key)
+        while len(_MERGE_BASE_CACHE) > 512:
+            _MERGE_BASE_CACHE.popitem(last=False)
+    return mb
+
+
 def revisions(source):
     repo = source["repo"]
     if source["pr"]:
@@ -44,13 +103,8 @@ def revisions(source):
             )
         )
         base, head = pr["baseRefOid"], pr["headRefOid"]
-        missing = [
-            sha
-            for sha in (base, head)
-            if subprocess.run(
-                ["git", "cat-file", "-e", sha], cwd=repo, check=False, capture_output=True
-            ).returncode
-        ]
+        lines = _batch_check(repo, (base, head))
+        missing = [sha for sha, line in zip((base, head), lines) if line.endswith(" missing")]
         if missing:
             url = pr["url"].rsplit("/pull/", 1)[0] + ".git"
             run(
@@ -69,12 +123,19 @@ def revisions(source):
             )
         title = source["title"] or pr["title"]
     else:
-        base, head = (
-            run(repo, "git", "rev-parse", "--verify", "--end-of-options", source[key] + "^{commit}").strip()
-            for key in ("base", "head")
-        )
+        refs = (source["base"], source["head"])
+        if any("\n" in r or "\r" in r for r in refs):
+            base, head = (
+                run(repo, "git", "rev-parse", "--verify", "--end-of-options", ref + "^{commit}").strip()
+                for ref in refs
+            )
+        else:
+            lines = _batch_check(repo, (refs[0] + "^{commit}", refs[1] + "^{commit}"))
+            if len(lines) != 2 or not all(line.endswith(" commit") for line in lines):
+                raise RuntimeError("无效的提交引用")
+            base, head = (line.split(" ", 1)[0] for line in lines)
         title = source["title"]
-    return run(repo, "git", "merge-base", base, head).strip(), head, title
+    return _merge_base(repo, base, head), head, title
 
 
 DIFF_OPTIONS = (
@@ -184,8 +245,12 @@ def item_version(item, files, *, legacy=False):
     return sha256(json.dumps(fields).encode()).hexdigest()
 
 
-def versions(commits, items):
-    files = {path: c["sha"] for c in commits for path in c["files"]}
+def versions(commits, items, *, latest_files=None):
+    files = (
+        dict(latest_files)
+        if latest_files is not None
+        else {path: c["sha"] for c in commits for path in c["files"]}
+    )
     return {"files": files, "items": {item["id"]: item_version(item, files) for item in items}}
 
 
@@ -236,7 +301,7 @@ def record_file_coverage(stored_files, file_cov, path, token, active_touches, in
     file_cov[path] = {"version": token, "commits": merged}
 
 
-def project_reviewed(stored, auto_reviewed, file_coverage, state):
+def project_reviewed(stored, auto_reviewed, file_coverage, state, *, touches=None):
     stored_items = stored.get("items", {})
     stored_files = stored.get("files", {})
     stored_partial = stored.get("partial", {})
@@ -250,10 +315,11 @@ def project_reviewed(stored, auto_reviewed, file_coverage, state):
     ver_items = state["versions"]["items"]
     ver_files = state["versions"]["files"]
     items_by_id = {item["id"]: item for item in state["items"]}
-    touches = {}
-    for commit in commits:
-        for path in commit["files"]:
-            touches.setdefault(path, set()).add(commit["sha"])
+    if touches is None:
+        touches = {}
+        for commit in commits:
+            for path in commit["files"]:
+                touches.setdefault(path, set()).add(commit["sha"])
     eff_files = {}
     for path, sha in stored_files.items():
         cov = file_coverage.get(path)
@@ -328,6 +394,7 @@ def mark_reviewed(state, changes):
     items = {i["id"]: i for i in state["items"]}
     partial = dict(stored.get("partial", {}))
     changed_files = set()
+    unchecked_paths = set()
     for kind, entries in changes.items():
         if not isinstance(entries, dict):
             raise TypeError("审阅记录需要键值对")
@@ -350,6 +417,8 @@ def mark_reviewed(state, changes):
                     )
             else:
                 auto.pop(key, None)
+                if token is None:
+                    unchecked_paths.update(items[key]["files"])
                 declared = list(dict.fromkeys(items[key]["commits"]))
                 declared_set = set(declared)
                 active = in_scope.intersection(declared_set)
@@ -383,6 +452,11 @@ def mark_reviewed(state, changes):
                                 "version": version,
                                 "commits": [sha for sha in declared if sha in covered],
                             }
+    for path in unchecked_paths:
+        if file_cov.get(path, {}).get("derived"):
+            file_cov.pop(path)
+            stored["files"].pop(path, None)
+            changed_files.add(path)
     set_partial(stored, partial)
     state["reviewed"] = project_reviewed(stored, auto, file_cov, state)
     eff_items = state["reviewed"]["items"]
@@ -400,10 +474,15 @@ def mark_reviewed(state, changes):
         if all(eff_items.get(item["id"]) == versions["items"][item["id"]] for item in refs):
             active_touches = [c["sha"] for c in state["commits"] if path in c["files"]]
             covered_by_refs = {sha for item in refs for sha in item["commits"] if sha in in_scope}
-            if active_touches and all(sha in covered_by_refs for sha in active_touches):
+            if (
+                before_eff_files.get(path) != token
+                and active_touches
+                and all(sha in covered_by_refs for sha in active_touches)
+            ):
                 record_file_coverage(
                     stored_files, file_cov, path, token, active_touches, in_scope_order, in_scope
                 )
+                file_cov[path]["derived"] = True
     state["reviewed"] = project_reviewed(stored, auto, file_cov, state)
     if changed_files:
         sync_file_reviews(
@@ -473,18 +552,63 @@ def refresh_threads(repo, state):
 
 
 class Review:
-    def __init__(self, repo, slug):
+    _CACHE_MAX_ITEMS = 128
+    _CACHE_MAX_BYTES = 12 * 1024 * 1024
+
+    def __init__(self, repo, slug, *, common_dir=None, toplevel=None):
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", slug):
             raise ValueError("无效的 review 名称")
         self.slug = slug
         self.pr_lock = Lock()
         self.head_lock = Lock()
+        self.range_lock = Lock()
+        self.cache_lock = Lock()
         self.last_head = None
         self.cached_range = None
         self.cached_source = None
-        common = run(repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir").rstrip("\n")
+        self.expires = 0.0
+        self._db_cache = None
+        self._diff_cache = OrderedDict()
+        self._diff_bytes = 0
+        self._blob_cache = OrderedDict()
+        self._blob_bytes = 0
+        if common_dir is not None and toplevel is not None:
+            common = str(common_dir)
+            self.repo = str(toplevel)
+        else:
+            common, self.repo = run(
+                repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"
+            ).splitlines()[:2]
         self.path = Path(common) / "show-me-change" / f"{slug}.sqlite3"
-        self.repo = run(repo, "git", "rev-parse", "--show-toplevel").rstrip("\n")
+
+    def _read_raw(self):
+        stamp = db_stamp(self.path)
+        if stamp is not None:
+            cached = self._db_cache
+            if cached and cached[0] == stamp:
+                return cached[1], cached[2], cached[3]
+        with closing(sqlite3.connect(self.path, timeout=65)) as db:
+            row = db.execute("SELECT data FROM review WHERE id=1").fetchone()
+        raw = row[0] if row else None
+        if raw is None:
+            return None, None, None
+        parsed = json.loads(raw)
+        source = parsed.get("source")
+        last_pr = parsed.get("last_pr")
+        stamp2 = db_stamp(self.path)
+        if stamp is not None and stamp2 == stamp:
+            self._db_cache = (stamp, raw, source, last_pr)
+        return raw, source, last_pr
+
+    def _pr_fresh(self, source, last_pr, refresh):
+        return bool(
+            not refresh
+            and source
+            and source.get("pr")
+            and last_pr
+            and self.cached_source == source
+            and monotonic() < self.expires
+        )
 
     def sync_pr(self, db, refresh):
         def read():
@@ -496,7 +620,7 @@ class Review:
             if not source["pr"]:
                 return
             previous = before.get("last_pr")
-            if not refresh and previous and self.cached_source == source and monotonic() < self.expires:
+            if self._pr_fresh(source, previous, refresh):
                 return
             tip = list(revisions(source))
             with db:
@@ -507,19 +631,155 @@ class Review:
                 if current.get("last_pr") == previous and tip != previous:
                     current["last_pr"] = tip
                     db.execute("UPDATE review SET data=? WHERE id=1", (json.dumps(current),))
+                    self._db_cache = None
             self.cached_source = source
             self.expires = monotonic() + 30
 
-    def range_data(self, base, head, *, include_stats=False):
+    def _ensure_pr_synced(self, source, last_pr, refresh):
+        if not source or not source.get("pr") or self._pr_fresh(source, last_pr, refresh):
+            return False
+        with closing(sqlite3.connect(self.path, timeout=65)) as db, db:
+            self.sync_pr(db, refresh)
+        return True
+
+    def range_index(self, base, head, *, include_stats=False):
         cached = self.cached_range
-        if cached and cached[:2] == (base, head):
-            return cached[2:]
-        commits = list(history(self.repo, base, head, include_stats=include_stats))
-        if not include_stats:
-            return commits, None
-        stats = diff_stats(self.repo, base, head)
-        self.cached_range = base, head, commits, stats
-        return commits, stats
+        if (
+            cached
+            and cached[0] == base
+            and cached[1] == head
+            and (not include_stats or cached[3] is not None)
+        ):
+            return cached
+        with self.range_lock:
+            cached = self.cached_range
+            if (
+                cached
+                and cached[0] == base
+                and cached[1] == head
+                and (not include_stats or cached[3] is not None)
+            ):
+                return cached
+            commits = list(history(self.repo, base, head, include_stats=include_stats))
+            stats = diff_stats(self.repo, base, head) if include_stats else None
+            commit_files = {c["sha"]: frozenset(c["files"]) for c in commits}
+            latest_files = {path: c["sha"] for c in commits for path in c["files"]}
+            touches = {}
+            for commit in commits:
+                sha = commit["sha"]
+                for path in commit["files"]:
+                    touches.setdefault(path, set()).add(sha)
+            touches = {path: frozenset(shas) for path, shas in touches.items()}
+            entry = (base, head, commits, stats, commit_files, latest_files, touches)
+            self.cached_range = entry
+            return entry
+
+    def validate_active_file(self, sha, path):
+        if not self.path.is_file() or not self.path.stat().st_size:
+            raise ValueError("请先运行 init")
+        raw, source, last_pr = self._read_raw()
+        if raw is None or not source:
+            raise ValueError("请先运行 init")
+        if self._ensure_pr_synced(source, last_pr, False):
+            raw, source, last_pr = self._read_raw()
+        tip = last_pr if source["pr"] else revisions(source)
+        if not tip:
+            raise ValueError("无效的提交或文件")
+        base, head = tip[0], tip[1]
+        commit_files = self.range_index(base, head, include_stats=False)[4]
+        if path not in commit_files.get(sha, ()):
+            raise ValueError("无效的提交或文件")
+
+    def _lru_get(self, cache, key):
+        with self.cache_lock:
+            val = cache.get(key)
+            if val is not None:
+                cache.move_to_end(key)
+            return val
+
+    def _lru_put(self, cache, bytes_attr, key, val, size):
+        if size > self._CACHE_MAX_BYTES // 2:
+            return
+        with self.cache_lock:
+            if key in cache:
+                cache.move_to_end(key)
+                return
+            cache[key] = (val, size)
+            total = getattr(self, bytes_attr) + size
+            while len(cache) > self._CACHE_MAX_ITEMS or total > self._CACHE_MAX_BYTES:
+                _, (_, old_size) = cache.popitem(last=False)
+                total -= old_size
+            setattr(self, bytes_attr, total)
+
+    def cached_diff(self, sha, path):
+        self.validate_active_file(sha, path)
+        key = (sha, path)
+        hit = self._lru_get(self._diff_cache, key)
+        if hit is not None:
+            return hit[0]
+        patch = _raw_file_diff(self.repo, sha, path)
+        self._lru_put(
+            self._diff_cache, "_diff_bytes", key, patch, len(patch.encode("utf-8", errors="replace"))
+        )
+        return patch
+
+    def cached_blob(self, sha, path):
+        self.validate_active_file(sha, path)
+        key = (sha, path)
+        hit = self._lru_get(self._blob_cache, key)
+        if hit is not None:
+            return hit[0]
+        blob = _raw_file_blob(self.repo, sha, path)
+        size = len(blob["content"].encode("utf-8", errors="replace")) if blob["content"] else 64
+        self._lru_put(self._blob_cache, "_blob_bytes", key, blob, size)
+        return blob
+
+    def _build_state(self, record, source, *, write, initial, local, include_stats):
+        comments = record["comments"]
+        for note in comments:
+            note.setdefault("replies", [])
+            note.setdefault("outdated", False)
+        stored_reviewed = record.get("reviewed", {"items": {}, "files": {}})
+        if isinstance(stored_reviewed.get("partial"), dict) and not stored_reviewed["partial"]:
+            stored_reviewed.pop("partial", None)
+        file_coverage = record.get("file_coverage", {})
+        state = {"items": record["items"], "comments": comments}
+        if write:
+            state["next_id"] = record.get("next_id", max((c["id"] for c in comments), default=0) + 1)
+            state["stored_reviewed"] = stored_reviewed
+            state["auto_reviewed"] = record.get("auto_reviewed", {})
+            state["file_coverage"] = file_coverage
+        if initial and source["pr"]:
+            record["last_pr"] = list(initial)
+        migrated = False
+        try:
+            tip = record.get("last_pr") if source["pr"] else initial or revisions(source)
+            if tip:
+                base, head, title = tip
+                _, _, commits, stats, _, latest_files, touches = self.range_index(
+                    base, head, include_stats=include_stats
+                )
+                state.update(review=self.slug, title=title, base=base, head=head, commits=commits)
+                if include_stats:
+                    state["stats"] = stats
+                state["versions"] = versions(commits, state["items"], latest_files=latest_files)
+                migrated = migrate_versions(record, state)
+                state["reviewed"] = project_reviewed(
+                    stored_reviewed, record.get("auto_reviewed", {}), file_coverage, state, touches=touches
+                )
+                if refresh_threads(self.repo, state):
+                    migrated = True
+            else:
+                state["reviewed"] = project_reviewed(
+                    stored_reviewed, record.get("auto_reviewed", {}), file_coverage, {}
+                )
+        except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            if not local:
+                raise
+            state["reviewed"] = project_reviewed(
+                stored_reviewed, record.get("auto_reviewed", {}), file_coverage, {}
+            )
+        return state, migrated
 
     @contextmanager
     def state(self, *, write=False, source=None, local=False, refresh=False, include_stats=False):
@@ -528,6 +788,21 @@ class Review:
             self.path.parent.mkdir(mode=0o700, exist_ok=True)
         elif not self.path.is_file() or not self.path.stat().st_size:
             raise ValueError("请先运行 init")
+        if not write and not source:
+            raw, rec_source, last_pr = self._read_raw()
+            if not local and self._ensure_pr_synced(rec_source, last_pr, refresh):
+                raw, rec_source, last_pr = self._read_raw()
+            record = json.loads(raw) if raw else {"items": [], "comments": []}
+            state, migrated = self._build_state(
+                record, record["source"], write=False, initial=None, local=local, include_stats=include_stats
+            )
+            yield state
+            if migrated and raw is not None:
+                with closing(sqlite3.connect(self.path, timeout=65)) as db, db:
+                    db.execute("UPDATE review SET data=? WHERE id=1 AND data=?", (json.dumps(record), raw))
+                self._db_cache = None
+            return
+
         with closing(sqlite3.connect(self.path, timeout=65)) as db, db:
             if not source and not local:
                 self.sync_pr(db, refresh)
@@ -538,47 +813,9 @@ class Review:
             row = db.execute("SELECT data FROM review WHERE id=1").fetchone()
             record = json.loads(row[0]) if row else {"items": [], "comments": []}
             source = source or record["source"]
-            comments = record["comments"]
-            for note in comments:
-                note.setdefault("replies", [])
-                note.setdefault("outdated", False)
-            stored_reviewed = record.get("reviewed", {"items": {}, "files": {}})
-            if isinstance(stored_reviewed.get("partial"), dict) and not stored_reviewed["partial"]:
-                stored_reviewed.pop("partial", None)
-            file_coverage = record.get("file_coverage", {})
-            state = {
-                "items": record["items"],
-                "comments": comments,
-                "reviewed": project_reviewed(
-                    stored_reviewed, record.get("auto_reviewed", {}), file_coverage, {}
-                ),
-            }
-            if write:
-                state["next_id"] = record.get("next_id", max((c["id"] for c in comments), default=0) + 1)
-                state["stored_reviewed"] = stored_reviewed
-                state["auto_reviewed"] = record.get("auto_reviewed", {})
-                state["file_coverage"] = file_coverage
-            if initial and source["pr"]:
-                record["last_pr"] = initial
-            migrated = False
-            try:
-                tip = record.get("last_pr") if source["pr"] else initial or revisions(source)
-                if tip:
-                    base, head, title = tip
-                    commits, stats = self.range_data(base, head, include_stats=include_stats)
-                    state.update(review=self.slug, title=title, base=base, head=head, commits=commits)
-                    if include_stats:
-                        state["stats"] = stats
-                    state["versions"] = versions(commits, state["items"])
-                    migrated = migrate_versions(record, state)
-                    state["reviewed"] = project_reviewed(
-                        stored_reviewed, record.get("auto_reviewed", {}), file_coverage, state
-                    )
-                    if refresh_threads(self.repo, state):
-                        migrated = True
-            except (OSError, RuntimeError, subprocess.TimeoutExpired):
-                if not local:
-                    raise
+            state, migrated = self._build_state(
+                record, source, write=write, initial=initial, local=local, include_stats=include_stats
+            )
             yield state
             if write:
                 stored_reviewed = state.pop("stored_reviewed")
@@ -595,8 +832,13 @@ class Review:
                 else:
                     record.pop("file_coverage", None)
                 db.execute("REPLACE INTO review VALUES (1, ?)", (json.dumps(record),))
+                self._db_cache = None
+                if initial and source["pr"]:
+                    self.cached_source = source
+                    self.expires = monotonic() + 30
             elif migrated:
                 db.execute("UPDATE review SET data=? WHERE id=1 AND data=?", (json.dumps(record), row[0]))
+                self._db_cache = None
 
 
 def validate_commit_file(state, sha, path):
@@ -604,8 +846,7 @@ def validate_commit_file(state, sha, path):
         raise ValueError("无效的提交或文件")
 
 
-def file_diff(repo, state, sha, path):
-    validate_commit_file(state, sha, path)
+def _raw_file_diff(repo, sha, path):
     return run(
         repo,
         "git",
@@ -620,8 +861,41 @@ def file_diff(repo, state, sha, path):
     )
 
 
-def file_blob(repo, state, sha, path):
+def file_diff(repo, state, sha, path):
     validate_commit_file(state, sha, path)
+    return _raw_file_diff(repo, sha, path)
+
+
+def _decode_blob(raw):
+    if b"\x00" in raw:
+        return {"content": None, "binary": True, "deleted": False}
+    try:
+        return {"content": raw.decode("utf-8"), "binary": False, "deleted": False}
+    except UnicodeDecodeError:
+        return {"content": None, "binary": True, "deleted": False}
+
+
+def _raw_file_blob(repo, sha, path):
+    if "\n" not in path and "\r" not in path:
+        result = subprocess.run(
+            ["git", "cat-file", "--batch"],
+            input=f"{sha}:{path}\n".encode(),
+            cwd=repo,
+            check=False,
+            capture_output=True,
+            timeout=60,
+        )
+        if result.returncode == 0 and result.stdout:
+            header, _, rest = result.stdout.partition(b"\n")
+            if not header.endswith(b" missing"):
+                parts = header.decode(errors="replace").split(" ")
+                if len(parts) == 3:
+                    _, obj_type, size_s = parts
+                    if obj_type == "tree":
+                        return {"content": None, "binary": False, "deleted": True}
+                    if obj_type != "blob":
+                        return {"content": None, "binary": False, "deleted": False}
+                    return _decode_blob(rest[: int(size_s)])
     listed = run(repo, "git", "--literal-pathspecs", "ls-tree", "-z", "--full-tree", sha, "--", path)
     if not listed:
         return {"content": None, "binary": False, "deleted": True}
@@ -631,13 +905,12 @@ def file_blob(repo, state, sha, path):
         return {"content": None, "binary": False, "deleted": True}
     if obj_type != "blob":
         return {"content": None, "binary": False, "deleted": False}
-    raw = run_bytes(repo, "git", "cat-file", "blob", oid)
-    if b"\x00" in raw:
-        return {"content": None, "binary": True, "deleted": False}
-    try:
-        return {"content": raw.decode("utf-8"), "binary": False, "deleted": False}
-    except UnicodeDecodeError:
-        return {"content": None, "binary": True, "deleted": False}
+    return _decode_blob(run_bytes(repo, "git", "cat-file", "blob", oid))
+
+
+def file_blob(repo, state, sha, path):
+    validate_commit_file(state, sha, path)
+    return _raw_file_blob(repo, sha, path)
 
 
 def source_range(patch, data):
@@ -749,18 +1022,34 @@ def file_params(query):
 
 def diff(review, query):
     sha, path = file_params(query)
-    with review.state() as state:
-        return {"diff": file_diff(review.repo, state, sha, path)}
+    return {"diff": review.cached_diff(sha, path)}
 
 
 def file_content(review, query):
     sha, path = file_params(query)
-    with review.state() as state:
-        return file_blob(review.repo, state, sha, path)
+    return review.cached_blob(sha, path)
 
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 TAILNET = IPv4Network("100.64.0.0/10")
+
+
+PUBLIC_ASSETS = {
+    **{
+        f"/{name}.js": "text/javascript; charset=utf-8"
+        for name in ("review-tools", "markdown", "markdown-it", "install")
+    },
+    **{f"/{name}.png": "image/png" for name in ("icon-192", "icon-512", "apple-touch-icon")},
+    "/icon.svg": "image/svg+xml",
+}
+
+
+@lru_cache(maxsize=32)
+def static_asset(name, compressed):
+    body = (ASSETS / name).read_bytes()
+    if compressed:
+        body = gzip.compress(body, compresslevel=1, mtime=0)
+    return body, '"' + sha256(body).hexdigest() + '"'
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -781,12 +1070,40 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return False
 
+    def accepts_gzip(self):
+        return any(
+            re.fullmatch(r"gzip(?:\s*;\s*q=(?:1(?:\.0*)?|0\.\d*[1-9]\d*))?", item.strip(), re.IGNORECASE)
+            for item in self.headers.get("Accept-Encoding", "").split(",")
+        )
+
+    def asset(self, name, content_type="text/html; charset=utf-8"):
+        compressed = self.accepts_gzip() and not name.endswith(".png")
+        body, tag = static_asset(name, compressed)
+        if self.headers.get("If-None-Match") == tag:
+            self.send_response(304)
+            self.send_header("ETag", tag)
+            self.send_header("Vary", "Accept-Encoding")
+            self.end_headers()
+            return
+        self.send_body(body, 200, content_type, compressed, tag)
+
     def respond(self, data, code=200, content_type="application/json"):
         body = data if isinstance(data, bytes) else json.dumps(data).encode()
+        use_gzip = len(body) >= 1024 and self.accepts_gzip()
+        if use_gzip:
+            body = gzip.compress(body, compresslevel=1)
+        self.send_body(body, code, content_type, use_gzip)
+
+    def send_body(self, body, code, content_type, use_gzip, tag=None):
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        if use_gzip:
+            self.send_header("Content-Encoding", "gzip")
+        if tag:
+            self.send_header("ETag", tag)
+            self.send_header("Vary", "Accept-Encoding")
+        self.send_header("Cache-Control", "private, no-cache" if tag else "no-store")
         self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
@@ -797,7 +1114,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_api(self):
         host = self.headers.get("Host", "")
-        origin = f"http://{host}"
+        scheme = "https" if isinstance(self.connection, ssl.SSLSocket) else "http"
+        origin = f"{scheme}://{host}"
         if (
             self.headers.get_all("Host") != [host]
             or not self.allowed_host(host)
@@ -806,6 +1124,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403, "来源不匹配")
         path, _, query = self.path.partition("?")
         try:
+            if self.command == "GET" and path in PUBLIC_ASSETS:
+                return self.asset(path[1:], PUBLIC_ASSETS[path])
             return self.dispatch(path, query)
         except (ValueError, TypeError, RecursionError) as exc:
             self.send_error(400, str(exc))
@@ -819,11 +1139,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.command == "POST":
             return self.post(review, path)
         if path == "/":
-            return self.respond((ASSETS / "index.html").read_bytes(), content_type="text/html; charset=utf-8")
-        if path == "/review-tools.js":
-            return self.respond(
-                (ASSETS / "review-tools.js").read_bytes(), content_type="text/javascript; charset=utf-8"
-            )
+            return self.asset("index.html")
         if path == "/api/state":
             refresh = parse_qs(query).get("refresh") == ["1"]
             with review.head_lock, review.state(refresh=refresh, include_stats=True) as state:

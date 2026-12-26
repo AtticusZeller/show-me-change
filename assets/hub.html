@@ -1,46 +1,54 @@
 <!doctype html>
 <html lang="zh-CN">
-  <meta charset="utf-8" /><title>审阅中心 · Show Me Change</title
-  ><meta name="viewport" content="width=device-width,initial-scale=1" /><link rel="icon" href="data:," /><style>
+  <meta charset="utf-8" /><title>Show Me Change</title
+  ><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" /><link
+    rel="icon"
+    href="/icon.svg"
+  /><link rel="manifest" href="/manifest.webmanifest" /><link
+    rel="apple-touch-icon"
+    href="/apple-touch-icon.png"
+  /><meta name="theme-color" content="#ffffff" /><meta name="mobile-web-app-capable" content="yes" /><meta
+    name="apple-mobile-web-app-capable"
+    content="yes"
+  /><meta name="apple-mobile-web-app-title" content="Show Me Change" /><meta
+    name="apple-mobile-web-app-status-bar-style"
+    content="default"
+  />
+  <script defer src="/install.js"></script>
+  <style>
+    :root {
+      --bg: #fff;
+      --surface: #f5f6f8;
+      --hover: #f6f7f9;
+      --line: #e9ebf0;
+      --line-soft: #f0f1f5;
+      --ink: #191b22;
+      --muted: #666b78;
+      --faint: #989da9;
+      --accent: #5752c7;
+      --open: #16794a;
+      --merged: #7848b8;
+      --closed: #b5453d;
+      --warn-bg: #fdf6e9;
+      --warn-line: #f1dfb8;
+      --warn-ink: #8f5314;
+    }
     * {
       box-sizing: border-box;
     }
     body {
       margin: 0;
-      color: #22252e;
+      background: var(--bg);
+      color: var(--ink);
       font:
-        14px/1.6 system-ui,
+        14px/1.5 -apple-system,
+        BlinkMacSystemFont,
+        'Inter',
+        'PingFang SC',
         'Noto Sans CJK SC',
+        system-ui,
         sans-serif;
       -webkit-font-smoothing: antialiased;
-    }
-    header,
-    .row,
-    nav,
-    section,
-    .heading {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-    }
-    header {
-      height: 54px;
-      padding: 0 3vw;
-      border-bottom: 1px solid #e7e8ed;
-    }
-    header b {
-      font-weight: 650;
-      letter-spacing: -0.4px;
-      display: flex;
-      align-items: center;
-      gap: 10px;
-    }
-    header svg {
-      width: 24px;
-      height: 24px;
-    }
-    .push {
-      margin-left: auto;
     }
     button,
     a,
@@ -53,309 +61,647 @@
     a,
     select {
       cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+    }
+    a {
+      text-decoration: none;
     }
     button,
     select,
     input {
       border: 0;
       background: none;
-      border-radius: 6px;
-      padding: 6px 9px;
+      border-radius: 7px;
+      padding: 6px 10px;
       font-size: 13px;
       min-width: 0;
-    }
-    button:hover,
-    a:hover,
-    select:hover {
-      background: #f4f4f7;
-    }
-    a {
-      text-decoration: none;
     }
     button:disabled {
-      color: #848795;
+      color: var(--faint);
       cursor: progress;
     }
-    main {
-      width: min(1120px, 94vw);
-      margin: 34px auto 80px;
-    }
-    h1 {
-      font-size: 23px;
-      line-height: 1.45;
-      letter-spacing: -0.6px;
-      margin: 0;
-      font-weight: 620;
-    }
-    section {
-      margin: 20px 0 6px;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    select,
-    input {
-      background: #f5f5f8;
-    }
-    input {
-      width: 240px;
-    }
-    nav {
-      gap: 18px;
-      flex-wrap: wrap;
-    }
-    nav button {
-      border-radius: 0;
-      padding: 8px 1px;
-      border-bottom: 2px solid transparent;
-      color: #606572;
-    }
-    nav button[aria-pressed='true'] {
-      border-color: #282933;
-      color: #20212b;
-      font-weight: 600;
-    }
-    small,
-    time,
-    #status {
-      font-size: 12px;
-      color: #636876;
-      font-weight: 400;
-    }
-    nav small {
-      margin-left: 5px;
-      font-variant-numeric: tabular-nums;
-    }
-    .row {
-      gap: 16px;
-      min-height: 66px;
-      border-bottom: 1px solid #efeff3;
-      padding: 9px 8px;
-    }
-    .row:hover {
-      background: #f8f8fb;
-    }
-    .row a:hover {
-      background: none;
-      color: #5150a5;
-    }
-    .detail {
-      flex: 1;
-      min-width: 0;
-      overflow-wrap: anywhere;
-    }
-    .detail strong {
-      font-weight: 520;
-    }
-    .meta {
-      display: flex;
-      align-items: center;
-      gap: 9px;
-      flex-wrap: wrap;
-      color: #656978;
-      font-size: 12px;
-    }
-    .count {
-      font:
-        12px/1.6 ui-monospace,
-        monospace;
-      white-space: nowrap;
-    }
-    .count i {
-      color: #117246;
-      font-style: normal;
-    }
-    .count span {
-      color: #af383c;
-      margin-left: 7px;
-    }
-    .open {
-      color: #187344;
-    }
-    .closed {
-      color: #a24439;
-    }
-    .merged {
-      color: #8050ba;
-    }
-    .draft,
-    .local {
-      color: #656978;
-    }
-    .row > svg {
-      width: 18px;
-      flex: none;
-    }
-    .github {
-      color: #626777;
-      font-size: 16px;
-      padding: 4px;
-    }
-    #list {
-      border-top: 1px solid #e1e2e8;
-    }
-    #status {
-      font-variant-numeric: tabular-nums;
-    }
-    .empty {
-      padding: 55px 0;
-      color: #616774;
-      text-align: center;
-    }
-    #issue {
-      color: #93511a;
-      font-size: 13px;
-    }
-    #repo {
-      max-width: 270px;
-    }
-    #sync {
-      border: 1px solid #e2e3e8;
-    }
-    #more {
-      display: block;
-      margin: 18px auto;
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
     }
     [hidden] {
       display: none !important;
     }
-    :focus-visible {
-      outline: 2px solid #605bc0;
-      outline-offset: 1px;
+    header {
+      height: 48px;
+      padding: 0 24px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 620;
+      font-size: 14px;
+      letter-spacing: -0.3px;
+      white-space: nowrap;
+      border-radius: 6px;
+      padding: 4px 2px;
+    }
+    .brand svg {
+      width: 22px;
+      height: 22px;
+      flex: none;
+    }
+    #status {
+      font-size: 12px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      min-width: 0;
+    }
+    .actions {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: none;
+    }
+    .btn {
+      border: 1px solid var(--line);
+      background: var(--bg);
+      padding: 5px 10px;
+      font-size: 12.5px;
+      line-height: 1.3;
+      white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) {
+      background: var(--hover);
+      border-color: #dcdde4;
+    }
+    .pill-warn {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-line);
+      color: var(--warn-ink);
+      padding: 4px 9px;
+      font-size: 12px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .pill-warn:hover {
+      background: #faeccc;
+    }
+    main {
+      width: min(1040px, 100%);
+      margin: 0 auto 72px;
+      padding: 0 24px;
+    }
+    #installHelp,
+    #issue {
+      margin: 10px 0 0;
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+    #installHelp {
+      background: var(--surface);
+      color: var(--muted);
+    }
+    #issue {
+      background: var(--warn-bg);
+      border: 1px solid var(--warn-line);
+      color: var(--warn-ink);
+    }
+    .fail-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 6px;
+      font-weight: 550;
+    }
+    .fail-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .fail-chip {
+      background: rgba(255, 255, 255, 0.78);
+      border: 1px solid var(--warn-line);
+      color: var(--warn-ink);
+      font-size: 12px;
+      padding: 3px 8px;
+      border-radius: 6px;
+    }
+    .fail-chip:hover {
+      background: #fff;
+    }
+    .bar {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(8px);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 0 0;
+      border-bottom: 1px solid var(--line);
+    }
+    nav {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex: none;
+    }
+    nav button {
+      border-radius: 0;
+      padding: 7px 1px 9px;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -1px;
+      color: var(--muted);
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    nav button:hover {
+      color: var(--ink);
+    }
+    nav button[aria-pressed='true'] {
+      border-bottom-color: var(--ink);
+      color: var(--ink);
+      font-weight: 600;
+    }
+    nav small {
+      margin-left: 5px;
+      font-size: 11.5px;
+      font-weight: 450;
+      font-variant-numeric: tabular-nums;
+      color: var(--muted);
+    }
+    nav small.zero {
+      color: var(--faint);
+    }
+    .controls {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding-bottom: 8px;
+      min-width: 0;
+    }
+    select,
+    input[type='search'] {
+      background: var(--surface);
+      border: 1px solid transparent;
+      height: 32px;
+      padding: 0 9px;
+      font-size: 13px;
+    }
+    select:hover,
+    input[type='search']:hover {
+      background: #eef0f4;
+    }
+    select:focus,
+    input[type='search']:focus {
+      background: var(--bg);
+      border-color: #cfd3df;
+      outline: none;
+    }
+    #repo {
+      max-width: 220px;
+      text-overflow: ellipsis;
+    }
+    #q {
+      width: 210px;
+    }
+    #clear {
+      padding: 0 9px;
+      height: 32px;
+      font-size: 12px;
+      color: var(--muted);
+      border: 1px solid var(--line);
+      white-space: nowrap;
+    }
+    #clear:hover {
+      background: var(--hover);
+      color: var(--ink);
+    }
+    #list {
+      margin-top: 2px;
+    }
+    .row {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 10px;
+      min-height: 54px;
+      border-bottom: 1px solid var(--line-soft);
+      border-radius: 6px;
+      transition: background 80ms ease;
+    }
+    .row:hover,
+    .row:focus-within {
+      background: var(--hover);
+    }
+    .row > svg {
+      width: 16px;
+      height: 16px;
+      flex: none;
+    }
+    .open {
+      color: var(--open);
+    }
+    .merged {
+      color: var(--merged);
+    }
+    .closed {
+      color: var(--closed);
+    }
+    .draft,
+    .local {
+      color: var(--faint);
+    }
+    .detail {
+      flex: 1;
+      min-width: 0;
+    }
+    .detail > a {
+      display: inline;
+      color: var(--ink);
+      outline: none;
+    }
+    .detail > a::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+    }
+    .row:focus-within {
+      box-shadow: inset 2px 0 0 var(--accent);
+    }
+    .detail strong {
+      font-weight: 520;
+      font-size: 14px;
+      line-height: 1.4;
+      overflow-wrap: anywhere;
+    }
+    .row.is-draft .detail strong {
+      color: #555a68;
+      font-weight: 470;
+    }
+    .meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 2px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.4;
+      font-variant-numeric: tabular-nums;
+    }
+    .tag {
+      font-size: 11px;
+      padding: 0 5px;
+      border-radius: 4px;
+      background: var(--surface);
+      color: var(--muted);
+      line-height: 1.6;
+    }
+    .tag.notes {
+      background: #eef0ff;
+      color: var(--accent);
+      font-weight: 520;
+    }
+    .tag.stale {
+      background: var(--warn-bg);
+      color: var(--warn-ink);
+    }
+    .metrics {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex: none;
+      margin-left: auto;
+    }
+    .count {
+      font:
+        12px/1.4 ui-monospace,
+        SFMono-Regular,
+        Menlo,
+        monospace;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .count i {
+      color: var(--open);
+      font-style: normal;
+    }
+    .count span {
+      color: var(--closed);
+      margin-left: 5px;
+    }
+    .row time {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+      min-width: 52px;
+      text-align: right;
+    }
+    .github {
+      position: relative;
+      z-index: 1;
+      color: var(--faint);
+      font-size: 14px;
+      width: 26px;
+      height: 26px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 6px;
+    }
+    .github:hover {
+      background: #e9ebf2;
+      color: var(--ink);
+    }
+    .empty {
+      padding: 52px 16px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 13.5px;
+    }
+    .empty p {
+      margin: 0 0 12px;
+    }
+    .empty-actions {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    #more {
+      display: block;
+      margin: 18px auto 0;
+      padding: 7px 16px;
+    }
+    .mobile-status {
+      display: none;
     }
     @media (max-width: 780px) {
-      main {
-        width: 100%;
-        padding: 0 14px;
-        margin: 20px auto;
-      }
       header {
+        height: 46px;
         padding: 0 14px;
-        gap: 6px;
+        gap: 8px;
       }
-      .heading {
-        align-items: flex-start;
+      header #status {
+        display: none;
+      }
+      .mobile-status {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 0 0;
+        font-size: 12px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      main {
+        padding: 0 14px;
+        margin-bottom: 56px;
+      }
+      .bar {
         flex-direction: column;
-        gap: 4px;
-      }
-      .heading .push {
-        margin: 0;
-      }
-      section {
-        margin-top: 10px;
+        align-items: stretch;
+        gap: 8px;
+        padding: 6px 0 10px;
       }
       nav {
         width: 100%;
-        gap: 10px;
+        gap: 0;
         justify-content: space-between;
+        border-bottom: 1px solid var(--line-soft);
       }
       nav button {
-        padding: 9px 1px;
+        min-height: 40px;
+        padding: 8px 2px;
+        font-size: 13.5px;
       }
       nav small {
         margin-left: 3px;
       }
-      input,
-      select {
-        min-height: 40px;
+      .controls {
+        margin-left: 0;
+        padding-bottom: 0;
+        width: 100%;
+        gap: 6px;
+      }
+      select,
+      input[type='search'] {
+        height: 38px;
         font-size: 16px;
         min-width: 0;
-        flex: 1;
+      }
+      #repo {
+        flex: 1.65;
+        max-width: none;
         width: 0;
       }
+      #q {
+        flex: 0.85;
+        width: 0;
+      }
+      #clear {
+        height: 38px;
+        padding: 0 8px;
+        flex: none;
+      }
       .row {
-        gap: 6px;
         display: grid;
-        grid-template-columns: 20px 1fr auto;
+        grid-template-columns: 18px 1fr;
         align-items: start;
-        padding: 12px 0;
+        gap: 4px 10px;
+        padding: 11px 2px;
+        min-height: 0;
+        border-radius: 0;
       }
       .row > svg {
         margin-top: 3px;
       }
       .detail {
-        grid-column: 2/4;
-      }
-      .row .meta {
-        gap: 4px 8px;
-      }
-      .count {
         grid-column: 2;
       }
+      .detail strong {
+        font-size: 14.5px;
+      }
+      .meta {
+        gap: 3px 7px;
+      }
+      .metrics {
+        grid-column: 2;
+        margin-left: 0;
+        margin-top: 2px;
+        width: 100%;
+        justify-content: space-between;
+      }
       .row time {
-        grid-column: 3;
-        font-size: 11px;
+        min-width: 0;
+        font-size: 11.5px;
       }
-      .row .github {
+      .github {
         display: none;
-      }
-      #list {
-        margin-top: 12px;
-      }
-      .meta .mobile-link {
-        display: inline;
-      }
-      h1 {
-        font-size: 21px;
       }
     }
-    @media (min-width: 781px) {
-      .mobile-link {
-        display: none;
+    body {
+      padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    @media (max-width: 780px) {
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 6;
+        background: var(--bg);
+        height: calc(48px + env(safe-area-inset-top));
+        padding-top: env(safe-area-inset-top);
+      }
+      header .btn {
+        min-height: 38px;
+      }
+      .bar {
+        top: calc(48px + env(safe-area-inset-top));
+      }
+      .mobile-status {
+        padding-top: 4px;
+        min-height: 32px;
+      }
+      .mobile-status > span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .mobile-status .pill-warn {
+        flex: none;
+        min-height: 32px;
       }
     }
   </style>
   <body>
     <header>
-      <b
+      <a class="brand" href="/" title="返回全部仓库"
         ><svg viewBox="0 0 24 24" aria-hidden="true">
-          <rect width="24" height="24" rx="7" fill="#282935" />
+          <rect width="24" height="24" rx="7" fill="#1f212a" />
           <path
             d="M5 7h14M5 12h9M5 17h6M17 13v6m-3-3h6"
             stroke="#fff"
             stroke-width="1.6"
             stroke-linecap="round"
           /></svg
-        >Show Me Change</b
-      ><button class="push" id="sync">同步 GitHub</button>
+        >Show Me Change</a
+      >
+      <span role="status" id="status">正在读取…</span>
+      <div class="actions">
+        <button type="button" id="failBtn" class="pill-warn" hidden aria-expanded="false"></button>
+        <button type="button" id="install" class="btn" hidden>安装</button>
+        <button type="button" id="sync" class="btn" aria-label="同步 GitHub">同步</button>
+      </div>
     </header>
     <main>
-      <div class="heading">
-        <h1>审阅中心</h1>
-        <span class="push" role="status" id="status">正在读取仓库…</span>
-      </div>
-      <p id="issue" role="alert" hidden></p>
-      <section>
+      <p id="installHelp" role="status" hidden></p>
+      <div class="mobile-status"><span id="mobileStatus"></span></div>
+      <div id="issue" role="alert" hidden></div>
+      <section class="bar">
         <nav aria-label="PR 状态"></nav>
-        <select class="push" aria-label="仓库" id="repo"></select
-        ><input type="search" placeholder="搜索标题、编号或作者" aria-label="搜索" id="q" />
+        <div class="controls">
+          <select aria-label="仓库" id="repo"></select>
+          <input type="search" placeholder="搜索…" aria-label="搜索" id="q" autocomplete="off" />
+          <button type="button" id="clear" hidden>清除</button>
+        </div>
       </section>
       <div id="list"></div>
-      <button id="more" hidden>显示更多</button>
+      <button type="button" id="more" class="btn" hidden>显示更多</button>
     </main>
     <script type="module">
-      const $ = (s) => document.querySelector(s),
-        esc = (value) =>
-          String(value ?? '').replace(
-            /[&<>"']/g,
-            (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
-          )
-      const params = new URLSearchParams(location.search)
+      const $ = (s) => document.querySelector(s)
+      const esc = (value) =>
+        String(value ?? '').replace(
+          /[&<>"']/g,
+          (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+        )
+      const compact = matchMedia('(max-width:780px)')
+      function placeFailures() {
+        if (compact.matches) $('.mobile-status').append($('#failBtn'))
+        else $('.actions').prepend($('#failBtn'))
+      }
+      compact.addEventListener('change', placeFailures)
+      placeFailures()
       const labels = { OPEN: '进行中', MERGED: '已合并', CLOSED: '已关闭', LOCAL: '本地' }
-      let current = Object.hasOwn(labels, params.get('state')) ? params.get('state') : 'OPEN',
-        data,
-        all = [],
-        limit = 60,
-        timer,
-        seq = 0
-      $('#q').value = params.get('q') || ''
-      const dt = (t) =>
-        new Date(t).toLocaleString('zh-CN', {
-          month: 'numeric',
-          day: 'numeric',
+      const initParams = new URLSearchParams(location.search)
+      let current = Object.hasOwn(labels, initParams.get('state')) ? initParams.get('state') : 'OPEN'
+      let pendingRepo = initParams.get('repo') || ''
+      let data
+      let all = []
+      let repoMap = new Map()
+      let shortNames = new Map()
+      let limit = 60
+      let timer
+      let seq = 0
+      let failOpen = false
+      let fatalError = ''
+      let unknownRepoNotice = ''
+      let lastNavSig = ''
+      let lastListSig = ''
+      let scrollRestored = false
+      let firstVisit = !location.search
+      $('#q').value = initParams.get('q') || ''
+
+      const fullDt = (ms) =>
+        new Date(ms).toLocaleString('zh-CN', {
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
           hour: '2-digit',
           minute: '2-digit',
           hour12: false,
         })
+
+      const relTime = (input) => {
+        const ms = typeof input === 'number' ? input : Date.parse(input)
+        if (!Number.isFinite(ms)) return ''
+        const diff = Math.max(0, Math.floor((Date.now() - ms) / 1000))
+        if (diff < 60) return '刚刚'
+        if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`
+        if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`
+        if (diff < 7 * 86400) return `${Math.floor(diff / 86400)} 天前`
+        const d = new Date(ms)
+        const sameYear = d.getFullYear() === new Date().getFullYear()
+        return sameYear
+          ? `${d.getMonth() + 1}/${d.getDate()}`
+          : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
+      }
+
+      const scrollKey = () => 'smc/hub/scroll:' + location.search
+      const saveScroll = () => {
+        try {
+          sessionStorage.setItem(scrollKey(), String(Math.round(window.scrollY)))
+        } catch {}
+      }
+
+      function computeShortNames(repos) {
+        const slugCount = new Map()
+        for (const r of repos) {
+          const slug = r.name.includes('/') ? r.name.split('/').slice(1).join('/') : r.name
+          slugCount.set(slug, (slugCount.get(slug) || 0) + 1)
+        }
+        const map = new Map()
+        for (const r of repos) {
+          const slug = r.name.includes('/') ? r.name.split('/').slice(1).join('/') : r.name
+          map.set(r.name, slugCount.get(slug) > 1 ? slug + ' · ' + r.name.split('/')[0] : slug)
+        }
+        return map
+      }
+
       function icon(p) {
         let path = 'M6 9v9m0-15a3 3 0 1 1 0 6 3 3 0 1 1 0-6m0 15a2 2 0 1 1 0 4 2 2 0 1 1 0-4'
         path +=
@@ -365,106 +711,352 @@
               ? 'M13 5l7 7m0-7-7 7'
               : p.state === 'LOCAL'
                 ? 'M12 6h8M12 11h8M12 16h6'
-                : 'M12 6h3q4 0 4 4v7m-7-11 3-3m-3 3 3 3m4 8a2 2 0 1 1 0 4 2 2 0 1 1 0-4'
+                : 'M12 6h3q4 0 4 4v7m-7-11 3-3m-3 3 3 3m4 8a2 2 0 1 1 0 4 2 2 0 1 1-4 0'
         return `<svg role="img" aria-label="${labels[p.state]}" class="${p.isDraft ? 'draft' : p.state.toLowerCase()}" viewBox="0 0 24 24"><path d="${path}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`
       }
-      function draw() {
-        if (!data) return
-        const repo = $('#repo').value,
-          q = $('#q').value.trim().toLowerCase()
+
+      function syncUrl(push = false) {
+        const repo = $('#repo').value
+        const q = $('#q').value.trim()
         const url = new URL(location.href)
-        for (const [k, v] of Object.entries({ state: current, repo, q }))
+        for (const [k, v] of Object.entries({
+          state: current === 'OPEN' && !repo && !q ? '' : current,
+          repo,
+          q,
+        }))
           v ? url.searchParams.set(k, v) : url.searchParams.delete(k)
-        history.replaceState(null, '', url)
-        const filtered = all.filter(
-          (p) =>
-            (!repo || p.repo === repo) &&
-            [p.repo, p.title, p.author, '#' + p.number, p.key].join(' ').toLowerCase().includes(q),
-        )
-        $('nav').innerHTML = Object.entries(labels)
+        if (url.href !== location.href) {
+          history[push ? 'pushState' : 'replaceState'](null, '', url)
+        }
+      }
+
+      function updateStatusAndAlerts() {
+        if (!data) return
+        const repos = data.repositories
+        const selectedName = $('#repo').value
+        const selected = selectedName ? repoMap.get(selectedName) : null
+        const failed = repos.filter((r) => r.failed)
+        let text = ''
+        if (selected) {
+          const short = shortNames.get(selected.name) || selected.name
+          if (data.syncing) text = `${short} · 正在同步…`
+          else if (selected.failed && selected.updated)
+            text = `${short} · 同步失败 · 缓存于 ${relTime(selected.updated * 1000)}`
+          else if (selected.failed) text = `${short} · 尚未同步成功`
+          else if (selected.updated) text = `${short} · ${relTime(selected.updated * 1000)}同步`
+          else text = `${short} · 暂无同步记录`
+        } else if (data.syncing) {
+          text = `${repos.length} 个仓库 · 正在同步…`
+        } else if (failed.length) {
+          const okCount = repos.filter((r) => !r.failed && r.updated).length
+          const oldestFailed = failed.reduce(
+            (m, r) => (r.updated ? (m ? Math.min(m, r.updated) : r.updated) : m),
+            0,
+          )
+          if (okCount)
+            text =
+              `${okCount}/${repos.length} 仓库已同步` +
+              (oldestFailed ? ` · 缓存于 ${relTime(oldestFailed * 1000)}` : '')
+          else if (oldestFailed) text = `${repos.length} 个仓库未同步 · 缓存于 ${relTime(oldestFailed * 1000)}`
+          else text = `${repos.length} 个仓库尚未同步成功`
+        } else {
+          const synced = repos.filter((r) => r.updated)
+          const last = synced.length ? Math.max(...synced.map((r) => r.updated)) : 0
+          text = `${repos.length} 个仓库 · ` + (last ? `${relTime(last * 1000)}同步` : '尚未同步')
+        }
+        $('#status').textContent = text
+        $('#mobileStatus').textContent = text
+        const failBtn = $('#failBtn')
+        if (failed.length) {
+          failBtn.hidden = false
+          failBtn.textContent = `${failed.length} 个未同步`
+          failBtn.setAttribute('aria-expanded', String(failOpen))
+        } else {
+          failBtn.hidden = true
+          failOpen = false
+        }
+
+        const issue = $('#issue')
+        if (fatalError) {
+          issue.hidden = false
+          issue.innerHTML = `<div class="fail-head"><span>${esc(fatalError)}</span><button type="button" class="fail-chip" data-action="retry">重试</button></div>`
+        } else if (failOpen && failed.length) {
+          issue.hidden = false
+          issue.innerHTML =
+            `<div class="fail-head"><span>以下仓库上次同步失败，已有缓存会保留</span><button type="button" class="fail-chip" data-action="sync">重试同步</button></div>` +
+            `<div class="fail-list">${failed
+              .map((r) => {
+                const age = r.updated ? `缓存于 ${relTime(r.updated * 1000)}` : '无本地缓存'
+                return `<button type="button" class="fail-chip" data-pick-repo="${esc(r.name)}">${esc(shortNames.get(r.name) || r.name)} · ${esc(age)}</button>`
+              })
+              .join('')}</div>`
+        } else if (unknownRepoNotice) {
+          issue.hidden = false
+          issue.innerHTML = `<div class="fail-head"><span>${esc(unknownRepoNotice)}</span><button type="button" class="fail-chip" data-action="dismiss">知道了</button></div>`
+        } else {
+          issue.hidden = true
+          issue.textContent = ''
+        }
+      }
+
+      function populateRepos(repos) {
+        const sel = $('#repo')
+        const prev = sel.options.length ? sel.value : pendingRepo
+        const optSig = repos.map((r) => `${r.name}:${r.failed ? 1 : 0}`).join('|')
+        if (sel.dataset.sig === optSig) return
+        sel.dataset.sig = optSig
+        sel.innerHTML = ''
+        sel.add(new Option('全部仓库', ''))
+        for (const r of repos) {
+          const short = shortNames.get(r.name) || r.name
+          const label = r.failed ? `⚠ ${short}` : short
+          sel.add(new Option(label, r.name))
+        }
+        if (prev && repos.some((r) => r.name === prev)) {
+          sel.value = prev
+          unknownRepoNotice = ''
+        } else if (prev) {
+          sel.value = ''
+          unknownRepoNotice = `未找到仓库 ${prev}，已展示全部仓库。`
+        }
+        pendingRepo = ''
+      }
+
+      function matchesQuery(p, tokens) {
+        if (!tokens.length) return true
+        const hay = p._hay
+        for (const t of tokens) {
+          if (!hay.includes(t)) return false
+        }
+        return true
+      }
+
+      function captureFocus() {
+        const el = document.activeElement
+        if (!el) return null
+        if (el.closest('nav') && el.dataset.key) return { kind: 'nav', key: el.dataset.key }
+        if (el.closest('#list') && el.tagName === 'A') return { kind: 'link', href: el.getAttribute('href') }
+        return null
+      }
+
+      function restoreFocus(saved) {
+        if (!saved) return
+        if (saved.kind === 'nav') {
+          const btn = $(`nav button[data-key="${CSS.escape(saved.key)}"]`)
+          if (btn) btn.focus({ preventScroll: true })
+        } else if (saved.kind === 'link') {
+          const a = $(`#list a[href="${CSS.escape(saved.href)}"]`)
+          if (a) a.focus({ preventScroll: true })
+        }
+      }
+
+      function draw(push = false) {
+        if (!data) return
+        const repo = $('#repo').value
+        const rawQ = $('#q').value.trim()
+        const tokens = rawQ ? rawQ.toLowerCase().split(/\s+/).filter(Boolean) : []
+        syncUrl(push)
+        updateStatusAndAlerts()
+        $('#clear').hidden = !repo && !rawQ
+
+        const filtered = all.filter((p) => (!repo || p.repo === repo) && matchesQuery(p, tokens))
+        const counts = {}
+        for (const key of Object.keys(labels)) counts[key] = 0
+        for (const p of filtered) if (Object.hasOwn(counts, p.state)) counts[p.state]++
+
+        const savedFocus = captureFocus()
+
+        const navSig = Object.entries(counts)
+          .map(([k, n]) => `${k}:${n}:${current === k ? 1 : 0}`)
+          .join('|')
+        if (navSig !== lastNavSig) {
+          lastNavSig = navSig
+          $('nav').innerHTML = Object.entries(labels)
+            .map(
+              ([key, label]) =>
+                `<button type="button" data-key="${key}" aria-pressed="${current === key}">${label}<small class="${counts[key] ? '' : 'zero'}">${counts[key]}</small></button>`,
+            )
+            .join('')
+        }
+
+        const rows = filtered.filter((p) => p.state === current)
+        const remaining = rows.length - limit
+        $('#more').hidden = remaining <= 0
+        if (remaining > 0) $('#more').textContent = `显示更多（还有 ${remaining} 条）`
+
+        const selectedRepo = repo ? repoMap.get(repo) : null
+        const slice = rows.slice(0, limit)
+        const listSig =
+          `${current}|${repo}|${rawQ}|${data.syncing ? 1 : 0}|${selectedRepo?.failed ? 1 : 0}|${rows.length}|` +
+          slice
+            .map((p) => {
+              const ri = repoMap.get(p.repo)
+              return `${p.repo}/${p.key || p.number}:${p.title}:${p.updatedAt || ''}:${p.isDraft ? 1 : 0}:${p.topics || 0}:${p.notes || 0}:${ri?.failed ? ri.updated || 1 : 0}`
+            })
+            .join('\n')
+
+        if (listSig !== lastListSig) {
+          lastListSig = listSig
+          if (slice.length) {
+            $('#list').innerHTML = slice
+              .map((p) => {
+                const local = p.state === 'LOCAL'
+                const ref = local ? 'local/' + p.key : 'pr/' + p.number
+                const gh = `https://github.com/${p.repo}/pull/${p.number}`
+                const repoLabel = repo ? '' : shortNames.get(p.repo) || p.repo
+                const repoInfo = repoMap.get(p.repo)
+                const staleTag =
+                  !local && repoInfo?.failed
+                    ? `<span class="tag stale" title="${repoInfo.updated ? `上次成功同步：${esc(fullDt(repoInfo.updated * 1000))}` : '尚未同步成功'}">${repoInfo.updated ? `缓存 · ${esc(relTime(repoInfo.updated * 1000))}` : '缓存'}</span>`
+                    : ''
+                const metaParts = [
+                  repoLabel ? `<span>${esc(repoLabel)}</span>` : '',
+                  `<span>${esc(local ? p.key : `#${p.number}`)}</span>`,
+                  p.isDraft ? `<span class="tag">草稿</span>` : '',
+                  staleTag,
+                  p.author ? `<span>${esc(p.author)}</span>` : '',
+                  p.topics ? `<span class="tag">${p.topics} 个主题</span>` : '',
+                  p.notes ? `<span class="tag notes">${p.notes} 条批注</span>` : '',
+                ]
+                  .filter(Boolean)
+                  .join('')
+                const right = local
+                  ? ''
+                  : `<div class="metrics"><div class="count"><i>+${p.additions}</i><span>−${p.deletions}</span></div><time datetime="${esc(p.updatedAt)}" title="${esc(fullDt(Date.parse(p.updatedAt)))}">${esc(relTime(p.updatedAt))}</time><a href="${gh}" target="_blank" rel="noreferrer" class="github" aria-label="在 GitHub 打开 #${p.number}" tabindex="-1">↗</a></div>`
+                return `<div class="row${p.isDraft ? ' is-draft' : ''}">${icon(p)}<div class="detail"><a href="/r/${p.repo}/${ref}/"><strong>${esc(p.title)}</strong></a><div class="meta">${metaParts}</div></div>${right}</div>`
+              })
+              .join('')
+          } else {
+            $('#list').innerHTML = renderEmpty(selectedRepo, rawQ, counts)
+          }
+          restoreFocus(savedFocus)
+        }
+
+        if (!scrollRestored && slice.length) {
+          scrollRestored = true
+          try {
+            const savedY = Number(sessionStorage.getItem(scrollKey()) || '0')
+            if (savedY > 0) requestAnimationFrame(() => window.scrollTo(0, savedY))
+          } catch {}
+        }
+      }
+
+      function renderEmpty(selectedRepo, rawQ, counts) {
+        if (data.syncing) return `<div class="empty"><p>正在同步仓库…</p></div>`
+        const otherHits = Object.entries(labels).filter(([k]) => k !== current && counts[k] > 0)
+        if (selectedRepo?.failed && !(selectedRepo.prs && selectedRepo.prs.length) && current !== 'LOCAL') {
+          const short = shortNames.get(selectedRepo.name) || selectedRepo.name
+          return `<div class="empty"><p>${esc(short)} 上次同步失败，暂未拉取到 PR</p><div class="empty-actions"><button type="button" class="btn" data-action="sync">重试同步</button><button type="button" class="btn" data-action="reset">查看全部仓库</button></div></div>`
+        }
+        if (rawQ) {
+          const outside =
+            selectedRepo &&
+            all.filter((p) => p.repo !== selectedRepo.name && matchesQuery(p, rawQ.toLowerCase().split(/\s+/)))
+          const otherRepo = outside?.length
+            ? `<button type="button" class="btn" data-action="other-repos" data-state="${outside[0].state}">查看其他仓库（${outside.length}）</button>`
+            : ''
+          const hints = otherHits
+            .map(
+              ([k, label]) =>
+                `<button type="button" class="btn" data-jump-state="${k}">查看${label}（${counts[k]}）</button>`,
+            )
+            .join('')
+          const msg = otherHits.length
+            ? `「${labels[current]}」没有匹配 “${rawQ}” 的记录，但其他状态有结果`
+            : `没有匹配 “${rawQ}” 的记录`
+          return `<div class="empty"><p>${esc(msg)}</p><div class="empty-actions">${hints}${otherRepo}<button type="button" class="btn" data-action="clear-q">清除搜索</button>${selectedRepo && !otherRepo ? '<button type="button" class="btn" data-action="reset">查看全部仓库</button>' : ''}</div></div>`
+        }
+        const hints = otherHits
           .map(
-            ([key, label]) =>
-              `<button data-key="${key}" aria-pressed="${current === key}">${label}<small>${filtered.filter((p) => p.state === key).length}</small></button>`,
+            ([k, label]) =>
+              `<button type="button" class="btn" data-jump-state="${k}">查看${label}（${counts[k]}）</button>`,
           )
           .join('')
-        const rows = filtered.filter((p) => p.state === current)
-        $('#more').hidden = rows.length <= limit
-        $('#list').innerHTML =
-          rows
-            .slice(0, limit)
-            .map((p) => {
-              const local = p.state === 'LOCAL',
-                ref = local ? 'local/' + p.key : 'pr/' + p.number,
-                gh = `https://github.com/${p.repo}/pull/${p.number}`
-              const jump = local
-                ? ''
-                : `<a href="${gh}" target="_blank" rel="noreferrer" class="github" aria-label="在 GitHub 打开 #${p.number}">↗</a>`
-              const info = [
-                p.repo,
-                local ? p.key : `#${p.number}`,
-                p.isDraft ? '草稿' : '',
-                p.author,
-                p.topics ? `${p.topics} 个主题` : '',
-                p.notes ? `${p.notes} 条批注` : '',
-              ]
-                .filter(Boolean)
-                .map((x) => `<span>${esc(x)}</span>`)
-                .join('')
-              return `<div class="row">${icon(p)}<div class="detail"><a href="/r/${p.repo}/${ref}/"><strong>${esc(p.title)}</strong></a><div class="meta">${info}${local ? '' : `<a class="mobile-link" href="${gh}" rel="noreferrer" target="_blank">GitHub ↗</a>`}</div></div>${local ? '' : `<div class="count"><i>+${p.additions}</i><span>−${p.deletions}</span></div><time datetime="${esc(p.updatedAt)}">${dt(p.updatedAt)}</time>${jump}`}</div>`
-            })
-            .join('') ||
-          `<div class="empty">${data.syncing ? '正在同步…' : q ? '没有匹配的记录' : current === 'LOCAL' ? '还没有本地审阅记录' : '这个范围没有' + labels[current] + '的 PR'}</div>`
+        const baseMsg = current === 'LOCAL' ? '还没有本地审阅记录' : `当前范围没有${labels[current]}的 PR`
+        return `<div class="empty"><p>${esc(baseMsg)}</p><div class="empty-actions">${hints}${selectedRepo ? '<button type="button" class="btn" data-action="reset">查看全部仓库</button>' : ''}</div></div>`
       }
-      function report(text) {
-        $('#issue').textContent = text
-        $('#issue').hidden = !text
-      }
+
       async function api(path, post = false) {
-        const response = await fetch(
-          '/api/' + path,
-          post
-            ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }
-            : { cache: 'no-store' },
-        )
-        if (!response.ok) throw Error('同步失败，请稍后再试。')
-        return response.json()
+        const ctrl = new AbortController()
+        const timeoutId = setTimeout(() => ctrl.abort(), 15000)
+        try {
+          const response = await fetch(
+            '/api/' + path,
+            post
+              ? {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: '{}',
+                  signal: ctrl.signal,
+                }
+              : { cache: 'no-store', signal: ctrl.signal },
+          )
+          if (!response.ok) throw Error('请求失败')
+          return await response.json()
+        } finally {
+          clearTimeout(timeoutId)
+        }
       }
+
       async function load(manual = false) {
         clearTimeout(timer)
         const id = ++seq
-        $('#sync').disabled = true
+        if (manual) $('#sync').disabled = true
         try {
           if (manual) await api('sync', true)
           const result = await api('pulls')
           if (id !== seq) return
-          const repos = result.repositories
-          const last = Math.max(...repos.map((r) => r.updated || 0))
-          $('#status').textContent =
-            `${repos.length} 个仓库 · ` +
-            (result.syncing ? '正在同步…' : last ? '上次同步 ' + dt(last * 1000) : '还没有同步记录')
-          const failed = repos.filter((r) => r.failed)
-          report(failed.length ? `${failed.map((r) => r.name).join('、')} 暂未同步，已有记录会保留。` : '')
-          const sel = $('#repo')
-          if (!sel.options.length) {
-            sel.add(new Option('全部仓库', ''))
-            for (const r of repos) sel.add(new Option(r.name, r.name))
-            if (repos.some((r) => r.name === params.get('repo'))) sel.value = params.get('repo')
-          }
+          fatalError = ''
           data = result
+          $('.bar').hidden = false
+          const repos = result.repositories || []
+          repoMap = new Map(repos.map((r) => [r.name, r]))
+          shortNames = computeShortNames(repos)
+          populateRepos(repos)
           all = repos
-            .flatMap((r) => [
-              ...(r.prs || []).map((p) => {
-                const entry = Object.values(r.local).find((v) => v.pr === p.number)
-                return { ...p, repo: r.name, topics: entry?.topics, notes: entry?.notes }
-              }),
-              ...Object.entries(r.local)
-                .filter(([, v]) => !v.pr || !r.prs?.some((p) => p.number === v.pr))
-                .map(([key, v]) => ({ ...v, key, repo: r.name, state: 'LOCAL' })),
-            ])
+            .flatMap((r) => {
+              const short = shortNames.get(r.name) || r.name
+              const localMap = r.local || {}
+              return [
+                ...(r.prs || []).map((p) => {
+                  const entry = Object.values(localMap).find((v) => v.pr === p.number)
+                  const item = { ...p, repo: r.name, topics: entry?.topics, notes: entry?.notes }
+                  item._hay = [r.name, short, item.title, item.author, '#' + item.number]
+                    .join(' ')
+                    .toLowerCase()
+                  return item
+                }),
+                ...Object.entries(localMap)
+                  .filter(([, v]) => !v.pr || !r.prs?.some((p) => p.number === v.pr))
+                  .map(([key, v]) => {
+                    const item = { ...v, key, repo: r.name, state: 'LOCAL' }
+                    item._hay = [r.name, short, item.title, key].join(' ').toLowerCase()
+                    return item
+                  }),
+              ]
+            })
             .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''))
-          draw()
-        } catch {
-          report('连接中断，请重新载入页面。')
+          if (firstVisit && !result.syncing) {
+            firstVisit = false
+            if (!location.search && !all.some((p) => p.state === 'OPEN') && all.length) current = all[0].state
+          }
+          draw(false)
+        } catch (err) {
+          if (id !== seq) return
+          fatalError =
+            err?.name === 'AbortError'
+              ? '请求超时，请检查本地审阅服务状态后重试。'
+              : '无法连接本地审阅服务，请确认服务仍在运行。'
+          if (!data) {
+            $('.bar').hidden = true
+            $('#status').textContent = '连接失败'
+            $('#mobileStatus').textContent = '连接失败'
+            $('#issue').hidden = true
+            $('#list').innerHTML =
+              `<div class="empty"><p>${esc(fatalError)}</p><div class="empty-actions"><button type="button" class="btn" data-action="retry">重试连接</button></div></div>`
+          } else {
+            updateStatusAndAlerts()
+          }
         } finally {
           if (id === seq) {
             $('#sync').disabled = !!data?.syncing
@@ -472,24 +1064,141 @@
           }
         }
       }
+
       $('nav').onclick = (e) => {
-        const b = e.target.closest('button')
-        if (b) {
-          current = b.dataset.key
-          limit = 60
-          draw()
-          $('nav [aria-pressed=true]').focus({ preventScroll: true })
-        }
-      }
-      $('#repo').onchange = $('#q').oninput = () => {
+        const b = e.target.closest('button[data-key]')
+        if (!b || b.dataset.key === current) return
+        firstVisit = false
+        current = b.dataset.key
         limit = 60
-        draw()
+        draw(true)
+        $(`nav button[data-key="${CSS.escape(current)}"]`)?.focus({ preventScroll: true })
+      }
+      $('#repo').onchange = () => {
+        limit = 60
+        unknownRepoNotice = ''
+        draw(true)
+      }
+      $('#q').oninput = () => {
+        limit = 60
+        draw(false)
+      }
+      $('#clear').onclick = () => {
+        $('#repo').value = ''
+        $('#q').value = ''
+        unknownRepoNotice = ''
+        limit = 60
+        draw(true)
       }
       $('#more').onclick = () => {
         limit += 60
-        draw()
+        draw(false)
       }
       $('#sync').onclick = () => load(true)
+      $('#failBtn').onclick = () => {
+        failOpen = !failOpen
+        updateStatusAndAlerts()
+      }
+      $('#issue').onclick = (e) => {
+        const pick = e.target.closest('[data-pick-repo]')
+        if (pick) {
+          $('#repo').value = pick.dataset.pickRepo
+          failOpen = false
+          limit = 60
+          draw(true)
+          return
+        }
+        const act = e.target.closest('[data-action]')?.dataset.action
+        if (act === 'sync') load(true)
+        else if (act === 'retry') load(false)
+        else if (act === 'dismiss') {
+          unknownRepoNotice = ''
+          updateStatusAndAlerts()
+        }
+      }
+      $('#list').onclick = (e) => {
+        if (e.target.closest('.detail > a')) {
+          saveScroll()
+          return
+        }
+        const jump = e.target.closest('[data-jump-state]')
+        if (jump) {
+          current = jump.dataset.jumpState
+          limit = 60
+          draw(true)
+          return
+        }
+        const act = e.target.closest('[data-action]')?.dataset.action
+        if (act === 'sync') load(true)
+        else if (act === 'retry') load(false)
+        else if (act === 'other-repos') {
+          $('#repo').value = ''
+          current = e.target.closest('[data-action]').dataset.state
+          draw(true)
+        } else if (act === 'clear-q') {
+          $('#q').value = ''
+          draw(false)
+          $('#q').focus()
+        } else if (act === 'reset') {
+          $('#repo').value = ''
+          $('#q').value = ''
+          unknownRepoNotice = ''
+          limit = 60
+          draw(true)
+        }
+      }
+      window.addEventListener('pagehide', saveScroll)
+      window.addEventListener('popstate', () => {
+        const p = new URLSearchParams(location.search)
+        current = Object.hasOwn(labels, p.get('state')) ? p.get('state') : 'OPEN'
+        const r = p.get('repo') || ''
+        if ($('#repo').options.length) $('#repo').value = repoMap.has(r) ? r : ''
+        $('#q').value = p.get('q') || ''
+        limit = 60
+        draw(false)
+      })
+      document.addEventListener('keydown', (e) => {
+        const tag = e.target?.tagName
+        const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+        if (e.key === '/' && !inField && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          e.preventDefault()
+          $('#q').focus()
+          $('#q').select()
+          return
+        }
+        if (e.key === 'Enter' && e.target === $('#q') && !e.isComposing && e.keyCode !== 229) {
+          const first = $('#list .row .detail > a')
+          if (first) {
+            e.preventDefault()
+            saveScroll()
+            first.click()
+          }
+          return
+        }
+        if (e.key === 'Escape') {
+          if (e.target === $('#q')) {
+            if ($('#q').value) {
+              $('#q').value = ''
+              draw(false)
+            } else {
+              $('#q').blur()
+            }
+          } else if (failOpen) {
+            failOpen = false
+            updateStatusAndAlerts()
+          }
+          return
+        }
+        if ((e.key === 'j' || e.key === 'k') && !inField && !e.metaKey && !e.ctrlKey && !e.altKey) {
+          const links = [...document.querySelectorAll('#list .row .detail > a')]
+          if (!links.length) return
+          e.preventDefault()
+          const idx = links.indexOf(document.activeElement)
+          const next = e.key === 'j' ? Math.min(links.length - 1, idx + 1) : Math.max(0, idx <= 0 ? 0 : idx - 1)
+          links[next].focus()
+          links[next].closest('.row')?.scrollIntoView({ block: 'nearest' })
+        }
+      })
       document.addEventListener('visibilitychange', () => {
         if (document.hidden) clearTimeout(timer)
         else load()

@@ -1,6 +1,6 @@
 # Show Me Change browser verification
 
-Run from the skill folder with Git, uv and Python 3.10+. The UI bundle is checked in. The panel uses no runtime CDN or JavaScript build step.
+Run from the application root with Git, uv and Python 3.10+. The UI bundle is checked in. The panel uses no runtime CDN or JavaScript build step.
 
 ```bash
 uv run --no-project --with playwright==1.66.1 playwright install chromium
@@ -23,3 +23,5 @@ The runner creates a temporary Git repository for each width, starts the actual 
 ## Offline browser bundle
 
 `assets/review-tools.js` contains the browser exports used here from [Plannotator v0.29.54](https://github.com/backnotprop/plannotator/tree/a89feee6f4041d7ec2cc3b4cd470d71f163b04d0) (MIT, file tree, guide coverage, selection and comment keyboard handling) and jsdiff 8.0.4 (BSD-3-Clause, inline word changes). Both notices are embedded. To rebuild, pass a Plannotator checkout containing that commit to `bash scripts/build-review-tools.sh /path/to/plannotator`. The build uses Bun 1.3.12 and npm, verifies the pinned jsdiff tarball and runs the selected upstream tests. Exercise DOM-dependent behavior in Chromium.
+
+`assets/markdown-it.js` is the MIT-licensed browser ESM build of markdown-it 15.0.3, including the license. Rebuild with `bash scripts/build-markdown.sh` using npm. The script checks SHA-512 before extraction. Restart the server after updating bundled assets.

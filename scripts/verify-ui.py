@@ -38,7 +38,9 @@ def fixture(root):
     git("switch", "-qc", "topic")
     path = "docs/使用说明.md"
     (root / "docs").mkdir()
-    (root / path).write_text("source_" + "x" * 600 + "\n" + "".join(f"第 {i} 行的说明\n" for i in range(120)))
+    (root / path).write_text(
+        "source_" + "x" * 600 + "\n" + "".join(f"- 第 {i} 行的说明\n" for i in range(120))
+    )
     git("add", ".")
     git("commit", "-qm", "补充使用说明")
     first = git("rev-parse", "HEAD")
@@ -130,7 +132,7 @@ def scoped_progress(page, url, cli, git, root, folder):
 
     def open_file():
         page.get_by_role("link", name="按文件").click()
-        page.locator('.tree-node[data-path="orders.py"]').click()
+        choose_file(page, page.locator('.tree-node[data-path="orders.py"]'))
         expect(page.locator(".tree-reader pre")).to_contain_text("tax = 3")
 
     for first, other in [(c, a), (a, c)]:
@@ -179,6 +181,17 @@ def scoped_progress(page, url, cli, git, root, folder):
     assert path not in cli("status")["reviewed"]["files"]
 
 
+def choose_file(page, node):
+    picker = page.locator(".file-picker")
+    if picker.is_visible():
+        picker.tap()
+        expect(picker).to_have_attribute("aria-expanded", "true")
+        node.tap()
+        expect(picker).to_have_attribute("aria-expanded", "false")
+    else:
+        node.click()
+
+
 def review_by_file(page, url, cli, folder):
     page.goto(url)
     topic = page.locator(".intent .batch")
@@ -192,7 +205,7 @@ def review_by_file(page, url, cli, folder):
     guide = tree.filter(has_text="使用说明.md")
     expect(example.locator(".counts")).to_have_text("+2−0")
     expect(guide.locator(".counts")).to_have_text("+121−0")
-    example.click()
+    choose_file(page, example)
     expect(reader).to_contain_text("示例内容")
     expect(reader).not_to_contain_text("diff --git")
     assert not page.locator(".line-no").count()
@@ -206,12 +219,16 @@ def review_by_file(page, url, cli, folder):
         expect(page.locator("#ratio")).to_have_text(f"{len(expected)} / 2")
 
     mark(["example"])
-    guide.click()
+    choose_file(page, guide)
     expect(reader).to_contain_text("第 119 行")
+    expect(reader.locator("li")).to_have_count(120)
     reader.evaluate("el=>el.scrollTo(0,440)")
+    assert reader.evaluate("el=>el.scrollTop") == 440
     page.get_by_role("button", name="差异", exact=True).click()
     expect(page.get_by_label("源码差异")).to_contain_text("第 119 行")
-    page.get_by_role("button", name="改后全文", exact=True).click()
+    page.get_by_role("button", name="原文", exact=True).click()
+    expect(reader.locator(".fline").last).to_contain_text("第 119 行")
+    page.get_by_role("button", name="预览", exact=True).click()
     expect(reader).to_contain_text("第 119 行")
     assert reader.evaluate("el=>el.scrollTop") == 440
     mark(["guide", "example"])
@@ -238,8 +255,11 @@ def review_by_file(page, url, cli, folder):
     expect(topic).to_have_text("1 / 2")
     page.get_by_role("link", name="按文件").click()
     expect(reader).to_contain_text("第 119 行")
+    expect(reviewed).to_have_attribute("aria-pressed", "false")
+    assert set(cli("status")["reviewed"]["files"]) == {"example.txt"}
+    mark(["guide", "example"])
     mark(["example"])
-    example.click()
+    choose_file(page, example)
     mark(["example"])
     assert not cli("status")["reviewed"]["files"]
     page.get_by_role("link", name="功能清单").click()

@@ -434,6 +434,12 @@ print(result)
             assert api(progress, action)['files'].get(file) != third
             api(progress, {'items': {'mixed': tokens['mixed']}})
             assert api(progress, action)['files'][file] == third
+            undo = {'items': {'current': None}, 'expected': {'items': {'current': tokens['current']}}}
+            assert file not in api(progress, undo)['files']
+            assert file not in api('/api/state')['reviewed']['files']
+            api(progress, {'files': {file: third}})
+            api(progress, action)
+            assert api(progress, undo)['files'][file] == third
             assert api('/api/state')['comments'] == narrowed['comments']
         finally:
             process.terminate()

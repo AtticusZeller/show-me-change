@@ -157,6 +157,24 @@ else:sys.exit(1)
                     return page
 
                 desktop = open_page(1440)
+                cdp = desktop.context.new_cdp_session(desktop)
+                manifest = cdp.send("Page.getAppManifest")
+                assert not manifest["errors"], manifest
+                meta = json.loads(manifest["data"])
+                assert meta["start_url"] == meta["scope"] == "/" and meta["display"] == "standalone"
+                for icon in meta["icons"]:
+                    response = desktop.request.get(url + icon["src"])
+                    assert response.ok and response.headers["content-type"] == "image/png"
+                    assert int.from_bytes(response.body()[16:20], "big") == int(icon["sizes"].split("x")[0])
+                desktop.evaluate("""() => {
+                  const event=new Event('beforeinstallprompt',{cancelable:true})
+                  event.prompt=()=>{window.prompts=(window.prompts||0)+1}
+                  event.userChoice=Promise.resolve({outcome:'accepted'})
+                  window.dispatchEvent(event)
+                }""")
+                desktop.locator("#install").click()
+                expect(desktop.locator("#install")).to_be_hidden()
+                assert desktop.evaluate("window.prompts") == 1
                 cmd(
                     root / "alpha",
                     sys.executable,
@@ -171,6 +189,23 @@ else:sys.exit(1)
                 assert response.ok and response.json()["review"] == "pr-13"
                 assert desktop.request.get(url + "/r/demo/alpha/pr/14/api/state").status == 404
                 phone = open_page(390)
+                compact = b.new_page(
+                    viewport={"width": 320, "height": 568},
+                    is_mobile=True,
+                    has_touch=True,
+                    user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Version/17.0 Mobile Safari/604.1",
+                )
+                sample = desktop.request.get(url + "/api/pulls").json()
+                sample["repositories"][0]["failed"] = True
+                compact.route("**/api/pulls", lambda route: route.fulfill(json=sample))
+                compact.goto(url)
+                expect(compact.locator("#failBtn")).to_be_visible()
+                compact.locator("#install").tap()
+                expect(compact.locator("#installHelp")).to_contain_text("添加到主屏幕")
+                expect(compact.locator("#sync")).to_be_in_viewport(ratio=1)
+                assert compact.evaluate("document.documentElement.scrollWidth<=innerWidth")
+                compact.screenshot(path=out / "install-320.png")
+                compact.close()
                 desktop.get_by_label("仓库", exact=True).select_option("demo/alpha")
                 desktop.get_by_role("searchbox").fill("#12")
                 desktop.get_by_text("alpha 示例改动", exact=True).click()
@@ -180,7 +215,7 @@ else:sys.exit(1)
                 phone.get_by_text("alpha 示例改动", exact=True).tap()
                 expect(phone.locator("#ratio")).to_have_text("1 / 1")
                 phone.get_by_role("link", name="按文件").tap()
-                expect(phone.locator("pre")).to_contain_text("alpha 改后的全文")
+                expect(phone.locator(".reader-body.markdown")).to_contain_text("alpha 改后的全文")
                 phone.get_by_role("button", name="差异", exact=True).tap()
                 phone.locator(".line-no").first.tap()
                 phone.locator("#compose textarea").fill("请补一个金额示例。")
@@ -190,18 +225,23 @@ else:sys.exit(1)
                 desktop.locator("#refresh").click()
                 desktop.locator("#inbox").click()
                 expect(desktop.locator(".discussion")).to_contain_text("请补一个金额示例。")
-                desktop.get_by_role("link", name="Show Me Change").click()
+                desktop.get_by_role("link", name="返回审阅中心").click()
+                expect(desktop.locator("#repo")).to_have_value("demo/alpha")
+                expect(desktop.locator("#q")).to_have_value("#12")
+                desktop.locator("#clear").click()
                 beta = desktop.locator(".row").filter(has_text="beta 示例改动")
                 expect(beta).not_to_contain_text("个主题")
                 desktop.locator("nav [data-key=LOCAL]").click()
                 desktop.get_by_text("同名本地记录", exact=True).click()
-                expect(desktop.locator("h1")).to_have_text("同名本地记录")
-                desktop.get_by_role("link", name="Show Me Change").click()
+                expect(desktop.locator(".hero h1")).to_have_text("同名本地记录")
+                desktop.get_by_role("link", name="返回审阅中心").click()
+                expect(desktop.locator("[data-key=LOCAL]")).to_have_attribute("aria-pressed", "true")
+                desktop.locator("[data-key=OPEN]").click()
                 desktop.get_by_text("beta 示例改动", exact=True).click()
-                expect(desktop.locator("h1")).to_have_text("beta 示例改动")
+                expect(desktop.locator(".hero h1")).to_have_text("beta 示例改动")
                 expect(desktop.locator(".tree-node")).to_have_count(1)
                 desktop.get_by_role("link", name="按文件").click()
-                expect(desktop.locator("pre")).to_contain_text("beta 改后的全文")
+                expect(desktop.locator(".reader-body.markdown")).to_contain_text("beta 改后的全文")
                 expect(desktop.locator(".tree-node")).to_have_count(1)
                 expect(desktop.locator("#meta")).to_contain_text("1 个文件")
                 assert (
@@ -209,7 +249,7 @@ else:sys.exit(1)
                     and not cli(root / "beta", "status")["reviewed"]["files"]
                 )
                 assert cli(root / "beta", "status")["title"] == "同名本地记录"
-                desktop.get_by_role("link", name="Show Me Change").click()
+                desktop.get_by_role("link", name="返回审阅中心").click()
                 pr.update(state="MERGED", updatedAt="2026-01-02T00:00:00Z")
                 (repo / "pr.json").write_text(json.dumps(pr))
                 desktop.locator("#sync").click()
