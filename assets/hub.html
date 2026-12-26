@@ -184,7 +184,9 @@
         position: absolute;
         right: 0;
         top: calc(100% + 6px);
-        width: 260px;
+        width: max-content;
+        min-width: 260px;
+        max-width: min(360px, calc(100vw - 24px));
         background: var(--surface);
         border: 1px solid var(--border);
         border-radius: 10px;
@@ -194,8 +196,8 @@
         z-index: 30;
       }
       .popover p { margin: 0 0 8px; color: var(--sub); }
-      .popover ul { margin: 0 0 10px; padding-left: 16px; color: var(--ink); }
-      .popover li { margin: 2px 0; font-family: var(--mono); font-size: 11px; }
+      .popover ul { margin: 0 0 10px; padding-left: 2px; list-style-position: inside; color: var(--ink); }
+      .popover li { margin: 2px 0; font-family: var(--mono); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .popover button {
         width: 100%;
         padding: 6px 10px;
@@ -275,6 +277,7 @@
       .st.draft { background: var(--faint); }
       .st.merged { background: #7c3aed; }
       .st.closed { background: #d1d5db; }
+      .st.archived { background: var(--faint); }
       .title {
         font-size: 14.5px;
         font-weight: 560;
@@ -293,11 +296,21 @@
         font-size: 12px;
         color: var(--sub);
       }
+      .repo-tag,
+      .signal,
+      .signal-archived {
+        display: inline-flex;
+        align-items: center;
+        height: 20px;
+        line-height: 1;
+        box-sizing: border-box;
+        white-space: nowrap;
+      }
       .repo-tag {
-        font: 11.5px/1.3 var(--mono);
+        font: 11.5px/1 var(--mono);
         color: var(--sub);
         background: #f3f4f6;
-        padding: 1px 6px;
+        padding: 0 6px;
         border-radius: 5px;
         cursor: pointer;
       }
@@ -307,7 +320,7 @@
         font-size: 11.5px;
         color: var(--accent);
         background: var(--accent-soft);
-        padding: 1px 6px;
+        padding: 0 6px;
         border-radius: 5px;
         font-weight: 500;
       }
@@ -372,7 +385,13 @@
         .sync-box { margin-left: auto; }
         #list { border-radius: 10px; }
         .row { flex-direction: column; align-items: stretch; gap: 5px; padding: 12px 13px; }
+        .title-line { align-items: flex-start; }
+        .st { margin-top: 7px; flex-shrink: 0; }
         .title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.4; }
+        .repo-tag { position: relative; }
+        .repo-tag::after { content: ''; position: absolute; inset: -4px -4px -5px -4px; }
+        .filter-chip { padding: 2px 4px 2px 10px; }
+        .filter-chip button { width: 28px; height: 28px; font-size: 16px; }
         .right-col { display: none; }
         .m-stat { display: inline-flex; gap: 6px; margin-left: auto; font: 11.5px/1 var(--mono); font-variant-numeric: tabular-nums; }
       }
@@ -420,15 +439,60 @@
       let tab = params.get('state') === 'HISTORY' || params.get('state') === 'MERGED' || params.get('state') === 'CLOSED' ? 'history' : 'open'
       let query = params.get('q') || ''
       let selectedRepo = params.get('repo') || ''
+      const VIEW_STATE_PREFIX = 'smc:hub-view:'
       let limit = 60
       let openData = null
       let historyData = null
       let openEtag = ''
       let historyEtag = ''
+      let renderedTab = ''
+      let pendingScrollY = null
       let syncPollToken = 0
       let hoverTimer = null
       let hoverRow = null
+      const inflightScope = { open: null, history: null }
       const prefetched = new Set()
+
+      function viewStateKey() {
+        return VIEW_STATE_PREFIX + location.pathname + location.search
+      }
+
+      function saveViewState() {
+        const payload = tab === 'history' ? historyData : openData
+        if (!payload) return
+        try {
+          sessionStorage.setItem(
+            viewStateKey(),
+            JSON.stringify({ scrollY: Math.max(0, Math.round(window.scrollY)), limit })
+          )
+        } catch {}
+      }
+
+      function loadViewState() {
+        try {
+          const raw = sessionStorage.getItem(viewStateKey())
+          if (!raw) return null
+          const parsed = JSON.parse(raw)
+          if (!parsed || typeof parsed !== 'object') return null
+          const savedLimit = Number(parsed.limit)
+          const savedScrollY = Number(parsed.scrollY)
+          return {
+            limit: Number.isFinite(savedLimit) && savedLimit >= 60 ? savedLimit : 60,
+            scrollY: Number.isFinite(savedScrollY) && savedScrollY >= 0 ? savedScrollY : 0,
+          }
+        } catch {
+          return null
+        }
+      }
+
+      const savedView = loadViewState()
+      if (savedView) {
+        limit = savedView.limit
+        if (savedView.scrollY > 0) {
+          pendingScrollY = savedView.scrollY
+          if ('scrollRestoration' in history) history.scrollRestoration = 'manual'
+        }
+      }
 
       $('#q').value = query
 
@@ -463,7 +527,7 @@
               shortRepo,
               tag: `${shortRepo} #${pr.number}`,
               title: pr.title || `#${pr.number}`,
-              state: pr.isDraft ? 'draft' : pr.state.toLowerCase(),
+              state: pr.state === 'OPEN' && pr.isDraft ? 'draft' : pr.state.toLowerCase(),
               add: pr.additions || 0,
               del: pr.deletions || 0,
               author: pr.author || '',
@@ -521,7 +585,10 @@
 
         const payload = tab === 'history' ? historyData : openData
         if (!payload) {
-          $('#list').innerHTML = '<div class="empty">Loading...</div>'
+          if (renderedTab !== tab || !$('#list .row')) {
+            renderedTab = ''
+            $('#list').innerHTML = '<div class="empty">Loading...</div>'
+          }
           return
         }
         const all = buildRows(payload, tab === 'history')
@@ -534,14 +601,17 @@
         const showAuthor = authors.size > 1
 
         if (!matched.length) {
+          renderedTab = tab
+          pendingScrollY = null
           $('#list').innerHTML = `<div class="empty">${selectedRepo || terms.length ? 'No matching PRs' : tab === 'history' ? 'No history' : 'No open PRs'}</div>`
           return
         }
         const shown = matched.slice(0, limit)
         const html = shown
           .map((r) => {
-            const lead = r.state !== 'open'
-              ? `<span class="st ${r.state}" title="${r.state}"></span>`
+            const dotClass = r.state !== 'open' ? r.state : r.archived ? 'archived' : ''
+            const lead = dotClass
+              ? `<span class="st ${dotClass}" title="${dotClass}"></span>`
               : ''
             const diff = `${r.add ? `<span class="add">+${r.add}</span>` : ''}${r.del ? `<span class="del">−${r.del}</span>` : ''}`
             const time = relTime(r.updated)
@@ -573,29 +643,49 @@
           })
           .join('')
         const more = matched.length > shown.length ? `<button class="more-btn" id="moreBtn">Show more (${matched.length - shown.length} remaining)</button>` : ''
+        renderedTab = tab
         $('#list').innerHTML = html + more
+        if (pendingScrollY !== null) {
+          const targetY = pendingScrollY
+          pendingScrollY = null
+          window.scrollTo(0, targetY)
+          $('#hdr').classList.toggle('stuck', window.scrollY > 4)
+          requestAnimationFrame(() => {
+            if (Math.abs(window.scrollY - targetY) > 2) {
+              window.scrollTo(0, targetY)
+              $('#hdr').classList.toggle('stuck', window.scrollY > 4)
+            }
+          })
+        }
       }
 
-      async function fetchScope(scope) {
-        const etag = scope === 'history' ? historyEtag : openEtag
-        const headers = etag ? { 'If-None-Match': etag } : {}
-        const res = await fetch(`/api/pulls?scope=${scope}&slim=1`, { headers, cache: 'no-cache' })
-        if (res.status === 304) {
-          const current = scope === 'history' ? historyData : openData
-          return !!current?.syncing
-        }
-        if (!res.ok) return false
-        const tag = res.headers.get('ETag') || ''
-        const json = await res.json()
-        if (scope === 'history') {
-          historyData = json
-          historyEtag = tag
-        } else {
-          openData = json
-          openEtag = tag
-        }
-        render()
-        return !!json.syncing
+      function fetchScope(scope) {
+        if (inflightScope[scope]) return inflightScope[scope]
+        const p = (async () => {
+          const etag = scope === 'history' ? historyEtag : openEtag
+          const headers = etag ? { 'If-None-Match': etag } : {}
+          const res = await fetch(`/api/pulls?scope=${scope}&slim=1`, { headers, cache: 'no-cache' })
+          if (res.status === 304) {
+            const current = scope === 'history' ? historyData : openData
+            return !!current?.syncing
+          }
+          if (!res.ok) return false
+          const tag = res.headers.get('ETag') || ''
+          const json = await res.json()
+          if (scope === 'history') {
+            historyData = json
+            historyEtag = tag
+          } else {
+            openData = json
+            openEtag = tag
+          }
+          render()
+          return !!json.syncing
+        })().finally(() => {
+          if (inflightScope[scope] === p) inflightScope[scope] = null
+        })
+        inflightScope[scope] = p
+        return p
       }
 
       async function pollUntilSynced() {
@@ -644,6 +734,7 @@
         if (next === query) return
         query = next
         limit = 60
+        pendingScrollY = null
         updateUrl()
         render()
       }
@@ -666,6 +757,7 @@
         if (!btn || btn.dataset.tab === tab) return
         tab = btn.dataset.tab
         limit = 60
+        pendingScrollY = null
         updateUrl()
         render()
         if (tab === 'history' && !historyData) fetchScope('history')
@@ -678,6 +770,7 @@
         if (e.target.closest('#clearRepo')) {
           selectedRepo = ''
           limit = 60
+          pendingScrollY = null
           updateUrl()
           render()
         }
@@ -690,6 +783,7 @@
           const repoName = tag.dataset.repoFilter
           selectedRepo = selectedRepo === repoName ? '' : repoName
           limit = 60
+          pendingScrollY = null
           updateUrl()
           render()
           return
@@ -697,6 +791,10 @@
         if (e.target.id === 'moreBtn') {
           limit += 100
           render()
+          return
+        }
+        if (e.target.closest('a.row')) {
+          saveViewState()
         }
       })
 
@@ -722,13 +820,16 @@
 
       $('#syncBtn').addEventListener('click', (e) => {
         e.stopPropagation()
-        const failed = (openData?.repositories || []).filter((r) => r.failed).map((r) => r.name)
         const pop = $('#syncPop')
-        if (failed.length && pop.hidden) {
-          openSyncPop(`<p>${failed.length} ${failed.length === 1 ? 'repo' : 'repos'} failed to sync:</p><ul>${failed.map((n) => `<li>${esc(n)}</li>`).join('')}</ul><button type="button" id="retrySync">Retry sync</button>`)
+        if (!pop.hidden) {
+          closeSyncPop()
+          return
+        }
+        const failed = (openData?.repositories || []).filter((r) => r.failed).map((r) => r.name)
+        if (failed.length) {
+          openSyncPop(`<p>${failed.length} ${failed.length === 1 ? 'repo' : 'repos'} failed to sync:</p><ul>${failed.map((n) => `<li title="${esc(n)}">${esc(n)}</li>`).join('')}</ul><button type="button" id="retrySync">Retry sync</button>`)
           $('#retrySync').onclick = triggerSync
         } else {
-          closeSyncPop()
           triggerSync()
         }
       })
@@ -756,22 +857,35 @@
             closeSyncPop()
             return
           }
-          if (document.activeElement === $('#q')) {
-            if ($('#q').value || query) {
-              $('#q').value = ''
-              query = ''
-              limit = 60
-              updateUrl()
-              render()
-            }
-            $('#q').blur()
+          const qInput = $('#q')
+          if (qInput.value || query) {
+            qInput.value = ''
+            query = ''
+            limit = 60
+            pendingScrollY = null
+            updateUrl()
+            render()
+            if (document.activeElement === qInput) qInput.blur()
+            return
+          }
+          if (selectedRepo) {
+            selectedRepo = ''
+            limit = 60
+            pendingScrollY = null
+            updateUrl()
+            render()
+            return
+          }
+          if (document.activeElement === qInput) {
+            qInput.blur()
           }
         }
       })
 
+      window.addEventListener('pagehide', saveViewState)
+
       window.addEventListener('pageshow', (e) => {
-        const nav = performance.getEntriesByType?.('navigation')?.[0]
-        if (e.persisted || nav?.type === 'back_forward') {
+        if (e.persisted) {
           fetchScope('open').then((busy) => { if (busy) pollUntilSynced() })
           if (tab === 'history') fetchScope('history')
         }
