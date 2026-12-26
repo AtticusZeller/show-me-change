@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
+import re
 import subprocess as sp
 import sys
 import urllib.error
@@ -252,21 +253,23 @@ else:sys.exit(1)
 
                 # 9. Verify PR open -> mark reviewed + comment -> browser Back updates Hub badges immediately
                 desktop.locator('#list .row[href="/r/demo/alpha/pr/12/"]').click()
-                expect(desktop.locator("#diffBody")).to_contain_text("alpha 改后的全文")
+                doc_card = desktop.locator('.file-card[data-file="doc.md"]')
+                expect(doc_card.locator(".file-body")).to_contain_text("alpha 改后的全文")
                 expect(desktop.locator("#more")).to_have_count(0)
-                desktop.locator("#readBtn").click()
-                expect(desktop.locator("#readBtn")).to_have_attribute("aria-pressed", "true")
-                desktop.locator(".lno").first.click()
-                desktop.locator(".composer textarea").fill("请补一个金额示例。")
-                desktop.locator('.composer [type="submit"]').click()
-                expect(desktop.locator(".inline-thread")).to_contain_text("请补一个金额示例。")
+                doc_card.locator(".lno").first.click()
+                doc_card.locator(".composer textarea").fill("请补一个金额示例。")
+                doc_card.locator('.composer [type="submit"]').click()
+                expect(doc_card.locator(".inline-thread")).to_contain_text("请补一个金额示例。")
+                doc_card.locator('[data-card-read="doc.md"]').click()
+                expect(doc_card.locator('[data-card-read="doc.md"]')).to_have_attribute("aria-pressed", "true")
+                expect(doc_card).to_have_class(re.compile(r"\bis-collapsed\b"))
                 desktop.locator('#viewSwitch button[data-view="outline"]').click()
                 expect(desktop.locator(".topic-card")).to_have_count(1)
                 expect(desktop.locator(".topic-card")).to_contain_text("首页增加一段例子。")
 
                 # First go_back returns from outline -> files (in-PR pushState), second returns to Hub!
                 desktop.go_back()
-                expect(desktop.locator("#diffBody")).to_contain_text("alpha 改后的全文")
+                expect(desktop.locator('.file-card[data-file="doc.md"]')).to_be_visible()
                 desktop.go_back()
                 alpha_row = desktop.locator('#list .row[href="/r/demo/alpha/pr/12/"]')
                 expect(alpha_row).to_contain_text("1 批注")
@@ -316,11 +319,14 @@ else:sys.exit(1)
                 assert q_font == "16px", q_font
 
                 phone.get_by_text("alpha 示例改动", exact=True).tap()
-                expect(phone.locator("#diffBody")).to_contain_text("alpha 改后的全文")
+                p_card = phone.locator('.file-card[data-file="doc.md"]')
+                expect(p_card).to_have_class(re.compile(r"\bis-collapsed\b"))
+                p_card.locator('[data-toggle-card="doc.md"]').tap()
+                expect(p_card.locator(".file-body")).to_contain_text("alpha 改后的全文")
                 assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
-                phone.locator("#mMode").tap()
-                expect(phone.locator("#mdBody h1")).to_have_text("alpha 改后的全文")
-                details = phone.locator(".frontmatter")
+                p_card.locator('[data-card-mode="doc.md"] button[data-set-mode="full"]').tap()
+                expect(p_card.locator(".md-body h1")).to_have_text("alpha 改后的全文")
+                details = p_card.locator(".frontmatter")
                 expect(details.locator("pre")).not_to_be_visible()
                 details.locator("summary").tap()
                 expect(details.locator("pre")).to_contain_text("<strong>示例</strong>")
@@ -330,7 +336,10 @@ else:sys.exit(1)
                 compact.close()
                 land = open_page(844, 390)
                 land.get_by_text("alpha 示例改动", exact=True).click()
-                expect(land.locator("#diffBody")).to_contain_text("alpha 改后的全文")
+                l_card = land.locator('.file-card[data-file="doc.md"]')
+                expect(l_card).to_be_visible()
+                l_card.locator('[data-toggle-card="doc.md"]').click()
+                expect(l_card.locator(".file-body")).to_contain_text("alpha 改后的全文")
                 expect(land.locator(".m-bar")).to_be_visible()  # Landscape uses compact bar!
                 assert land.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 land.close()
