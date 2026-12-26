@@ -18,17 +18,17 @@ python3 scripts/hub.py --root ~/dev --port 42739
 
 ### Hub 首页
 
-- **「进行中 / 历史」双栏**：默认进入「进行中」，聚合全部未关闭的 GitHub PR（含草稿）与本地审阅；切换到「历史」时按需懒加载已合并与已关闭 PR。
+- **「`Open` / `History`」双栏**：默认进入 `Open`，聚合全部未关闭的 GitHub PR（含 `Draft`）与本地审阅；切换到 `History` 时按需懒加载已合并与已关闭 PR。
 - **搜索与仓库胶囊精确筛选**：支持按仓库、标题、编号与作者组合搜索，也可点击仓库胶囊精确筛选单个仓库。
-- **协作信号**：列表行直接展示 `待复核`、未解决批注数、`已阅` 进度（含 `✓ 已阅` 完成标记）与 `本地` 标记，一眼识别需要人介入的审阅。
+- **协作信号**：列表行直接展示 `Needs review N`、未解决批注数（`1 comment` / `N comments`）、`Reviewed X/Y` 进度（含 `✓ Reviewed` 完成标记）、`Local` 标记以及归档仓库的 `Archived` 只读标签，一眼识别需要人介入的审阅。
 - **同步与后退自动校准**：首页通过 `ETag` 自动同步并按需刷新；从审阅页返回或浏览器后退时自动校准最新的批注与已阅计数。单个仓库同步失败时保留上次缓存，并可通过同步浮层重试。
 
 ### 审阅页
 
-- **概览**：展示中文主题说明卡片与 T3 Code 风格可折叠 PR 描述面板；支持在主题卡上一键「全已阅」并与文件已阅状态联动；直接点击文本块即可展开内联批注（拖选复制文本不误触）。
-- **文件视图**：采用 Linear 风格多文件纵向 Diff 流，配合侧栏文件树与 `j` / `k` 快捷键定位；将文件标为已阅后自动折叠收起（随时可点击展开，后续提交改到该文件时自动解除已阅并展开）；支持 `Diff / 全文` 切换（Markdown 全文支持目录锚点、宽表格横向滚动与折叠 YAML frontmatter）、单次提交筛选（在全部净改动与单个提交间切换），以及直接点击 Diff 行展开内联批注。
-- **批注收件箱**：集中查看未解决与已解决批注线程，置顶标示 Agent 已回复待复核的条目；支持行内回复、解决、重开、删除（仅允许删除已解决线程）以及点 `↗` 跳回对应文件行或概览条目。
-- **Linear 风格 GitHub PR 操作栏**：在 GitHub PR 审阅页提供 `Approve`、`Request changes`、`Merge`（下拉选择合并方式并带二次确认防误点）、`Close`（带二次确认）及 `GitHub ↗` 原页直达。
+- **`Overview`（概览）**：展示中文主题说明卡片与可折叠 `PR Description` 面板；支持在主题卡上一键 `Mark all reviewed`（`✓ Reviewed`）并与文件已阅状态联动；直接点击文本块即可展开内联批注（拖选复制文本不误触）。
+- **`Files`（文件视图）**：采用 Linear 风格多文件纵向 Diff 流，配合侧栏文件树与 `j` / `k` 快捷键定位；点击 `Mark reviewed`（变为 `✓ Reviewed`）后自动折叠收起（随时可点击展开，后续提交改到该文件时自动解除已阅并展开）；过期或基线变动批注收敛在对应文件卡片内的 `.stale-banner`（`Outdated comments (N)`）；支持 `Diff` / `Full` 切换（Markdown 全文支持目录锚点、宽表格横向滚动与折叠 YAML frontmatter）、单次提交筛选（在 `All changes` 与单提交间切换），以及直接点击 Diff 行展开内联批注。
+- **`Comments`（批注收件箱）**：集中查看 `Unresolved` 与 `Resolved` 批注线程，置顶标示 `Agent replied` 待复核条目；支持行内 `Reply`、`Resolve`、`Reopen`、`Delete`（仅允许删除已解决线程）以及点 `↗` 跳回对应文件行或概览条目。
+- **Linear 风格 GitHub PR 操作栏**：在 GitHub PR 审阅页提供 `Approve`、`Request changes`、`Squash & Merge` / `Merge commit` / `Rebase & Merge`（带二次确认防误点）、`Close PR`（带二次确认）、`Reopen PR` 及 `GitHub ↗` 原页直达；归档仓库自动进入 `Archived` 只读态（隐藏全部写操作按钮，仅保留 `GitHub ↗`）。
 
 ### 数据与存储
 

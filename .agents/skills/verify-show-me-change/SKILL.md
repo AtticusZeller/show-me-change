@@ -38,13 +38,13 @@ Doctor checks Python/Git/uv versions, staged script and asset paths, staged Pyth
   - Select matching daily checks from [scenarios/qa-20-matrix.md](scenarios/qa-20-matrix.md) (`QA-01`–`QA-20`).
   - **Mandatory real-world fixtures** (never rely on toy 3-line diffs alone):
     1. Markdown files with relative links (`#anchor`, cross-file `path.md#anchor`, non-PR links), YAML frontmatter, and wide multi-column tables (preventing regressions like `72e2e9d`).
-    2. Multi-commit / multi-file PRs (including >1500-line files, auto-collapse on read, untouched-file comment persistence, `base_changed` banner, `expected_item_version` 400 conflict handling, and mock `gh` PR action confirmations).
+    2. Multi-commit / multi-file PRs (including >1500-line files, >5-file lazy-load inbox jump stability, auto-collapse on `Mark reviewed`, untouched-file comment persistence, per-file `.stale-banner` (`Outdated comments (N)`), `expected_item_version` 400 conflict handling, `Archived` read-only PR UI, and mock `gh` PR action confirmations).
     3. Viewports: `1440×900` (desktop), `390×844` (touch phone), `360×740` (narrow Android), and `844×390` (landscape compact bar).
 
 ## 4. Evidence & Verification Loop
 
 - Keep raw logs, `summary.json` (tagged with `head_sha` and artifact paths), and screenshots in one external/git-ignored directory (`--out <dir>` or `/tmp/smc-verify-*`) that survives cleanup.
-- **Inspect before claiming PASS**: Open every captured screenshot visually; verify `pageerror = 0`, `console.error = 0`, unexpected `HTTP >= 400 = 0`, unwanted horizontal overflow (`scrollWidth <= innerWidth`) `= 0`, `Diff / 全文` terminology consistency, and read back persisted CLI/API state after writes.
+- **Inspect before claiming PASS**: Open every captured screenshot visually; verify `pageerror = 0`, `console.error = 0`, unexpected `HTTP >= 400 = 0`, unwanted horizontal overflow (`scrollWidth <= innerWidth`) `= 0`, Linear/GitHub English UI chrome consistency (`Files`, `Overview`, `Comments`, `Diff / Full`, `Mark reviewed` / `✓ Reviewed`, `Open / History`, `Archived`), and read back persisted CLI/API state after writes.
 - **Closed-loop upgrade rule (turn every escaped bug into a permanent gate)**:
   1. Reproduce any escaped bug with a minimal fixture first.
   2. Record the failure pattern and red-line check in [playbooks/by-theme.md](playbooks/by-theme.md) and [scenarios/qa-20-matrix.md](scenarios/qa-20-matrix.md).

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
@@ -338,6 +338,11 @@
         background: #f3f4f6;
         color: #6b7280;
       }
+      .signal-archived {
+        background: #f3f4f6;
+        color: #6b7280;
+        border: 1px solid #e5e7eb;
+      }
       .right-col {
         display: flex;
         align-items: center;
@@ -349,7 +354,7 @@
       .diff-stat { display: inline-flex; gap: 5px; }
       .add { color: var(--add); }
       .del { color: var(--del); }
-      .time { color: var(--faint); min-width: 34px; text-align: right; }
+      .time { color: var(--faint); min-width: 34px; text-align: right; white-space: nowrap; }
       .empty {
         padding: 48px 20px;
         text-align: center;
@@ -394,16 +399,16 @@
             <span class="mark"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h8M4 18h8m6-7v8m-4-4h8"/></svg></span>
             <b>Show Me Change</b>
           </a>
-          <nav class="tabs" aria-label="状态筛选">
-            <button type="button" data-tab="open" aria-pressed="true">进行中 <small id="openCount"></small></button>
-            <button type="button" data-tab="history" aria-pressed="false">历史 <small id="histCount"></small></button>
+          <nav class="tabs" aria-label="Filter by status">
+            <button type="button" data-tab="open" aria-pressed="true">Open <small id="openCount"></small></button>
+            <button type="button" data-tab="history" aria-pressed="false">History <small id="histCount"></small></button>
           </nav>
           <div class="search-wrap">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-            <input id="q" type="search" placeholder="搜索 PR 或仓库…" aria-label="搜索" autocomplete="off" />
+            <input id="q" type="search" placeholder="Search PRs or repos..." aria-label="Search PRs or repos" autocomplete="off" />
           </div>
           <div class="sync-box">
-            <button id="syncBtn" type="button" aria-label="同步" title="同步 GitHub">
+            <button id="syncBtn" type="button" aria-label="Sync GitHub" title="Sync">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8m0-5v5h-5"/></svg>
               <span class="dot" id="failDot" hidden></span>
             </button>
@@ -440,7 +445,7 @@
       function relTime(iso) {
         if (!iso) return ''
         const d = (Date.now() - Date.parse(iso)) / 1000
-        if (d < 60) return '刚刚'
+        if (d < 60) return 'just now'
         if (d < 3600) return `${Math.floor(d / 60)}m`
         if (d < 86400) return `${Math.floor(d / 3600)}h`
         if (d < 86400 * 30) return `${Math.floor(d / 86400)}d`
@@ -481,7 +486,8 @@
               awaitingAgent: loc?.awaiting_agent || 0,
               reviewedFiles: loc?.reviewed_files || 0,
               totalFiles: loc?.total_files || 0,
-              hay: `${repo.name} ${shortRepo} #${pr.number} ${pr.number} ${pr.title || ''} ${pr.author || ''}`.toLowerCase(),
+              archived: Boolean(pr.repoArchived || repo.isArchived || repo.archived),
+              hay: `${repo.name} ${shortRepo} #${pr.number} ${pr.number} ${pr.title || ''} ${pr.author || ''}${pr.repoArchived || repo.isArchived || repo.archived ? ' archived' : ''}`.toLowerCase(),
             })
           }
           if (!isHistory) {
@@ -506,7 +512,7 @@
                 awaitingAgent: info.awaiting_agent || 0,
                 reviewedFiles: info.reviewed_files || 0,
                 totalFiles: info.total_files || 0,
-                hay: `${repo.name} ${shortRepo} ${slug} ${info.title || ''} 本地`.toLowerCase(),
+                hay: `${repo.name} ${shortRepo} ${slug} ${info.title || ''} local`.toLowerCase(),
               })
             }
           }
@@ -534,7 +540,7 @@
           return
         }
         bar.hidden = false
-        bar.innerHTML = `<span class="filter-chip">仓库 <code>${esc(selectedRepo)}</code><button type="button" id="clearRepo" aria-label="清除仓库筛选">×</button></span>`
+        bar.innerHTML = `<span class="filter-chip">Repo <code>${esc(selectedRepo)}</code><button type="button" id="clearRepo" aria-label="Clear repo filter">×</button></span>`
       }
 
       function render() {
@@ -547,13 +553,13 @@
         const failed = (openData?.repositories || []).filter((r) => r.failed).map((r) => r.name)
         $('#failDot').hidden = !failed.length
         $('#syncBtn').classList.toggle('spin', !!(openData?.syncing || historyData?.syncing))
-        $('#syncBtn').title = failed.length ? `同步（${failed.length} 个仓库失败）` : '同步 GitHub'
+        $('#syncBtn').title = failed.length ? `Sync (${failed.length} failed)` : 'Sync'
 
         renderFilterBar()
 
         const payload = tab === 'history' ? historyData : openData
         if (!payload) {
-          $('#list').innerHTML = '<div class="empty">加载中…</div>'
+          $('#list').innerHTML = '<div class="empty">Loading...</div>'
           return
         }
         const all = buildRows(payload, tab === 'history')
@@ -566,30 +572,31 @@
         const showAuthor = authors.size > 1
 
         if (!matched.length) {
-          $('#list').innerHTML = `<div class="empty">${selectedRepo || terms.length ? '没有匹配的 PR' : tab === 'history' ? '暂无历史 PR' : '暂无进行中的 PR'}</div>`
+          $('#list').innerHTML = `<div class="empty">${selectedRepo || terms.length ? 'No matching PRs' : tab === 'history' ? 'No history' : 'No open PRs'}</div>`
           return
         }
         const shown = matched.slice(0, limit)
         const html = shown
           .map((r) => {
             const lead = r.kind === 'local'
-              ? '<span class="local-pill">本地</span>'
+              ? '<span class="local-pill">Local</span>'
               : r.state !== 'open'
                 ? `<span class="st ${r.state}" title="${r.state}"></span>`
                 : ''
             const diff = `${r.add ? `<span class="add">+${r.add}</span>` : ''}${r.del ? `<span class="del">−${r.del}</span>` : ''}`
             const time = relTime(r.updated)
             const parts = []
-            if (r.awaitingHuman > 0) parts.push(`<span class="signal signal-review">待复核 ${r.awaitingHuman}</span>`)
-            if (r.notes > 0) parts.push(`<span class="signal">${r.notes} 批注</span>`)
+            if (r.archived) parts.push('<span class="signal signal-archived" title="Repository is archived (read-only)">Archived</span>')
+            if (r.awaitingHuman > 0) parts.push(`<span class="signal signal-review">Needs review ${r.awaitingHuman}</span>`)
+            if (r.notes > 0) parts.push(`<span class="signal">${r.notes} ${r.notes === 1 ? 'comment' : 'comments'}</span>`)
             if (r.totalFiles > 0 && r.reviewedFiles > 0) {
               parts.push(
                 r.reviewedFiles >= r.totalFiles
-                  ? '<span class="signal signal-done">✓ 已阅</span>'
-                  : `<span class="signal signal-prog">已阅 ${r.reviewedFiles}/${r.totalFiles}</span>`
+                  ? '<span class="signal signal-done">✓ Reviewed</span>'
+                  : `<span class="signal signal-prog">Reviewed ${r.reviewedFiles}/${r.totalFiles}</span>`
               )
             }
-            if (r.topics > 0) parts.push(`<span class="signal signal-topic">${r.topics} 主题</span>`)
+            if (r.topics > 0) parts.push(`<span class="signal signal-topic">${r.topics} ${r.topics === 1 ? 'topic' : 'topics'}</span>`)
             const repoActive = selectedRepo && (selectedRepo === r.repo || selectedRepo === r.shortRepo) ? ' active' : ''
             return `<a class="row" href="${esc(r.href)}" data-prefetch="${esc(r.href)}api/state?prefetch=1">
               <div class="main-col">
@@ -605,7 +612,7 @@
             </a>`
           })
           .join('')
-        const more = matched.length > shown.length ? `<button class="more-btn" id="moreBtn">显示更多（剩余 ${matched.length - shown.length} 条）</button>` : ''
+        const more = matched.length > shown.length ? `<button class="more-btn" id="moreBtn">Show more (${matched.length - shown.length} remaining)</button>` : ''
         $('#list').innerHTML = html + more
       }
 
@@ -758,7 +765,7 @@
         const failed = (openData?.repositories || []).filter((r) => r.failed).map((r) => r.name)
         const pop = $('#syncPop')
         if (failed.length && pop.hidden) {
-          openSyncPop(`<p>${failed.length} 个仓库同步失败：</p><ul>${failed.map((n) => `<li>${esc(n)}</li>`).join('')}</ul><button type="button" id="retrySync">立即重试同步</button>`)
+          openSyncPop(`<p>${failed.length} ${failed.length === 1 ? 'repo' : 'repos'} failed to sync:</p><ul>${failed.map((n) => `<li>${esc(n)}</li>`).join('')}</ul><button type="button" id="retrySync">Retry sync</button>`)
           $('#retrySync').onclick = triggerSync
         } else {
           closeSyncPop()

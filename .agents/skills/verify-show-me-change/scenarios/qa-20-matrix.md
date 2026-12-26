@@ -9,8 +9,8 @@
 ---
 
 ## QA-01：桌面端 Hub 首页日常巡检与协作信号
-1. **负责模块与日常场景**：Hub 首页（`/`）进行中/历史双栏、搜索与仓库胶囊精确筛选、协作信号（`待复核` / 批注数 / `已阅` 进度 / `本地`）与手动同步状态。
-2. **具体怎么测**：视口 `1440×900`；使用隔离 Hub（≥2 仓库，含 `OPEN`/`MERGED` PR 与本地审阅）或只读抽样线上 42739；依次执行：打开 `/` → 核对协作信号 → 点击仓库胶囊精确筛选 → 切换「历史」再切回「进行中」→ 搜索 `repo #number` 与清空 → 点击 `#syncBtn` 观察刷新与失败浮层。
+1. **负责模块与日常场景**：Hub 首页（`/`）`Open` / `History` 双栏、搜索与仓库胶囊精确筛选、协作信号（`Needs review N` / `N comments` / `Reviewed X/Y` / `✓ Reviewed` / `Local` / `Archived`）与手动同步状态。
+2. **具体怎么测**：视口 `1440×900`；使用隔离 Hub（≥2 仓库，含 `OPEN`/`MERGED` PR 与本地审阅）或只读抽样线上 42739；依次执行：打开 `/` → 核对协作信号 → 点击仓库胶囊精确筛选 → 切换 `History` 再切回 `Open` → 搜索 `repo #number` 与清空 → 点击 `#syncBtn` 观察刷新与失败浮层。
 3. **怎么抓证据**：Playwright 监听 `pageerror`/`console`/`response`；校验 `/api/pulls?scope=open&slim=1` 的 `ETag` 与二次请求 `304`；截图 `qa01-hub-open-1440.png`、`qa01-hub-history-1440.png`；采指标 `firstLoadMs`、`rowCount`、`etag304`、`scrollWidth`。
 4. **合格证据标准**：
    - **PASS**：首屏完整渲染、协作信号与实际数据一致、仓库胶囊与搜索命中精确、ETag 返回 `304`、顶栏吸顶对齐无错位、零报错零溢出。
@@ -24,21 +24,21 @@
    - **PASS**：双 Tab、仓库胶囊与搜索在 390px 下无挤压溢出；点 `#syncPop` 外部仅关闭浮层，不触发底部 PR 跳转或搜索过滤。
    - **FAIL 红线**：关浮层发生点击穿透误入 PR/胶囊；浮层超出左右视口；任意整页横向溢出。
 
-## QA-03：桌面端 Linear 多文件纵向 Diff 流与 `Diff` 术语核对
-1. **负责模块与日常场景**：桌面文件树与 Linear 风格多文件纵向 Diff 流连续滚动浏览、词级高亮、超长代码行横滚与 `Diff` 术语一致性。
-2. **具体怎么测**：视口 `1440×900`；夹具含 ≥5 个多级目录文件（增/删/改）、≥300 行长文件及 ≥200 字符超长行；依次展开/收起目录、在多文件 Diff 流中纵向滚动核对文件头吸顶与侧栏高亮联动、点侧栏或按 `j`/`k` 精准定位目标文件、核对模式按钮文案统一为 `Diff` / `全文`、在超长行区域横向滚动到底。
-3. **怎么抓证据**：监听定位耗时与额外网络请求；检查模式按钮文本不包含旧版「差异」「原文」「预览」；截图 `qa03-diff-stream-1440.png`、`qa03-diff-longline-1440.png`；采指标 `switchMs`、`hunkFullWidth`、`modeLabels`。
+## QA-03：桌面端 Linear 多文件纵向 Diff 流与 `Diff / Full` 术语核对
+1. **负责模块与日常场景**：桌面文件树与 Linear 风格多文件纵向 Diff 流连续滚动浏览、词级高亮、超长代码行横滚与全站英文工程术语一致性。
+2. **具体怎么测**：视口 `1440×900`；夹具含 ≥5 个多级目录文件（增/删/改）、≥300 行长文件及 ≥200 字符超长行；依次展开/收起目录、在多文件 Diff 流中纵向滚动核对文件头吸顶与侧栏高亮联动、点侧栏或按 `j`/`k` 精准定位目标文件、核对模式按钮文案统一为 `Diff` / `Full` 与 `Mark reviewed` / `✓ Reviewed`、在超长行区域横向滚动到底。
+3. **怎么抓证据**：监听定位耗时与额外网络请求；检查界面不包含旧版「差异」「标为已阅」「全已阅」「原文」「预览」；截图 `qa03-diff-stream-1440.png`、`qa03-diff-longline-1440.png`；采指标 `switchMs`、`hunkFullWidth`、`modeLabels`。
 4. **合格证据标准**：
-   - **PASS**：多文件按纵向 Diff 流顺序清晰平铺，侧栏点击与 `j`/`k` 准确定位；按钮文案统一为 `Diff` / `全文`；词级 `<mark>` 高亮准确、增删背景与 hunk 栏随横滚铺满不留白断层。
-   - **FAIL 红线**：多文件流丢失文件或错位；界面残留旧版「差异」「原文」「预览」按钮文案；横滚后短行红绿底色截断或白屏。
+   - **PASS**：多文件按纵向 Diff 流顺序清晰平铺，侧栏点击与 `j`/`k` 准确定位；按钮文案统一为 `Diff` / `Full`；词级 `<mark>` 高亮准确、增删背景与 hunk 栏随横滚铺满不留白断层。
+   - **FAIL 红线**：多文件流丢失文件或错位；界面残留旧版「差异」「标为已阅」「原文」「预览」按钮文案；横滚后短行红绿底色截断或白屏。
 
 ## QA-04：手机端代码 Diff 触屏阅读与文件抽屉交互
-1. **负责模块与日常场景**：手机紧凑顶栏定位文件、抽屉选文件、`Diff / 全文` 切换与触屏上下/左右滑动看代码。
-2. **具体怎么测**：视口 `390×844`（触屏）；含多文件与长代码行；依次点 `#mPick` 开 `#mDrawer` 选文件、用 `#mPrev`/`#mNext` 切前后文件、核对 `#mMode` 在 `Diff` 与 `全文` 态的文案与高亮、再次打开 `#mDrawer` 点外部遮罩关闭、在长代码区做横向滑动手势。
+1. **负责模块与日常场景**：手机紧凑顶栏定位文件、抽屉选文件、`Diff / Full` 切换与触屏上下/左右滑动看代码。
+2. **具体怎么测**：视口 `390×844`（触屏）；含多文件与长代码行；依次点 `#mPick` 开 `#mDrawer` 选文件、用 `#mPrev`/`#mNext` 切前后文件、核对 `#mMode` 在 `Diff` 与 `Full` 态的文案与 `aria-pressed`、再次打开 `#mDrawer` 点外部遮罩关闭、在长代码区做横向滑动手势。
 3. **怎么抓证据**：记录滑动/关抽屉后 `.composer` 数量与 `.diff-body` `scrollLeft`；记录 `#mMode` 文本与 `aria-pressed`；截图 `qa04-diff-390.png`、`qa04-drawer-390.png`；采指标 `composerOpenedByMistake`、`drawerClickBleed`。
 4. **合格证据标准**：
-   - **PASS**：抽屉打开/选文件/点外部关闭干净利落，不穿透误弹底层批注框；微滑代码不误弹批注框且不强行弹回 `scrollLeft=0`；`#mMode` 使用清晰一致的 `Diff` / `全文` 标识。
-   - **FAIL 红线**：关抽屉或滑屏误触发行批注框；文件抽屉无法关闭或遮挡后页面卡死；手机按钮高亮状态与 `Diff / 全文` 文案反向误导；整页横向溢出。
+   - **PASS**：抽屉打开/选文件/点外部关闭干净利落，不穿透误弹底层批注框；微滑代码不误弹批注框且不强行弹回 `scrollLeft=0`；`#mMode` 使用清晰一致的 `Diff` / `Full` 标识。
+   - **FAIL 红线**：关抽屉或滑屏误触发行批注框；文件抽屉无法关闭或遮挡后页面卡死；手机按钮高亮状态与 `Diff / Full` 文案反向误导；整页横向溢出。
 
 ## QA-05：Markdown 全文阅读（相对链接、Frontmatter、宽表格、锚点）
 1. **负责模块与日常场景**：审阅 `README.md`、`AGENTS.md`、RFC/Spec 等复杂 Markdown 文档的「全文」视图。
@@ -48,21 +48,21 @@
    - **PASS**：含相对链接的 Markdown 零崩溃渲染；链接视觉清晰可辨；宽表容器内自然横滚不裂成单字竖条；锚点不被吸顶栏遮挡；跨文件链接保留 `#锚点`；HTML 文本严格转义防 XSS。
    - **FAIL 红线**：相对链接导致整篇全文崩溃或报错（如 `72e2e9d` 复发）；链接与正文同色无下划线导致隐身；表格挤成单字竖条；XSS 标签被执行渲染。
 
-## QA-06：源码全文阅读与大文件 `Diff / 全文` 切换
-1. **负责模块与日常场景**：非 Markdown 源码/二进制/已删文件在 `Diff` 与 `全文` 间切换，含 >1500 行大文件。
-2. **具体怎么测**：视口 `1440×900` + `390×844`；夹具含普通源码、空文件、已删除文件、二进制文件与 ≥1800 行长源码；逐一切至 `全文` 再切回 `Diff`，在全文模式下连续切换相邻文件。
-3. **怎么抓证据**：记录切换耗时、行号 DOM 存在性、`Diff / 全文` 按钮文案与 `aria-pressed`、网络预取 URL；截图 `qa06-raw-large-1440.png`、`qa06-raw-390.png`。
+## QA-06：源码全文阅读与大文件 `Diff / Full` 切换
+1. **负责模块与日常场景**：非 Markdown 源码/二进制/已删文件在 `Diff` 与 `Full` 间切换，含 >1500 行大文件。
+2. **具体怎么测**：视口 `1440×900` + `390×844`；夹具含普通源码、空文件、已删除文件、二进制文件与 ≥1800 行长源码；逐一切至 `Full` 再切回 `Diff`，在全文模式下连续切换相邻文件。
+3. **怎么抓证据**：记录切换耗时、行号 DOM 存在性、`Diff / Full` 按钮文案与 `aria-pressed`、网络预取 URL；截图 `qa06-raw-large-1440.png`、`qa06-raw-390.png`。
 4. **合格证据标准**：
-   - **PASS**：源码内容与 `git show <sha>:<path>` 一致，空/删除/二进制提示明确；大文件全文流畅不卡顿且行号或降级提示清晰；双端按钮统一使用 `Diff` / `全文` 且激活态无误导。
+   - **PASS**：源码内容与 `git show <sha>:<path>` 一致，`Empty file` / `File deleted` / `Binary file` 提示明确；大文件全文流畅不卡顿且行号或降级提示清晰；双端按钮统一使用 `Diff` / `Full` 且激活态无误导。
    - **FAIL 红线**：大文件渲染崩溃或主线程卡死；按钮出现旧版「原文」「预览」「差异」或高亮状态自相矛盾；非文本文件吐乱码。
 
-## QA-07：概览卡片、主题一键「全已阅」、T3 Code PR 描述面板与文件胶囊往返
-1. **负责模块与日常场景**：审阅含多主题卡片与长 PR 描述的概览页，使用主题一键「全已阅」并高频通过文件胶囊在「概览 ↔ 文件」间往返。
-2. **具体怎么测**：视口 `1440×900` + `390×844`；夹具含 ≥4 个主题卡（跨文件条目）与超过折叠高度的长 PR 描述正文；依次验证：PR 描述面板默认折叠与点击展开/收起 → 主题卡一键「全已阅」及文件已阅联动 → 刷新核对持久化 → 滚动至概览中下部点文件胶囊跳 Diff 流再切回概览检查滚动位置。
-3. **怎么抓证据**：记录胶囊覆盖率、跳转前后 `location.href`、切回概览后的 `scrollY`、点击主题「全已阅」后的 `POST /api/reviewed` 响应与 CLI `status --summary`；截图 `qa07-outline-1440.png`、`qa07-pr-desc-1440.png`、`qa07-outline-390.png`。
+## QA-07：`Overview` 卡片、主题一键 `Mark all reviewed`、`PR Description` 面板与文件胶囊往返
+1. **负责模块与日常场景**：审阅含多主题卡片与长 PR 描述的 `Overview` 页，使用主题一键 `Mark all reviewed`（`✓ Reviewed`）并高频通过文件胶囊在 `Overview` ↔ `Files` 间往返。
+2. **具体怎么测**：视口 `1440×900` + `390×844`；夹具含 ≥4 个主题卡（跨文件条目）与超过折叠高度的长 PR 描述正文；依次验证：`PR Description` 面板默认折叠与 `Show more` / `Collapse` 切换 → 主题卡一键 `Mark all reviewed` 及文件已阅联动 → 刷新核对持久化 → 滚动至概览中下部点文件胶囊跳 Diff 流再切回 `Overview` 检查滚动位置。
+3. **怎么抓证据**：记录胶囊覆盖率、跳转前后 `location.href`、切回 `Overview` 后的 `scrollY`、点击 `Mark all reviewed` 后的 `POST /api/reviewed` 响应与 CLI `status --summary`；截图 `qa07-outline-1440.png`、`qa07-pr-desc-1440.png`、`qa07-outline-390.png`。
 4. **合格证据标准**：
-   - **PASS**：PR 描述面板折叠/展开流畅不遮挡主题卡；主题一键「全已阅」同步更新对应文件已阅与折叠状态并持久化；所有净改动文件胶囊精准跳转且返回概览保留阅读滚动位置。
-   - **FAIL 红线**：主题一键「全已阅」刷新后丢失或与文件已阅不同步；长 PR 描述撑爆首屏无法折叠；文件胶囊跳错文件或手机端溢出屏幕。
+   - **PASS**：`PR Description` 面板折叠/展开流畅不遮挡主题卡；主题一键 `Mark all reviewed` 同步更新对应文件已阅与折叠状态并持久化；所有净改动文件胶囊精准跳转且返回 `Overview` 保留阅读滚动位置。
+   - **FAIL 红线**：主题一键 `Mark all reviewed` 刷新后丢失或与文件已阅不同步；长 PR 描述撑爆首屏无法折叠；文件胶囊跳错文件或手机端溢出屏幕。
 
 ## QA-08：概览页直接点击文本块发表批注、长标识符换行与版本冲突防护
 1. **负责模块与日常场景**：人类在概览页直接点击某条说明展开内联批注框、留存草稿、提交批注，并检验长 `` `code` `` 断行与条目版本并发保护。
@@ -80,8 +80,8 @@
    - **PASS**：行批注精确落到对应 `side` 与 `source_line`；拖选复制代码不误弹批注框；横滚长行时批注框与已有气泡可读不被裁切。
    - **FAIL 红线**：源码行号算错；引用 `quote` 与该行内容不符；点击长行瞬间把批注框甩出视野或保存失败。
 
-## QA-10：文件标为已阅自动折叠、展开复看、撤销与进度联动
-1. **负责模块与日常场景**：在多文件纵向 Diff 流中逐个文件（或通过主题一键）标记已阅，观察自动折叠收起、重新展开、取消已阅与顶部 `k/n 已阅` 进度联动。
+## QA-10：`Mark reviewed` 自动折叠、展开复看、撤销与进度联动
+1. **负责模块与日常场景**：在多文件纵向 Diff 流中逐个文件（或通过主题一键）点击 `Mark reviewed`（变为 `✓ Reviewed`），观察自动折叠收起、重新展开、取消已阅与顶部 `X/Y reviewed` 进度联动。
 2. **具体怎么测**：视口 `1440×900` + `390×844`；标文件 1 已阅 → 核对文件 1 在 Diff 流中自动折叠收起 → 点击折叠头重新展开复看 → 刷新页面验证已阅与折叠状态持久化 → 撤销已阅恢复展开 → 全部标已阅 → 推送修改文件 1 的新提交核对自动解除已阅并重新展开；同步运行 CLI `status --summary` 核对 `reviewed` 与 `stale`。
 3. **怎么抓证据**：拦截并记录每次 `POST /api/reviewed` 状态码与返回体；记录文件区块折叠/展开态 DOM；截图 `qa10-read-collapsed-1440.png`、`qa10-read-390.png`；采指标 `readStatText`、`collapsedAfterRead`、`persistedAfterReload`。
 4. **合格证据标准**：
@@ -89,20 +89,20 @@
    - **FAIL 红线**：标已阅后不自动折叠或折叠后无法再展开；刷新后已阅态回退丢失；顶栏计数与侧栏 `✓` 不一致；失败后 UI 停留在错误乐观状态。
 
 ## QA-11：单次提交范围切换与净差异核对
-1. **负责模块与日常场景**：多提交 PR 中通过「N 次提交」切换器单选某次提交审阅，再清除恢复「全部净改动」。
+1. **负责模块与日常场景**：多提交 PR 中通过 `N commits` 切换器单选某次提交审阅，再点 `Back to all changes` 恢复 `All changes`。
 2. **具体怎么测**：视口 `1440×900` + `390×844`；夹具含 ≥3 次提交（含一次新增后被下次删除的临时文件）；依次打开 `#scopeToggle` → 选不同单提交 → 核对多文件 Diff 流、文件树、增删统计与概览条目过滤 → 点清除恢复净改动。
 3. **怎么抓证据**：测量 `#scopePop` `getBoundingClientRect()` 左右边界；对比 UI 增删统计与 `git show --numstat` / `git diff --numstat`；截图 `qa11-scope-1440.png`、`qa11-scope-390.png`。
 4. **合格证据标准**：
    - **PASS**：单提交仅展示该提交改动的真实文件与 first-parent diff；净改动排除抵消文件；双端弹层均不溢出视口且清晰展示清除入口。
    - **FAIL 红线**：手机弹层向右溢出屏外；切单提交后统计数字或文件列表与 Git 不一致；无法清除返回全部净改动。
 
-## QA-12：批注收件箱管理待办（过滤、回复、解决/重开/删除、跳转）
-1. **负责模块与日常场景**：在「批注」收件箱集中查看所有未解决/已解决待办、回复、标记解决、重开、删除及 `↗` 跳回上下文。
-2. **具体怎么测**：视口 `1440×900` + `390×844`；预置含超长路径文件批注、概览批注与 Agent 已回复批注；依次验证：Agent 已回复置顶与标签 → 回复 → 标记解决（角标减 1）→ 切「已解决」重开/删除 → 点 `↗` 跳回对应文件行（即使文件已折叠也应展开定位）与概览条目。
-3. **怎么抓证据**：检查手机 390 下长路径卡片内 `↗` 按钮 `rect.right <= card.right`；截图 `qa12-inbox-1440.png`、`qa12-inbox-longpath-390.png`；采指标 `badgeCount`、`jumpHitRow`。
+## QA-12：`Comments` 收件箱管理待办（过滤、回复、解决/重开/删除、>5 文件懒加载跳转）
+1. **负责模块与日常场景**：在 `Comments` 收件箱集中查看 `Unresolved` / `Resolved` 待办、`Reply`、`Resolve`、`Reopen`、`Delete` 及 `↗` 跳回上下文（含 >5 文件懒加载防偏移）。
+2. **具体怎么测**：视口 `1440×900` + `390×844`；预置含超长路径文件批注、>5 文件末尾文件批注、概览批注与 `Agent replied` 批注；依次验证：`Agent replied` 置顶与标签 → `Reply` → `Resolve`（角标减 1 + Toast `Undo`）→ 切 `Resolved` `Reopen`/`Delete` → 点 `↗` 跳回第 6+ 懒加载文件目标行与概览条目。
+3. **怎么抓证据**：检查手机 390 下长路径卡片内 `↗` 按钮 `rect.right <= card.right`；检查 >5 文件跳转后上方卡片水合完成时目标行仍在视口内且侧栏 `aria-current="true"` 未漂移；截图 `qa12-inbox-1440.png`、`qa12-inbox-longpath-390.png`；采指标 `badgeCount`、`jumpHitRow`。
 4. **合格证据标准**：
-   - **PASS**：未解决/已解决计数与角标实时同步；Agent 已回复清晰标示；未解决线程禁止删除、已解决线程可删；`↗` 精准定位；手机长路径不挤掉 `↗`。
-   - **FAIL 红线**：手机长路径把 `↗` 裁出卡片；解决后角标不同步；未解决批注被误删；`↗` 跳错视图或无响应。
+   - **PASS**：`Unresolved` / `Resolved` 计数与角标实时同步；`Agent replied` 清晰标示；未解决线程禁止删除、已解决线程可删；`↗` 在折叠与 >5 文件懒加载场景下均精准稳停且不抢侧栏高亮；手机长路径不挤掉 `↗`。
+   - **FAIL 红线**：手机长路径把 `↗` 裁出卡片；解决后角标不同步；未解决批注被误删；`↗` 跳到第 6+ 文件后被上方懒加载卡片顶出视口或抢走侧栏高亮。
 
 ## QA-13：URL 深链直达、F5 刷新与浏览器前进/后退
 1. **负责模块与日常场景**：复制地址栏链接分享/打开新标签页、刷新页面、在 Hub 与审阅页间前进/后退。
@@ -132,11 +132,11 @@
 1. **负责模块与日常场景**：审阅无中文概览的原生 GitHub PR，以及通过 Linear 风格 PR 操作栏执行 `Approve`、`Request changes`、`Merge`、`Close` 与 `GitHub ↗` 跳转。
 2. **具体怎么测**：视口 `1440×900` + `390×844`；**全程在隔离临时仓 + mock `gh` 执行**（严禁请求真实 GitHub）：
    - 无主题 PR：打开 0 条目 PR（含同名不同目录文件 `a/index.js`、`b/index.js`），检查 `#viewSwitch` 隐藏逻辑、访问 `?view=outline` 回退与双端路径辨识。
-   - PR 操作栏：依次测试 `Approve`、`Request changes`、`Merge` 下拉选方式（merge/squash/rebase）+ **首次点击仅弹二次确认不发请求** + 取消不发请求 + 确认后 mock `gh` 记录参数、`Close` 二次确认、`GitHub ↗` 链接目标；另测 mock `gh` 失败报错、本地审阅隐藏操作栏与已合并/已关闭 PR 禁用对应操作。
-3. **怎么抓证据**：保存 mock `gh` 调用审计日志（验证确认前 0 次调用、确认后参数精确）；检查 `#viewSwitch` 隐藏态与操作栏交互态；截图 `qa16-notopic-390.png`、`qa16-pr-actions-1440.png`、`qa16-pr-merge-confirm-1440.png`。
+   - PR 操作栏与归档只读态：依次测试 `Approve`、`Request changes`、`Squash & Merge` / `Merge commit` / `Rebase & Merge` + **首次点击仅弹二次确认不发请求** + 取消不发请求 + 确认后 mock `gh` 记录参数、`Close PR` 二次确认、`Reopen PR`、`GitHub ↗` 链接目标；另测 mock `gh` 失败报错、本地审阅隐藏操作栏、已合并/已关闭 PR 按钮切换、`pr_meta.isArchived = true` 时显示 `Archived` 只读胶囊并隐藏全部写按钮（仅保留 `GitHub ↗`），以及 `/api/pr/*` 收到 400 归档错误时关闭弹窗并切入 `Archived` 只读态。
+3. **怎么抓证据**：保存 mock `gh` 调用审计日志（验证确认前 0 次调用、确认后参数精确）；检查 `#viewSwitch` 隐藏态、`Archived` 只读态与操作栏交互态；截图 `qa16-notopic-390.png`、`qa16-pr-actions-1440.png`、`qa16-pr-merge-confirm-1440.png`、`qa16-pr-archived-1440.png`。
 4. **合格证据标准**：
-   - **PASS**：无主题无正文 PR 自动落入文件视图且无空概览死入口；`Merge` / `Close` 必须经二次确认才触发 mock `gh`；`Approve`/`Request changes` 参数与反馈正确；失败时清晰报错；本地审阅不显示 PR 操作栏。
-   - **FAIL 红线**：无主题 PR 停在空白概览；单次点击 `Merge` 或 `Close` 无二次确认直接发写请求；本地审阅错误暴露 PR 操作栏；mock 失败后 UI 假装成功。
+   - **PASS**：无主题无正文 PR 自动落入 `Files` 视图且无空概览死入口；`Merge` / `Close PR` 必须经二次确认才触发 mock `gh`；`Approve`/`Request changes` 参数与反馈正确；归档 PR 隐藏全部写按钮仅保留 `Archived` + `GitHub ↗`；失败时清晰报错；本地审阅不显示 PR 操作栏。
+   - **FAIL 红线**：无主题 PR 停在空白概览；单次点击 `Merge` 或 `Close PR` 无二次确认直接发写请求；归档 PR 仍暴露写操作按钮；本地审阅错误暴露 PR 操作栏；mock 失败后 UI 假装成功。
 
 ## QA-17：真实大 PR 性能预算与多文件 Diff 流滚动帧率验收
 1. **负责模块与日常场景**：审阅 20–50+ 文件、千行级单文件 Diff 与多张表格 Markdown 的真实大 PR。
@@ -148,22 +148,22 @@
 
 ## QA-18：安卓窄屏与手机横屏日常阅读
 1. **负责模块与日常场景**：小屏安卓手机（`360×740`）与手机横屏（`844×390`）下的全链路日常阅读。
-2. **具体怎么测**：分别以 `360×740`（触屏）与 `844×390` 遍历：Hub 首页 → 同步浮层 → PR 多文件 Diff 流（含已阅折叠）→ Markdown 全文 → 概览（含 PR 描述与 PR 操作栏）→ 提交范围下拉框 → `base_changed` 横幅 → 收件箱。
+2. **具体怎么测**：分别以 `360×740`（触屏）与 `844×390` 遍历：Hub 首页 → 同步浮层 → PR 多文件 Diff 流（含已阅折叠与文件卡片内 `.stale-banner`）→ Markdown `Full` 视图 → `Overview`（含 `PR Description` 与 PR 操作栏 / `Archived` 只读态）→ 提交范围下拉框 → `Comments` 收件箱。
 3. **怎么抓证据**：全视图记录 `scrollWidth <= innerWidth`、顶栏按钮高度/是否换行重叠、横屏 `.m-bar` 可见性；截图 `qa18-360x740-scope.png`、`qa18-844x390-files.png`。
 4. **合格证据标准**：
    - **PASS**：双视口全路径零横向溢出、顶栏与紧凑栏无按钮重叠挤压、提交弹层与 PR 操作栏完整落在视口内、正文可视区充足。
    - **FAIL 红线**：360px 下任何弹层、横幅或卡片撑破视口；横屏 `844×390` 下吸顶栏占满屏幕或遮盖代码首行。
 
-## QA-19：多轮人机协作闭环（未改文件批注保留、`base_changed` 横幅与 V3 CLI 批处理）
-1. **负责模块与日常场景**：最核心的完整多轮人机协作——人类留批注并标已阅，Agent 用 V3 CLI 读批注改代码回复，人类复审未改文件保留与底基变更提醒。
+## QA-19：多轮人机协作闭环（未改文件批注保留、文件卡片内 `.stale-banner` 与 V3 CLI 批处理）
+1. **负责模块与日常场景**：最核心的完整多轮人机协作——人类留批注并点 `Mark reviewed`，Agent 用 V3 CLI 读批注改代码回复，人类复审未改文件保留与过期批注收纳。
 2. **具体怎么测**：视口 `1440×900` + `390×844`；隔离仓 2 文件（A、B）：
-   - Round 1：人类给概览条目、文件 A 行、文件 B 行各留批注并标文件 A 与 B 已阅（均自动折叠）。
+   - Round 1：人类给概览条目、文件 A 行、文件 B 行各留批注并点 `Mark reviewed`（均自动折叠为 `✓ Reviewed`）。
    - Round 2：Agent 用 V3 CLI 执行 `status --summary`、`comments --needs-reply`、仅修改文件 A 推新 commit、执行 `update --replace --expected-head <sha>` 与 `reply --body-file -`（并验证旧 `head` 必拒）。
-   - Round 3：人类刷新/回前台验收：确认未改文件 B 批注保持内联可见且 `outdated=false`、已阅折叠保持；改过的文件 A 自动解除已阅展开复审并清晰标注 `file_changed` 过时批注；另测推进/变更 PR `base` 后页面顶部正确呈现 `base_changed` 横幅；最后通过收件箱与 CLI `batch` / 多 ID `resolve` / `delete` 清理闭环。
-3. **怎么抓证据**：保存每轮 CLI JSON 输出 + 浏览器状态；截图 `qa19-round1-comment.png`、`qa19-round3-untouched-file.png`、`qa19-base-changed-banner.png`、`qa19-round3-inbox.png`；采指标 `untouchedFileInlineCount`、`untouchedFileOutdated`、`baseChangedBannerVisible`、`staleHeadRejected`。
+   - Round 3：人类刷新/回前台验收：确认未改文件 B 批注保持内联可见且 `outdated=false`、已阅折叠保持；改过的文件 A 自动解除已阅展开复审并将旧批注收纳进文件卡片内 `.stale-banner`（`Outdated comments (N)`）；另测推进/变更 PR `base` 后旧批注同样收纳在对应文件卡片内 `.stale-banner`（`Outdated comments (N)`）而不错误内联挂载；最后通过 `Comments` 收件箱与 CLI `batch` / 多 ID `resolve` / `delete` 清理闭环。
+3. **怎么抓证据**：保存每轮 CLI JSON 输出 + 浏览器状态；截图 `qa19-round1-comment.png`、`qa19-round3-untouched-file.png`、`qa19-stale-banner.png`、`qa19-round3-inbox.png`；采指标 `untouchedFileInlineCount`、`untouchedFileOutdated`、`staleBannerVisible`、`staleHeadRejected`。
 4. **合格证据标准**：
-   - **PASS**：旧 `head` 调 `update` 必报错保护；改过的文件 A 自动清除已阅需复审；未改文件 B 批注完整保留内联可见且不误判 `outdated`；`base` 变更时顶部展示清晰且不溢出的 `base_changed` 横幅；Agent 回复可见，解决→删除闭环零丢数据。
-   - **FAIL 红线**：未改文件 B 批注因文件 A 新提交从 Diff 蒸发或被标 `outdated`；`base` 变更无横幅提醒；旧 `head` 覆盖写坏审阅数据；Agent 回复刷新后仍不可见。
+   - **PASS**：旧 `head` 调 `update` 必报错保护；改过的文件 A 自动清除已阅需复审；未改文件 B 批注完整保留内联可见且不误判 `outdated`；`file_changed` / `base_changed` 过期批注收纳在文件卡片内 `.stale-banner`（`Outdated comments (N)`）且无溢出；`Agent replied` 可见，解决→删除闭环零丢数据。
+   - **FAIL 红线**：未改文件 B 批注因文件 A 新提交从 Diff 蒸发或被标 `outdated`；`base_changed` 过期批注错误内联挂载到新 Diff 行或无 `.stale-banner` 提示；旧 `head` 覆盖写坏审阅数据；Agent 回复刷新后仍不可见。
 
 ## QA-20：Hub 本地审阅与 PR 共存、V3 CLI 全命令与外部 `show-me-change` 技能契约核对
 1. **负责模块与日常场景**：同一仓库同时存在 GitHub PR 与同名本地审阅，以及冷启动 Agent 严格按 V3 CLI 全命令清单与独立 `skills` 仓库中的 `show-me-change` 技能契约读写批注、交付链接。
