@@ -1537,11 +1537,7 @@ def batch_comments(state, payload, author="agent"):
     for name, values in (("resolve", resolve_ids), ("reopen", reopen_ids), ("delete", delete_ids)):
         if not isinstance(values, list) or not all(type(x) is int for x in values):
             raise ValueError(f"{name} 必须为整数 ID 数组")
-    replied = []
-    resolved = []
-    reopened = []
-    deleted = []
-    touched = set()
+    reply_resolve_ids = set()
     for entry in replies:
         if (
             not isinstance(entry, dict)
@@ -1551,6 +1547,27 @@ def batch_comments(state, payload, author="agent"):
             or ("resolve" in entry and not isinstance(entry["resolve"], bool))
         ):
             raise ValueError("replies 条目须包含整数 id、非空 body 及可选布尔 resolve")
+        if entry.get("resolve"):
+            reply_resolve_ids.add(entry["id"])
+    resolve_set = set(resolve_ids) | reply_resolve_ids
+    reopen_set = set(reopen_ids)
+    delete_set = set(delete_ids)
+    conflict_res_reopen = sorted(resolve_set & reopen_set)
+    if conflict_res_reopen:
+        raise ValueError(
+            f"Conflicting batch operations (resolve and reopen) for comment IDs: {conflict_res_reopen}"
+        )
+    conflict_delete = sorted(delete_set & (resolve_set | reopen_set))
+    if conflict_delete:
+        raise ValueError(
+            f"Conflicting batch operations (delete with resolve/reopen) for comment IDs: {conflict_delete}"
+        )
+    replied = []
+    resolved = []
+    reopened = []
+    deleted = []
+    touched = set()
+    for entry in replies:
         cid = entry["id"]
         edit_comment(state, cid, {"reply": entry["body"]}, author)
         replied.append(cid)
@@ -2098,6 +2115,7 @@ def read_review_summary(file, *, fallback_repo=None):
     )
     raw_meta = stored.get("pr_meta")
     pr_state = _opt_str(raw_meta.get("state")) if isinstance(raw_meta, dict) else None
+    pr_archived = bool(raw_meta.get("isArchived")) if isinstance(raw_meta, dict) else False
     raw_repo = source.get("repo")
     repo = raw_repo if raw_repo and Path(raw_repo).is_dir() else fallback_repo
     base_ref = None if pr_num else source.get("base")
@@ -2116,6 +2134,7 @@ def read_review_summary(file, *, fallback_repo=None):
         "title": source.get("title") or (last_pr_title if pr_num else None) or file.stem,
         "pr": pr_num,
         "pr_state": pr_state,
+        "pr_archived": pr_archived,
         "repo": repo,
         "base_ref": base_ref,
         "head_ref": head_ref,
@@ -2132,12 +2151,15 @@ def read_review_summary(file, *, fallback_repo=None):
     }
 
 
+_SUMMARY_PR_META_KEYS = ("state", "isDraft", "isArchived", "mergeable", "reviewDecision")
+
+
 def summarize_state(state):
     files = file_progress(state)
     covered_commits = {sha for item in state.get("items", []) for sha in item.get("commits", ())}
     uncovered_commits = [c["sha"] for c in state.get("commits", []) if c["sha"] not in covered_commits]
     counts = comment_counts(state.get("comments", []))
-    return {
+    summary = {
         "review": state["review"],
         "title": state["title"],
         "base": state["base"],
@@ -2150,6 +2172,13 @@ def summarize_state(state):
         "comments": counts,
         "ready": not files["unread"] and not files["stale"] and not counts["open"],
     }
+    pr_num = state.get("pr")
+    if pr_num is not None:
+        raw_meta = state.get("pr_meta")
+        meta = raw_meta if isinstance(raw_meta, dict) else {}
+        summary["pr"] = pr_num
+        summary["pr_meta"] = {key: meta.get(key, DEFAULT_PR_META[key]) for key in _SUMMARY_PR_META_KEYS}
+    return summary
 
 
 def _read_db_source(file):

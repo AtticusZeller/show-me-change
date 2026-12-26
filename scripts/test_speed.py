@@ -2,6 +2,7 @@ import gzip
 import http.client
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess as sp
@@ -1621,6 +1622,340 @@ def test_batch_diffs_range_and_commit_byte_identical_and_cache_warming():
             finally:
                 proc.terminate()
                 proc.wait(timeout=6)
+
+
+def test_hub_http_errors_are_english_only():
+    cjk_re = re.compile(r"[\u4e00-\u9fff]")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        repo = root / "alpha"
+        repo.mkdir()
+        git(repo, "init", "-qb", "main")
+        git(repo, "config", "user.name", "Test")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "remote", "add", "origin", "https://github.com/demo/alpha.git")
+        git(repo, "commit", "--allow-empty", "-qm", "base")
+
+        # Create conflicting non-PR local reviews for both pr-12 and github-pr-12
+        store = repo / ".git/show-me-change"
+        store.mkdir(parents=True)
+        for slug in ("pr-12", "github-pr-12"):
+            c = sqlite3.connect(store / f"{slug}.sqlite3")
+            c.execute("CREATE TABLE review (id INTEGER PRIMARY KEY, data TEXT)")
+            rec = {
+                "source": {"repo": str(repo), "base": "main", "head": "main", "title": slug, "pr": None},
+                "items": [],
+                "comments": [],
+            }
+            c.execute("REPLACE INTO review VALUES (1, ?)", (json.dumps(rec),))
+            c.commit()
+            c.close()
+
+        h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+        h.pages["demo/alpha"] = {
+            "prs": [{"number": 12, "state": "OPEN", "title": "PR 12"}],
+            "updated": 1,
+        }
+        h.next_sync = 9999999999
+        h.refresh = lambda manual=False: None
+
+        with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
+            srv.hub = h
+            t = hub.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                base_url = f"http://127.0.0.1:{srv.server_port}"
+                expected_404 = [
+                    ("/r/demo/missing/pr/1/", "Repository not found"),
+                    ("/r/demo/missing/pr/1/api/state", "Repository not found"),
+                    ("/r/demo/missing/pr/1/api/state?prefetch=1", "Repository not found"),
+                    ("/r/demo/alpha/pr/99999/api/state", "Review not found"),
+                    ("/r/demo/alpha/pr/abc/", "Review not found"),
+                    ("/r/demo/alpha/pr/abc/api/state?prefetch=1", "Review not found"),
+                    ("/r/demo/alpha/local/nope/", "Not Found"),
+                ]
+                for path, expected_msg in expected_404:
+                    try:
+                        urllib.request.urlopen(base_url + path)
+                        raise AssertionError(f"expected 404 for {path}")
+                    except urllib.error.HTTPError as exc:
+                        assert exc.code == 404, (path, exc.code)
+                        body = exc.read().decode("utf-8")
+                        exc.close()
+                        assert not cjk_re.search(body), (path, body)
+                        payload = json.loads(body)
+                        assert payload == {"error": expected_msg}, (path, payload)
+
+                # Conflicting local review name -> 400 English error
+                try:
+                    urllib.request.urlopen(base_url + "/r/demo/alpha/pr/12/api/state")
+                    raise AssertionError("expected 400 for conflicting local review")
+                except urllib.error.HTTPError as exc:
+                    assert exc.code == 400, exc.code
+                    body = exc.read().decode("utf-8")
+                    exc.close()
+                    assert not cjk_re.search(body), body
+                    assert json.loads(body) == {"error": "A local review with the same name already exists"}
+
+                # Oversized /api/sync content length -> 400 English error
+                conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+                try:
+                    conn.putrequest("POST", "/api/sync")
+                    conn.putheader("Content-Type", "application/json")
+                    conn.putheader("Sec-Fetch-Site", "same-origin")
+                    conn.putheader("Content-Length", "70000")
+                    conn.endheaders()
+                    resp = conn.getresponse()
+                    body = resp.read().decode("utf-8")
+                    assert resp.status == 400, (resp.status, body)
+                    assert not cjk_re.search(body), body
+                    assert json.loads(body) == {"error": "Invalid content length"}
+                finally:
+                    conn.close()
+            finally:
+                srv.shutdown()
+                t.join(timeout=5)
+
+
+def test_cli_inbox_filters_closed_merged_archived_and_all_flag():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        repo = root / "alpha"
+        repo.mkdir()
+        git(repo, "init", "-qb", "main")
+        git(repo, "config", "user.name", "Test")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "remote", "add", "origin", "https://github.com/demo/alpha.git")
+        git(repo, "commit", "--allow-empty", "-qm", "base")
+        base = git(repo, "rev-parse", "HEAD")
+        git(repo, "switch", "-qc", "topic")
+        (repo / "a.py").write_text("a = 1\n")
+        git(repo, "add", ".")
+        git(repo, "commit", "-qm", "add a")
+        head = git(repo, "rev-parse", "HEAD")
+
+        store = repo / ".git/show-me-change"
+        store.mkdir(parents=True)
+
+        def write_pr_db(num, pr_meta=None):
+            c = sqlite3.connect(store / f"pr-{num}.sqlite3")
+            c.execute("CREATE TABLE review (id INTEGER PRIMARY KEY, data TEXT)")
+            rec = {
+                "source": {"repo": str(repo), "base": None, "head": None, "title": f"PR {num}", "pr": num},
+                "last_pr": [base, head, f"PR {num}"],
+                "items": [],
+                "comments": [{"id": 1, "resolved": False, "replies": []}],
+            }
+            if pr_meta is not None:
+                rec["pr_meta"] = pr_meta
+            c.execute("REPLACE INTO review VALUES (1, ?)", (json.dumps(rec),))
+            c.commit()
+            c.close()
+
+        write_pr_db(1, {"state": "OPEN", "isArchived": False})
+        write_pr_db(2, {"state": "OPEN", "isArchived": False})
+        write_pr_db(3, {"state": "CLOSED", "isArchived": False})
+        write_pr_db(4, {"state": "OPEN", "isArchived": False})
+        write_pr_db(5, {"state": "OPEN", "isArchived": True})
+        write_pr_db(6, None)
+
+        cache_dir = root / "cache"
+        cache_dir.mkdir(parents=True)
+        pages_payload = {
+            "prs": [
+                {"number": 1, "state": "OPEN", "repoArchived": False, "title": "PR 1"},
+                {"number": 2, "state": "MERGED", "repoArchived": False, "title": "PR 2"},
+                {"number": 4, "state": "OPEN", "repoArchived": True, "title": "PR 4"},
+            ],
+            "updated": 1,
+        }
+        (cache_dir / "demo@alpha.json").write_text(json.dumps(pages_payload))
+
+        h = hub.Hub({"demo/alpha": repo}, cache_dir, 180, readonly=True)
+
+        default_items = hub.cli_inbox(h, base_url="http://127.0.0.1:42739")
+        by_pr_default = {item["pr"]: (item["state"], item["repoArchived"]) for item in default_items}
+        assert by_pr_default == {
+            1: ("OPEN", False),
+            6: ("UNKNOWN", False),
+        }, default_items
+
+        all_items = hub.cli_inbox(h, base_url="http://127.0.0.1:42739", include_all=True)
+        by_pr_all = {item["pr"]: (item["state"], item["repoArchived"]) for item in all_items}
+        assert by_pr_all == {
+            1: ("OPEN", False),
+            2: ("MERGED", False),
+            3: ("CLOSED", False),
+            4: ("OPEN", True),
+            5: ("OPEN", True),
+            6: ("UNKNOWN", False),
+        }, all_items
+
+        cli_default = json.loads(
+            sp.check_output(
+                [sys.executable, str(SCRIPTS / "hub.py"), "--root", str(root), "--cache", str(cache_dir), "inbox"],
+                cwd=root,
+                env=GIT_ENV,
+                text=True,
+            )
+        )
+        assert {item["pr"]: (item["state"], item["repoArchived"]) for item in cli_default} == by_pr_default
+
+        cli_all = json.loads(
+            sp.check_output(
+                [
+                    sys.executable,
+                    str(SCRIPTS / "hub.py"),
+                    "--root",
+                    str(root),
+                    "--cache",
+                    str(cache_dir),
+                    "inbox",
+                    "--all",
+                ],
+                cwd=root,
+                env=GIT_ENV,
+                text=True,
+            )
+        )
+        assert {item["pr"]: (item["state"], item["repoArchived"]) for item in cli_all} == by_pr_all
+
+
+def test_summarize_state_pr_meta_and_batch_conflict_rejection():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        gh = root / "gh"
+        gh.write_text(
+            """#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+args = sys.argv[1:]
+if args[:2] == ["pr", "view"]:
+    print(Path("pr.json").read_text())
+elif args[:2] == ["repo", "view"]:
+    print(json.dumps({"isArchived": False, "viewerPermission": "ADMIN"}))
+else:
+    sys.exit(1)
+"""
+        )
+        gh.chmod(0o755)
+        old_path = os.environ["PATH"]
+        env = dict(GIT_ENV, PATH=f"{root}:{old_path}")
+        os.environ["PATH"] = env["PATH"]
+        try:
+            repo = root / "repo"
+            repo.mkdir()
+            git(repo, "init", "-qb", "main")
+            git(repo, "config", "user.name", "Test")
+            git(repo, "config", "user.email", "t@example.invalid")
+            git(repo, "commit", "--allow-empty", "-qm", "base")
+            base = git(repo, "rev-parse", "HEAD")
+            git(repo, "switch", "-qc", "topic")
+            (repo / "m.py").write_text("m = 1\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "add m")
+            head = git(repo, "rev-parse", "HEAD")
+
+            pr_json = {
+                "baseRefOid": base,
+                "headRefOid": head,
+                "title": "Summary PR",
+                "url": "https://github.com/demo/repo/pull/88",
+                "body": "desc",
+                "state": "OPEN",
+                "isDraft": True,
+                "author": {"login": "alice"},
+                "baseRefName": "main",
+                "headRefName": "topic",
+                "mergeable": "MERGEABLE",
+                "mergeStateStatus": "CLEAN",
+                "reviewDecision": "REVIEW_REQUIRED",
+            }
+            (repo / "pr.json").write_text(json.dumps(pr_json))
+
+            rev_pr = review.Review(str(repo), "pr-88")
+            src_pr = {"repo": rev_pr.repo, "base": None, "head": None, "title": None, "pr": 88}
+            with rev_pr.state(write=True, source=src_pr, include_stats=True) as st_pr:
+                pr_summary = review.summarize_state(st_pr)
+            assert pr_summary["pr"] == 88, pr_summary
+            assert pr_summary["pr_meta"] == {
+                "state": "OPEN",
+                "isDraft": True,
+                "isArchived": False,
+                "mergeable": "MERGEABLE",
+                "reviewDecision": "REVIEW_REQUIRED",
+            }, pr_summary
+
+            cli_pr_sum = json.loads(
+                sp.check_output(
+                    [sys.executable, str(SCRIPTS / "review.py"), "--pr", "88", "status", "--summary"],
+                    cwd=repo,
+                    env=env,
+                    text=True,
+                )
+            )
+            assert cli_pr_sum["pr"] == 88
+            assert cli_pr_sum["pr_meta"] == pr_summary["pr_meta"]
+
+            rev_loc = review.Review(str(repo), "local-batch")
+            src_loc = {"repo": rev_loc.repo, "base": "main", "head": "topic", "title": "Local", "pr": None}
+            with rev_loc.state(write=True, source=src_loc, include_stats=True) as st_loc:
+                loc_summary = review.summarize_state(st_loc)
+                assert "pr" not in loc_summary and "pr_meta" not in loc_summary, loc_summary
+                n1 = review.add_comment(rev_loc.repo, st_loc, {"item": "", "commit": head, "body": "note 1"})
+                n2 = review.add_comment(rev_loc.repo, st_loc, {"item": "", "commit": head, "body": "note 2"})
+                review.edit_comment(st_loc, n2["id"], {"resolved": True}, "agent")
+                c1, c2 = n1["id"], n2["id"]
+
+                conflict_payloads = [
+                    {"resolve": [c1], "reopen": [c1]},
+                    {"replies": [{"id": c1, "body": "should not persist", "resolve": True}], "reopen": [c1]},
+                    {"delete": [c2], "resolve": [c2]},
+                    {"delete": [c2], "reopen": [c2]},
+                    {"replies": [{"id": c2, "body": "should not persist", "resolve": True}], "delete": [c2]},
+                ]
+                for bad in conflict_payloads:
+                    try:
+                        review.batch_comments(st_loc, bad, "agent")
+                        raise AssertionError(f"expected ValueError for {bad}")
+                    except ValueError:
+                        pass
+                # Ensure zero partial mutations occurred in memory
+                by_id = {c["id"]: c for c in st_loc["comments"]}
+                assert by_id[c1]["replies"] == [] and by_id[c1]["resolved"] is False
+                assert by_id[c2]["replies"] == [] and by_id[c2]["resolved"] is True
+
+            # Verify CLI batch - rejects conflict atomically with non-zero exit
+            proc = sp.run(
+                [sys.executable, str(SCRIPTS / "review.py"), "--review", "local-batch", "batch", "-"],
+                input=json.dumps({"replies": [{"id": c1, "body": "nope", "resolve": True}], "reopen": [c1]}),
+                cwd=repo,
+                env=env,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+            assert proc.returncode != 0, proc
+            with rev_loc.state(local=True) as st_after_fail:
+                by_id_after = {c["id"]: c for c in st_after_fail["comments"]}
+                assert by_id_after[c1]["replies"] == [] and by_id_after[c1]["resolved"] is False
+
+            # Valid batch: reply+resolve on c1 and reopen on c2
+            with rev_loc.state(write=True, local=True) as st_ok:
+                res = review.batch_comments(
+                    st_ok,
+                    {"replies": [{"id": c1, "body": "fixed", "resolve": True}], "reopen": [c2]},
+                    "agent",
+                )
+                assert res == {
+                    "replied": [c1],
+                    "resolved": [c1],
+                    "reopened": [c2],
+                    "deleted": [],
+                    "updated": 2,
+                }, res
+        finally:
+            os.environ["PATH"] = old_path
 
 
 def load_tests(loader, tests, pattern):

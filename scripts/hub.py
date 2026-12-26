@@ -135,7 +135,7 @@ class Hub:
             except (RuntimeError, OSError, ValueError, TypeError):
                 with self.lock:
                     self.failed.add(name)
-                print("同步失败", name, file=sys.stderr, flush=True)
+                print("Sync failed:", name, file=sys.stderr, flush=True)
 
         try:
             with ThreadPoolExecutor(max_workers=3) as pool:
@@ -299,8 +299,10 @@ class Hub:
         return pick_pr_slug(number, existing) is not None
 
     def open_review(self, name, kind, key):
-        if name not in self.repos or kind != "pr" or not PR_KEY_RE.fullmatch(key):
-            raise LookupError
+        if name not in self.repos:
+            raise LookupError("Repository not found")
+        if kind != "pr" or not PR_KEY_RE.fullmatch(key):
+            raise LookupError("Review not found")
         number = int(key)
         repo = self.repos[name]
         with self.lock:
@@ -315,7 +317,7 @@ class Hub:
         existing = self.local_entries(name)
         bound = pick_pr_slug(number, existing, allow_new=False)
         if not bound and not any(x["number"] == number for x in self.pages.get(name, {}).get("prs", [])):
-            raise LookupError
+            raise LookupError("Review not found")
         slug = bound or pick_pr_slug(number, existing, allow_new=True)
         with self.lock:
             if (name, slug) not in self.reviews:
@@ -337,7 +339,7 @@ class Hub:
                     review.last_head = state["head"]
                 self._read_single_local(name, slug)
             elif (self._read_single_local(name, slug) or {}).get("pr") != number:
-                raise ValueError("同名本地审阅已存在，请打开本地记录。")
+                raise ValueError("A local review with the same name already exists")
         with self.lock:
             self._pr_slugs[(name, number)] = slug
         return review
@@ -347,11 +349,24 @@ def _review_url(base_url, repo_name, pr_number):
     return f"{base_url}/r/{repo_name}/pr/{pr_number}/"
 
 
-def cli_inbox(hub, *, base_url, awaiting=None):
+def cli_inbox(hub, *, base_url, awaiting=None, include_all=False):
     items = []
     for name, repo_path in hub.repos.items():
+        cached_prs = hub.pages.get(name, {}).get("prs", [])
+        pages_by_num = {pr["number"]: pr for pr in cached_prs if isinstance(pr, dict) and "number" in pr}
         for slug, info in hub.local_entries(name).items():
-            if not info.get("pr") or info["notes"] <= 0:
+            pr_num = info.get("pr")
+            if not pr_num or info["notes"] <= 0:
+                continue
+            page_pr = pages_by_num.get(pr_num)
+            raw_state = (page_pr.get("state") if page_pr else None) or info.get("pr_state")
+            pr_state = raw_state or "UNKNOWN"
+            repo_archived = bool(
+                (page_pr.get("repoArchived") if page_pr else False)
+                or info.get("pr_archived")
+                or info.get("isArchived")
+            )
+            if not include_all and (repo_archived or (raw_state and raw_state != "OPEN")):
                 continue
             if awaiting == "agent" and info["awaiting_agent"] <= 0:
                 continue
@@ -363,9 +378,11 @@ def cli_inbox(hub, *, base_url, awaiting=None):
                     "repo_path": str(repo_path),
                     "kind": "pr",
                     "slug": slug,
-                    "pr": info["pr"],
+                    "pr": pr_num,
+                    "state": pr_state,
+                    "repoArchived": repo_archived,
                     "title": info["title"],
-                    "url": _review_url(base_url, name, info["pr"]),
+                    "url": _review_url(base_url, name, pr_num),
                     "awaiting_agent": info["awaiting_agent"],
                     "awaiting_human": info["awaiting_human"],
                     "notes": info["notes"],
@@ -397,9 +414,12 @@ def cli_list(hub, *, base_url):
             if pr.get("state") != "OPEN" or pr.get("repoArchived"):
                 continue
             num = pr["number"]
-            seen_prs.add(num)
             bound = by_pr.get(num)
             loc_slug, loc_info = bound if bound else (None, {})
+            if loc_info.get("pr_archived") or loc_info.get("isArchived"):
+                seen_prs.add(num)
+                continue
+            seen_prs.add(num)
             prs.append(
                 {
                     "number": num,
@@ -422,7 +442,11 @@ def cli_list(hub, *, base_url):
             if num in seen_prs:
                 continue
             page_pr = pages_by_num.get(num)
-            if page_pr and page_pr.get("repoArchived"):
+            if (
+                (page_pr and page_pr.get("repoArchived"))
+                or loc_info.get("pr_archived")
+                or loc_info.get("isArchived")
+            ):
                 continue
             pr_state = (page_pr.get("state") if page_pr else None) or loc_info.get("pr_state")
             if pr_state and pr_state != "OPEN":
@@ -484,7 +508,7 @@ class Dashboard(Handler):
                 return self.send_error(403)
             size = int(self.headers.get("Content-Length", "0"))
             if size < 0 or size > 65536:
-                return self.send_error(400, "请求长度无效")
+                return self.send_error(400, "Invalid content length")
             if size > 0:
                 self.rfile.read(size)
             self._body_read = True
@@ -505,12 +529,16 @@ class Dashboard(Handler):
             return self.send_error(404)
         name, key, tail = match.groups()
         if tail == "/" and self.command == "GET":
-            if name not in hub.repos or not PR_KEY_RE.fullmatch(key):
-                return self.send_error(404, "未找到这份审阅")
+            if name not in hub.repos:
+                return self.send_error(404, "Repository not found")
+            if not PR_KEY_RE.fullmatch(key):
+                return self.send_error(404, "Review not found")
             return self.asset("index.html")
         if tail == "/api/state" and self.command == "GET" and parse_qs(query).get("prefetch") == ["1"]:
-            if name not in hub.repos or not PR_KEY_RE.fullmatch(key):
-                return self.send_error(404, "未找到这份审阅")
+            if name not in hub.repos:
+                return self.send_error(404, "Repository not found")
+            if not PR_KEY_RE.fullmatch(key):
+                return self.send_error(404, "Review not found")
             if not hub.has_local_review(name, "pr", key):
                 self.send_response(204)
                 self.send_header("Content-Length", "0")
@@ -519,8 +547,8 @@ class Dashboard(Handler):
                 return
         try:
             review = hub.open_review(name, "pr", key)
-        except LookupError:
-            return self.send_error(404, "未找到这份审阅")
+        except LookupError as exc:
+            return self.send_error(404, str(exc) or "Review not found")
         on_post = None
         if (
             self.command == "POST"
@@ -551,6 +579,12 @@ def main():
     sub = parser.add_subparsers(dest="command")
     inbox_cmd = sub.add_parser("inbox", help="跨仓库列出有未解决批注/待复核的 GitHub PR 审阅")
     inbox_cmd.add_argument("--awaiting", choices=["agent", "human"])
+    inbox_cmd.add_argument(
+        "--all",
+        dest="include_all",
+        action="store_true",
+        help="包含已合并、已关闭或归档仓库的 PR",
+    )
     inbox_cmd.add_argument("--root", type=Path, default=argparse.SUPPRESS)
     inbox_cmd.add_argument("--cache", type=Path, default=argparse.SUPPRESS)
     inbox_cmd.add_argument("--port", type=int, default=argparse.SUPPRESS)
@@ -567,7 +601,7 @@ def main():
             print("[]")
             return
         payload = (
-            cli_inbox(hub, base_url=base_url, awaiting=args.awaiting)
+            cli_inbox(hub, base_url=base_url, awaiting=args.awaiting, include_all=args.include_all)
             if args.command == "inbox"
             else cli_list(hub, base_url=base_url)
         )

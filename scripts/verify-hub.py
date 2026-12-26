@@ -244,16 +244,20 @@ else:
                 except urllib.error.HTTPError as exc:
                     assert exc.code == 301, exc.code
                     assert exc.headers.get("Location") == "/r/demo/alpha/pr/12/?view=outline", exc.headers
-                for local_url in (
+                for bad_url in (
                     "/r/demo/alpha/local/not-a-real-review/",
                     "/r/demo/beta/local/pr-12/",
                     "/r/demo/beta/local/pr-12",
+                    "/r/demo/missing/pr/1/",
+                    "/r/demo/alpha/pr/99999/api/state",
                 ):
                     try:
-                        opener.open(url + local_url)
-                        raise AssertionError(f"expected 404 for {local_url}")
+                        opener.open(url + bad_url)
+                        raise AssertionError(f"expected 404 for {bad_url}")
                     except urllib.error.HTTPError as exc:
-                        assert exc.code == 404, (local_url, exc.code)
+                        assert exc.code == 404, (bad_url, exc.code)
+                        err_body = exc.read().decode("utf-8")
+                        assert not re.search(r"[\u4e00-\u9fff]", err_body), (bad_url, err_body)
 
                 # 4. Verify SSR boot & ETag 304 on /api/pulls?scope=open (no non-PR entries in local)
                 r1 = desktop.request.get(url + "/api/pulls?scope=open&slim=1")
@@ -349,6 +353,7 @@ else:
                     and inbox_agent[0]["awaiting_agent"] == 1
                 ), inbox_agent
                 assert inbox_agent[0]["title"] == "alpha 示例改动", inbox_agent
+                assert inbox_agent[0]["state"] == "OPEN" and inbox_agent[0]["repoArchived"] is False, inbox_agent
                 assert hub_cli("inbox", "--awaiting", "human") == []
 
                 anchored = cli(root / "alpha", "comments")[0]
@@ -362,6 +367,7 @@ else:
                     and inbox_human[0]["reviewed_files"] == 1
                 ), inbox_human
                 assert inbox_human[0]["title"] == "alpha 示例改动", inbox_human
+                assert inbox_human[0]["state"] == "OPEN" and inbox_human[0]["repoArchived"] is False, inbox_human
                 assert hub_cli("inbox", "--awaiting", "agent") == []
 
                 listed = hub_cli("list")
@@ -375,6 +381,8 @@ else:
                 # Ephemeral file old.txt must be excluded consistently across status --summary, review list, and Hub
                 alpha_sum = cli(root / "alpha", "status", "--summary")
                 assert alpha_sum["files"] == {"total": 1, "read": ["doc.md"], "unread": [], "stale": []}, alpha_sum
+                assert alpha_sum["pr"] == 12 and alpha_sum["pr_meta"]["state"] == "OPEN", alpha_sum
+                assert alpha_sum["pr_meta"]["isArchived"] is False, alpha_sum
                 alpha_rev_list = json.loads(cmd(root / "alpha", sys.executable, APP / "scripts/review.py", "list"))
                 assert alpha_rev_list[0]["reviewed_files"] == 1 and alpha_rev_list[0]["total_files"] == 1, alpha_rev_list
 
