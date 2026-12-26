@@ -1161,14 +1161,26 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.send_body(body, 200, content_type, compressed, tag)
 
-    def respond(self, data, code=200, content_type="application/json"):
-        body = data if isinstance(data, bytes) else json.dumps(data).encode()
-        use_gzip = len(body) >= 1024 and self.accepts_gzip()
-        if use_gzip:
-            body = gzip.compress(body, compresslevel=1)
-        self.send_body(body, code, content_type, use_gzip)
+    def respond(self, data, code=200, content_type="application/json", *, etag=False, immutable=False):
+        raw = data if isinstance(data, bytes) else json.dumps(data).encode()
+        tag = None
+        if etag and code == 200:
+            tag = '"' + sha256(raw).hexdigest() + '"'
+            if self.headers.get("If-None-Match") == tag:
+                self.send_response(304)
+                self.send_header("ETag", tag)
+                self.send_header("Vary", "Accept-Encoding")
+                self.send_header(
+                    "Cache-Control",
+                    "private, max-age=3600, immutable" if immutable else "private, no-cache",
+                )
+                self.end_headers()
+                return
+        use_gzip = len(raw) >= 1024 and self.accepts_gzip()
+        body = gzip.compress(raw, compresslevel=1) if use_gzip else raw
+        self.send_body(body, code, content_type, use_gzip, tag, immutable=immutable)
 
-    def send_body(self, body, code, content_type, use_gzip, tag=None):
+    def send_body(self, body, code, content_type, use_gzip, tag=None, *, immutable=False):
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
@@ -1177,7 +1189,8 @@ class Handler(BaseHTTPRequestHandler):
         if tag:
             self.send_header("ETag", tag)
             self.send_header("Vary", "Accept-Encoding")
-        self.send_header("Cache-Control", "private, no-cache" if tag else "no-store")
+        cache = "private, max-age=3600, immutable" if immutable and tag else ("private, no-cache" if tag else "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
@@ -1201,6 +1214,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == "GET" and path in PUBLIC_ASSETS:
                 return self.asset(path[1:], PUBLIC_ASSETS[path])
             return self.dispatch(path, query)
+        except (BrokenPipeError, ConnectionResetError):
+            return
         except (ValueError, TypeError, RecursionError) as exc:
             self.send_error(400, str(exc))
         except ERRORS as exc:
@@ -1220,13 +1235,13 @@ class Handler(BaseHTTPRequestHandler):
                 if review.last_head and state["head"] != review.last_head:
                     print("SHOW_ME_CHANGE_HEAD", state["head"], flush=True)
                 review.last_head = state["head"]
-            return self.respond(state)
+            return self.respond(state, etag=True)
         if path == "/api/diff":
-            return self.respond(diff(review, query))
+            return self.respond(diff(review, query), etag=True, immutable=True)
         if path == "/api/range":
-            return self.respond(range_diff_api(review, query))
+            return self.respond(range_diff_api(review, query), etag=True, immutable=True)
         if path == "/api/file":
-            return self.respond(file_content(review, query))
+            return self.respond(file_content(review, query), etag=True, immutable=True)
         self.send_error(404)
 
     def post(self, review, path):

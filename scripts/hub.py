@@ -13,10 +13,10 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock, Thread
 from time import time
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote
 
 from github_sync import sync
-from review import ERRORS, Handler, Review, db_stamp, run
+from review import ASSETS, ERRORS, Handler, Review, db_stamp, run
 
 
 def discover(root):
@@ -96,8 +96,10 @@ class Hub:
     def fetch(self, manual):
         def pull(name):
             try:
-                prior = self.pages.get(name, {})
-                prs = sync(name, None if manual else prior.get("prs"))
+                with self.lock:
+                    prior = self.pages.get(name, {})
+                    was_failed = name in self.failed
+                prs = sync(name, None if (manual and was_failed) else prior.get("prs"))
                 page = {"prs": prs, "updated": int(time())}
                 path = self.cache_path(name)
                 tmp = path.with_suffix(".tmp")
@@ -183,7 +185,9 @@ class Hub:
             self._local_cache[name] = fresh_cache
         return result
 
-    def snapshot(self):
+    _SLIM_KEYS = ("number", "title", "state", "isDraft", "updatedAt", "additions", "deletions", "author")
+
+    def snapshot(self, scope="all", *, slim=False):
         with self.lock:
             pages = dict(self.pages)
             failed = set(self.failed)
@@ -191,13 +195,35 @@ class Hub:
         entries = []
         for name in self.repos:
             page = pages.get(name, {})
-            try:
-                local = self.local_entries(name)
-            except ERRORS:
+            raw_prs = page.get("prs", [])
+            history_count = sum(1 for p in raw_prs if p.get("state") != "OPEN")
+            if scope == "open":
+                prs = [p for p in raw_prs if p.get("state") == "OPEN"]
+            elif scope == "history":
+                prs = [p for p in raw_prs if p.get("state") != "OPEN"]
+            else:
+                prs = raw_prs
+            if slim:
+                prs = [{k: p[k] for k in self._SLIM_KEYS if k in p} for p in prs]
+            if scope == "history":
                 local = {}
-                failed.add(name)
-            entries.append({"name": name, "failed": name in failed, "local": local, **page})
-        return {"repositories": entries, "syncing": busy}
+            else:
+                try:
+                    local = self.local_entries(name)
+                except ERRORS:
+                    local = {}
+                    failed.add(name)
+            entry = {
+                "name": name,
+                "failed": name in failed,
+                "local": local,
+                "prs": prs,
+                "historyCount": history_count,
+            }
+            if "updated" in page:
+                entry["updated"] = page["updated"]
+            entries.append(entry)
+        return {"repositories": entries, "syncing": busy, "scope": scope}
 
     def open_review(self, name, kind, key):
         if name not in self.repos:
@@ -256,12 +282,23 @@ class Dashboard(Handler):
     def dispatch(self, path, query):
         hub = self.server.hub
         if path == "/" and self.command == "GET":
+            hub.refresh()
+            html = (ASSETS / "hub.html").read_text(encoding="utf-8")
+            if "<!--BOOT-->" in html:
+                boot = json.dumps(hub.snapshot("open", slim=True), separators=(",", ":")).replace("</", "<\\/")
+                html = html.replace("<!--BOOT-->", f'<script id="boot" type="application/json">{boot}</script>', 1)
+                return self.respond(html.encode("utf-8"), 200, "text/html; charset=utf-8", etag=True)
             return self.asset("hub.html")
         if path == "/manifest.webmanifest" and self.command == "GET":
             return self.asset("manifest.webmanifest", "application/manifest+json")
         if path == "/api/pulls" and self.command == "GET":
             hub.refresh()
-            return self.respond(hub.snapshot())
+            params = parse_qs(query)
+            scope = params.get("scope", ["all"])[0]
+            if scope not in ("all", "open", "history"):
+                scope = "all"
+            slim = params.get("slim") == ["1"] or scope in ("open", "history")
+            return self.respond(hub.snapshot(scope, slim=slim), etag=True)
         if path == "/api/sync" and self.command == "POST":
             if (
                 self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
