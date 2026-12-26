@@ -159,12 +159,22 @@ def exercise(page, url, cli, first, last, git, root, folder, mobile):
     assert resp.value.ok
     expect(topic_read_btn).to_have_attribute("aria-pressed", "true")
     expect(topic_read_btn).to_have_text("✓ Reviewed")
-    expect(page.locator("#heroMeta")).to_contain_text("4/4 reviewed")
+    expect(page.locator("#ovReviewedText")).to_contain_text("4 / 4 files")
     with page.expect_response("**/api/reviewed") as resp:
         act(topic_read_btn)
     assert resp.value.ok
     expect(topic_read_btn).to_have_attribute("aria-pressed", "false")
-    expect(page.locator("#heroMeta")).to_contain_text("0/4 reviewed")
+    expect(page.locator("#ovReviewedText")).to_contain_text("0 / 4 files")
+
+    # Overview dual-column metadata rail, View tabs (Overview | Diff), and Copy Link button
+    expect(page.locator('#viewSwitch button[data-view="outline"]')).to_have_text("Overview")
+    expect(page.locator('#viewSwitch button[data-view="files"]')).to_have_text("Diff")
+    expect(page.locator("#prReviewBtn")).to_have_count(0)
+    expect(page.locator("#ovStatusValue")).to_contain_text("Local review")
+    expect(page.locator(".ov-activity")).to_contain_text("补充使用说明")
+    act(page.locator("#copyLinkBtn"))
+    expect(page.locator("#toast")).to_contain_text("Link copied")
+    page.screenshot(path=folder / "overview.png")
 
     # Double-click inline code word in Overview must NOT flash-open composer or eat selection
     if not mobile:
@@ -356,11 +366,36 @@ def exercise(page, url, cli, first, last, git, root, folder, mobile):
     expect(card_loc(page, "docs/使用说明.md")).not_to_have_class(re.compile(r"\bis-collapsed\b"))
     expect(card_loc(page, "docs/使用说明.md").locator(".diff-body")).to_contain_text("行内意见。")
 
-    # Desktop: single-commit scope + single-commit comment (C-Blocking #2) + r shortcut auto-collapse & advance
+    # Desktop: Files N collapse toggle + Filter files... + 2-line Commits popover & hover card + single-commit comment + r shortcut
     if not mobile:
+        # Files N button collapses and restores file tree sidebar
+        expect(page.locator("#filesTreeToggle")).to_contain_text("Files")
+        expect(page.locator("#filesTreeToggle")).to_contain_text("4")
+        act(page.locator("#filesTreeToggle"))
+        expect(page.locator("#sidebar")).to_be_hidden()
+        act(page.locator("#filesTreeToggle"))
+        expect(page.locator("#sidebar")).to_be_visible()
+
+        # Filter files... filters sidebar tree in real time and clears on Escape
+        filter_inp = page.locator("#fileFilterInput")
+        filter_inp.fill("alpha")
+        expect(page.locator("#sidebarTree .tree-file")).to_have_count(1)
+        expect(page.locator("#sidebarTree .tree-file").first).to_contain_text("SKILL.md")
+        filter_inp.press("Escape")
+        expect(page.locator("#sidebarTree .tree-file")).to_have_count(4)
+
+        # Linear 2-line Commits popover + hover detail card
         act(page.locator("#scopeToggle"))
         expect(page.locator("#scopePop .scope-opt")).to_have_count(3)
-        act(page.locator(f'#scopePop [data-pick-commit="{last}"]'))
+        expect(page.locator("#scopePop .scope-all")).to_contain_text("All commits")
+        expect(page.locator("#scopePop .scope-commit")).to_have_count(2)
+        last_opt = page.locator(f'#scopePop [data-pick-commit="{last}"]')
+        last_opt.hover()
+        expect(page.locator("#commitHoverCard")).to_be_visible()
+        expect(page.locator("#commitHoverCard")).to_contain_text(last[:7])
+        expect(page.locator("#commitHoverCard")).to_contain_text("添加示例")
+        page.screenshot(path=folder / "commits-popover.png")
+        act(last_opt)
         expect(page.locator("#fileStream .file-card")).to_have_count(1)
         expect(card_loc(page, "example.txt").locator(".diff-body")).to_contain_text("示例内容")
         # Add a single-commit comment (!c.base) on example.txt
@@ -372,7 +407,8 @@ def exercise(page, url, cli, first, last, git, root, folder, mobile):
         # Clear single-commit scope -> merged range diff must NOT mount single-commit comment inline,
         # but surfaces it in .stale-banner with Commit <sha> so there is no ghost blue dot!
         act(page.locator("#scopeClear"))
-        expect(page.locator("#scopeToggle")).to_contain_text("2 commits")
+        expect(page.locator("#scopeToggle")).to_contain_text("Commits")
+        expect(page.locator("#scopeToggle")).to_contain_text("2")
         expect(card_loc(page, "example.txt").locator(".diff-body")).to_contain_text("示例行需要补充边界说明。")
         expect(card_loc(page, "example.txt").locator(".diff-body")).not_to_contain_text("单提交批注内容。")
         expect(card_loc(page, "example.txt").locator(".stale-banner")).to_contain_text("Commit comments (1)")
@@ -421,6 +457,18 @@ def exercise(page, url, cli, first, last, git, root, folder, mobile):
         act(page.locator('#sidebar .tree-file[data-open-file="docs/使用说明.md"]'))
     expect(card_loc(page, "docs/使用说明.md").locator(".diff-body .inline-thread")).to_contain_text("行内意见。")
     expect(card_loc(page, "example.txt").locator(".stale-banner")).to_contain_text("Outdated comments (1)")
+    if not mobile:
+        # example.txt was marked reviewed before c3 modified it -> shows Linear orange "Modified after review" pill & sidebar orange dot!
+        expect(card_loc(page, "example.txt").locator(".stale-pill")).to_have_text("Modified after review")
+        expect(page.locator('#sidebar .tree-file[data-open-file="example.txt"] .stale-dot')).to_be_visible()
+        page.screenshot(path=folder / "modified-after-review.png")
+        # Re-checking ☐ Reviewed clears "Modified after review" pill & orange dot and auto-collapses card
+        with page.expect_response("**/api/reviewed") as rev_resp:
+            act(card_loc(page, "example.txt").locator('[data-card-read="example.txt"]'))
+        assert rev_resp.value.ok
+        expect(card_loc(page, "example.txt")).to_have_class(re.compile(r"\bis-collapsed\b"))
+        expect(card_loc(page, "example.txt").locator(".stale-pill")).to_have_count(0)
+        expect(page.locator('#sidebar .tree-file[data-open-file="example.txt"] .stale-dot')).to_have_count(0)
     assert_english_chrome(page)
 
     # Switching from mid-Files to Comments must scroll to top (scrollY === 0)
@@ -464,14 +512,13 @@ def _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mo
         "state": "OPEN",
         "isDraft": False,
         "author": "octocat",
-        "url": "https://github.com/org/repo/pull/42",
+        "url": "https://github.com/AtticusZeller/skills/pull/42",
         "baseRefName": "main",
-        "headRefName": "feat/w4-ui",
+        "headRefName": "feat/w8-ui",
         "mergeable": "MERGEABLE",
         "mergeStateStatus": "CLEAN",
         "reviewDecision": "REVIEW_REQUIRED",
     }
-    review_calls = []
     merge_calls = []
     close_calls = []
     reopen_calls = []
@@ -490,16 +537,6 @@ def _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mo
             route.fulfill(response=resp)
             return
         route.fulfill(response=resp, json=build_state(resp.json()))
-
-    def handle_review(route):
-        payload = route.request.post_data_json
-        review_calls.append(payload)
-        if payload["action"] == "approve":
-            pr_state["reviewDecision"] = "APPROVED"
-        elif payload["action"] == "request_changes":
-            pr_state["reviewDecision"] = "CHANGES_REQUESTED"
-        resp = page.request.get(url + "/api/state")
-        route.fulfill(status=200, json=build_state(resp.json()))
 
     def handle_merge(route):
         payload = route.request.post_data_json
@@ -521,30 +558,28 @@ def _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mo
         route.fulfill(status=200, json=build_state(resp.json()))
 
     page.route("**/api/state*", handle_state)
-    page.route("**/api/pr/review", handle_review)
     page.route("**/api/pr/merge", handle_merge)
     page.route("**/api/pr/close", handle_close)
     page.route("**/api/pr/reopen", handle_reopen)
 
     page.goto(url)
     expect(page.locator("#prActions")).to_be_visible()
-    expect(page.locator("#prReviewBtn")).to_be_visible()
+    expect(page.locator("#prReviewBtn")).to_have_count(0)
     expect(page.locator("#prMergeTrigger")).to_have_text("Squash & Merge")
-    expect(page.locator("#prGhBtn")).to_have_attribute("href", "https://github.com/org/repo/pull/42")
+    expect(page.locator("#prGhBtn")).to_have_attribute("href", "https://github.com/AtticusZeller/skills/pull/42")
+    expect(page.locator("#prGhBtn")).to_have_attribute("title", "AtticusZeller/skills#42")
+    expect(page.locator("#prGhBtn")).to_contain_text("#42")
     if not mobile:
-        expect(page.locator("#heroStatePill")).to_have_text("Open")
-        expect(page.locator(".pr-branch")).to_contain_text("main")
-        expect(page.locator(".pr-branch")).to_contain_text("feat/w4-ui")
+        expect(page.locator("#prGhBtn")).to_contain_text("skills#42")
+        expect(page.locator("#ovStatusValue")).to_contain_text("Open")
+        expect(page.locator(".ov-branch")).to_contain_text("main")
+        expect(page.locator(".ov-branch")).to_contain_text("feat/w8-ui")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert_english_chrome(page)
     page.screenshot(path=folder / f"pr-bar-{width}.png")
 
-    # Outline PR description card + dedup badges + expanded scroll restore + relative link jump with #anchor
-    page.locator('#viewSwitch button[data-view="outline"]').click()
+    # Overview PR description frameless block + expanded scroll restore + relative link jump with #anchor
     expect(page.locator("#prDescCard")).to_be_visible()
-    expect(page.locator("#prDescCard .pr-state-pill")).to_have_count(0)
-    expect(page.locator("#prDescCard .pr-gh-link")).to_have_count(0)
-    expect(page.locator(".pr-desc-author")).to_have_text("@octocat")
     expect(page.locator("#prDescClip")).to_have_class("pr-desc-clip is-collapsed")
     expect(page.locator("#prDescToggle")).to_have_text("Show more")
     page.locator("#prDescToggle").click()
@@ -559,52 +594,12 @@ def _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mo
         page.wait_for_timeout(120)
         restored_y = page.evaluate("() => window.scrollY")
         assert abs(restored_y - saved_outline_y) <= 24, f"Expanded PR desc scroll jump: saved={saved_outline_y}, restored={restored_y}"
-    # Click relative link inside PR description card -> switches to files view & scrolls to #参数说明
+    # Click relative link inside PR description -> switches to Diff view & scrolls to #参数说明
     page.locator("#prDescBody a", has_text="参数说明").click()
     doc_card = card_loc(page, "docs/使用说明.md")
     expect(doc_card.locator(".md-body h2")).to_have_text("参数说明")
 
-    # Approve flow (one-click Approve + Request changes validation + block error bar + Cmd/Ctrl+Enter)
-    page.locator("#prReviewBtn").click()
-    expect(page.locator("#prReviewPop")).to_be_visible()
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    page.locator('[data-review-act="request_changes"]').click()
-    page.locator("#prReviewSubmit").click()
-    expect(page.locator("#prReviewErr")).to_contain_text("Please enter a review comment")
-    pop_layout = page.evaluate(
-        """() => {
-          const err = document.querySelector('#prReviewErr')
-          const foot = document.querySelector('#prReviewPop .pr-pop-foot')
-          const btns = [...document.querySelectorAll('#prReviewPop .pr-pop-foot button')]
-          const er = err.getBoundingClientRect()
-          const fr = foot.getBoundingClientRect()
-          return {
-            errAboveFoot: er.bottom <= fr.top + 2,
-            buttons: btns.map(b => ({
-              text: b.textContent.trim(),
-              h: Math.round(b.getBoundingClientRect().height),
-              ws: getComputedStyle(b).whiteSpace,
-            })),
-          }
-        }"""
-    )
-    assert pop_layout["errAboveFoot"], f"Expected #prReviewErr above footer buttons: {pop_layout}"
-    for b in pop_layout["buttons"]:
-        assert b["ws"] == "nowrap" and b["h"] <= 36, f"PR popover button wrapped/deformed: {pop_layout}"
-    assert len(review_calls) == 0
-    page.locator("#prReviewBody").fill("请补充单测")
-    page.locator("#prReviewBody").press("Control+Enter")
-    expect(page.locator("#prReviewPop")).to_have_count(0)
-    assert review_calls[-1] == {"action": "request_changes", "body": "请补充单测"}
-
-    page.locator("#prReviewBtn").click()
-    page.locator('[data-review-act="approve"]').click()
-    page.locator("#prReviewSubmit").click()
-    expect(page.locator("#prReviewPop")).to_have_count(0)
-    assert review_calls[-1] == {"action": "approve", "body": ""}
-    expect(page.locator("#prReviewBtn")).to_have_class(re.compile(r"\bis-approved\b"))
-
-    # Close PR -> Closed -> Reopen PR -> Open
+    # Close PR -> Closed -> Reopen PR -> Open (with outside-click dismissal without click-through)
     page.locator("#prMergeMenuBtn").click()
     expect(page.locator("#prMergePop")).to_be_visible()
     page.locator("#prCloseMenuBtn").click()
@@ -613,8 +608,6 @@ def _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mo
     page.locator("#prCloseConfirmBtn").click()
     expect(page.locator("#prReopenBtn")).to_be_visible()
     assert len(close_calls) == 1
-    expect(page.locator("#heroStatePill")).to_be_visible()
-    expect(page.locator("#heroStatePill")).to_have_text("Closed")
     page.locator("#prReopenBtn").click()
     expect(page.locator("#prMergeTrigger")).to_be_visible()
     assert len(reopen_calls) == 1
@@ -633,8 +626,8 @@ def _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mo
     expect(page.locator("#prMergeTrigger")).to_have_count(0)
     expect(page.locator("#prReviewBtn")).to_have_count(0)
     assert merge_calls == [{"method": "rebase", "delete_branch": True}]
-    expect(page.locator("#heroStatePill")).to_be_visible()
-    expect(page.locator("#heroStatePill")).to_have_text("Merged")
+    page.locator('#viewSwitch button[data-view="outline"]').click()
+    expect(page.locator("#ovStatusValue")).to_contain_text("Merged")
     assert not errors, errors
     page.close()
 
@@ -911,7 +904,7 @@ def exercise_pr_and_regressions(browser, url, folder):
     page_rf.unroute_all(behavior="ignoreErrors")
     page_rf.close()
 
-    # 6. Topic-less PR without pr_body on mobile -> #inboxBtn stays right-aligned
+    # 6. Topic-less PR without pr_body on mobile -> #inboxBtn stays right-aligned, Overview/Diff tabs remain accessible
     page2 = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
     page2.set_default_timeout(6000)
 
@@ -924,20 +917,21 @@ def exercise_pr_and_regressions(browser, url, folder):
 
     page2.route("**/api/state*", inject_no_outline)
     page2.goto(url)
-    expect(page2.locator("#viewSwitch")).to_be_hidden()
+    expect(page2.locator("#viewSwitch")).to_be_visible()
     box = page2.locator("#inboxBtn").bounding_box()
-    assert box and box["x"] > 280, f"inboxBtn drifted left: {box}"
+    assert box and box["x"] > 260, f"inboxBtn drifted left: {box}"
+    assert page2.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page2.close()
 
     # 7. Archived repository read-only PR UI (desktop & mobile) + READ permission + 400 archived recovery
     for width, height, mobile in ((1440, 900, False), (390, 844, True)):
         _exercise_archived_pr_viewport(browser, url, folder, width, height, mobile)
 
-    # 7b. viewerPermission READ hides Merge/Close/Reopen while keeping Approve + GitHub ↗;
-    #     400 archived error closes popover, refreshes into Archived read-only UI, and shows toast
+    # 7b. viewerPermission READ hides Merge/Close/Reopen and shows single Read-only pill;
+    #     WRITE PR hitting 400 archived error on merge closes popover, refreshes into Archived UI, and shows toast
     page_perm = browser.new_page(viewport={"width": 1366, "height": 844})
     page_perm.set_default_timeout(6000)
-    perm_state = {"archived": False}
+    perm_state = {"archived": False, "perm": "READ"}
 
     def handle_perm_state(route):
         resp = route.fetch()
@@ -951,7 +945,7 @@ def exercise_pr_and_regressions(browser, url, folder):
             "state": "OPEN",
             "isDraft": False,
             "isArchived": perm_state["archived"],
-            "viewerPermission": "READ",
+            "viewerPermission": perm_state["perm"],
             "author": "octocat",
             "url": "https://github.com/org/readonly-repo/pull/45",
             "baseRefName": "main",
@@ -959,26 +953,30 @@ def exercise_pr_and_regressions(browser, url, folder):
         }
         route.fulfill(response=resp, json=data)
 
-    def handle_archived_review_err(route):
+    def handle_archived_merge_err(route):
         perm_state["archived"] = True
         route.fulfill(status=400, json={"error": "Repository is archived and read-only"})
 
     page_perm.route("**/api/state*", handle_perm_state)
-    page_perm.route("**/api/pr/review", handle_archived_review_err)
+    page_perm.route("**/api/pr/merge", handle_archived_merge_err)
     page_perm.goto(url)
-    expect(page_perm.locator("#prReviewBtn")).to_be_visible()
+    expect(page_perm.locator("#prReviewBtn")).to_have_count(0)
     expect(page_perm.locator("#prMergeTrigger")).to_have_count(0)
     expect(page_perm.locator("#heroReadonlyPill")).to_be_visible()
     expect(page_perm.locator("#heroReadonlyPill")).to_have_text("Read-only")
     expect(page_perm.locator("#prGhBtn")).to_be_visible()
-    page_perm.locator("#prReviewBtn").click()
-    expect(page_perm.locator("#prReviewPop")).to_be_visible()
-    page_perm.locator("#prReviewSubmit").click()
-    expect(page_perm.locator("#prReviewPop")).to_have_count(0)
-    expect(page_perm.locator("#prArchivedBadge")).to_have_count(0)
+
+    # Flip to WRITE, refresh, attempt merge -> 400 archived -> transitions cleanly to single Archived pill
+    perm_state["perm"] = "WRITE"
+    page_perm.locator("#refreshBtn").click()
+    expect(page_perm.locator("#prMergeTrigger")).to_be_visible()
+    page_perm.locator("#prMergeTrigger").click()
+    expect(page_perm.locator("#prMergeConfirmPop")).to_be_visible()
+    page_perm.locator("#prMergeConfirmBtn").click()
+    expect(page_perm.locator("#prMergeConfirmPop")).to_have_count(0)
     expect(page_perm.locator("#heroArchivedPill")).to_have_text("Archived")
     expect(page_perm.locator("#heroReadonlyPill")).to_have_count(0)
-    expect(page_perm.locator("#prReviewBtn")).to_have_count(0)
+    expect(page_perm.locator("#prMergeTrigger")).to_have_count(0)
     expect(page_perm.locator("#toast")).to_contain_text("archived")
     page_perm.close()
 
@@ -991,7 +989,7 @@ def exercise_pr_and_regressions(browser, url, folder):
         route.fulfill(status=200, json={"content": big_content, "binary": False, "deleted": False})
 
     page_big.route("**/api/file*", handle_big_file)
-    page_big.goto(url + "?view=files")
+    page_big.goto(url + "?file=example.txt")
     ex_big = card_loc(page_big, "example.txt")
     expect(ex_big.locator(".diff-body")).to_contain_text("示例内容")
     ex_big.locator('.file-mode button[data-set-mode="full"]').click()
@@ -1164,7 +1162,7 @@ def exercise_lazy_inbox_jump(browser, folder):
                         }""",
                         nxt_name,
                     )
-                    assert 40 <= r_pos["top"] <= 80 and r_pos["top"] < r_pos["innerHeight"], (
+                    assert 80 <= r_pos["top"] <= 116 and r_pos["top"] < r_pos["innerHeight"], (
                         f"Pressing r on {cur_name} overshot {nxt_name}: {r_pos}"
                     )
                     assert r_pos["activeFile"] == nxt_name and r_pos["cardActive"], (
@@ -1370,6 +1368,232 @@ def exercise_batch_diffs_commit_and_fallback(browser, url, last):
     ctx.close()
 
 
+
+
+def exercise_hub_single_shell(browser, url, folder):
+    """Verify Hub single-shell mode (#hubBoot): persistent left Reviews sidebar, zero-reload pushState PR switch, history lazy load, [ / focus toggle, search, popstate, and mobile list/drawer."""
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = ctx.new_page()
+    page.set_default_timeout(6000)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+
+    real_state, real_diffs = _fetch_real_range_diffs(page, url)
+    open_snapshot = {
+        "repositories": [
+            {
+                "name": "AtticusZeller/skills",
+                "failed": False,
+                "historyCount": 2,
+                "local": {
+                    "pr-144": {
+                        "title": "feat(ui): Linear Reviews single-shell",
+                        "pr": 144,
+                        "topics": 1,
+                        "notes": 2,
+                        "awaiting_human": 1,
+                        "awaiting_agent": 0,
+                        "reviewed_files": 1,
+                        "total_files": 4,
+                        "updated_at": "2026-12-26T00:00:00Z",
+                    }
+                },
+                "prs": [
+                    {
+                        "number": 144,
+                        "title": "feat(ui): Linear Reviews single-shell",
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-26T04:00:00Z",
+                        "additions": 53,
+                        "deletions": 26,
+                        "author": "AtticusZeller",
+                    },
+                    {
+                        "number": 145,
+                        "title": "fix(reader): pin jump alignment",
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-26T03:00:00Z",
+                        "additions": 12,
+                        "deletions": 4,
+                        "author": "AtticusZeller",
+                    },
+                ],
+            }
+        ],
+        "syncing": False,
+        "scope": "open",
+    }
+    history_snapshot = {
+        "repositories": [
+            {
+                "name": "AtticusZeller/skills",
+                "failed": False,
+                "historyCount": 2,
+                "local": {},
+                "prs": [
+                    {
+                        "number": 143,
+                        "title": "docs(repo): align docs allowlist",
+                        "state": "MERGED",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-25T20:00:00Z",
+                        "additions": 11,
+                        "deletions": 2,
+                        "author": "AtticusZeller",
+                    },
+                    {
+                        "number": 120,
+                        "title": "chore(old): archived experiment",
+                        "state": "CLOSED",
+                        "isDraft": False,
+                        "repoArchived": True,
+                        "updatedAt": "2026-12-20T10:00:00Z",
+                        "additions": 3,
+                        "deletions": 1,
+                        "author": "AtticusZeller",
+                    },
+                ],
+            }
+        ],
+        "syncing": False,
+        "scope": "history",
+    }
+    boot_payload = {"hub": True, "open": open_snapshot, "active": None}
+    html_src = (SKILL / "assets/index.html").read_text(encoding="utf-8")
+    assert "<!--HUB_BOOT-->" in html_src, "Missing <!--HUB_BOOT--> marker in assets/index.html"
+    hub_html = html_src.replace(
+        "<!--HUB_BOOT-->",
+        f'<script id="hubBoot" type="application/json">{json.dumps(boot_payload, separators=(",", ":"))}</script>',
+        1,
+    )
+
+    pr_titles = {
+        144: "feat(ui): Linear Reviews single-shell",
+        145: "fix(reader): pin jump alignment",
+        143: "docs(repo): align docs allowlist",
+    }
+    api_hits = []
+
+    def make_pr_state(num):
+        st = json.loads(json.dumps(real_state))
+        st["pr"] = num
+        st["title"] = pr_titles.get(num, f"PR #{num}")
+        st["pr_body"] = f"## Summary\n\nDetails for PR #{num}."
+        st["pr_meta"] = {
+            "state": "MERGED" if num == 143 else "OPEN",
+            "isDraft": False,
+            "author": "AtticusZeller",
+            "url": f"https://github.com/AtticusZeller/skills/pull/{num}",
+            "baseRefName": "main",
+            "headRefName": f"feat/pr-{num}",
+        }
+        if num == 145:
+            st["reviewed"] = {"items": {}, "files": {}}
+            st["stale_files"] = {"docs/使用说明.md": st["commits"][0]["sha"]}
+        return st
+
+    def route_hub(route):
+        u = urlsplit(route.request.url)
+        if u.path == "/":
+            route.fulfill(status=200, content_type="text/html; charset=utf-8", body=hub_html)
+            return
+        if u.path == "/api/pulls":
+            qs = parse_qs(u.query)
+            sc = qs.get("scope", ["open"])[0]
+            route.fulfill(status=200, json=history_snapshot if sc == "history" else open_snapshot)
+            return
+        m = re.fullmatch(r"/r/AtticusZeller/skills/pr/(\d+)/api/(state|diffs)", u.path)
+        if m:
+            num, ep = int(m.group(1)), m.group(2)
+            api_hits.append((num, ep))
+            if ep == "state":
+                route.fulfill(status=200, json=make_pr_state(num))
+            else:
+                route.fulfill(status=200, json={"base": real_state["base"], "head": real_state["head"], "diffs": real_diffs})
+            return
+        route.continue_()
+
+    page.route("**/*", route_hub)
+    page.goto(url + "/")
+
+    # Desktop auto-selects first Open PR (#144), shows left Reviews sidebar with Open / Merged / collapsed Closed
+    expect(page.locator("#hubSidebar")).to_be_visible()
+    expect(page.locator("#prTitle")).to_have_text("feat(ui): Linear Reviews single-shell")
+    expect(page.locator("#prGhBtn")).to_contain_text("skills#144")
+    assert "/r/AtticusZeller/skills/pr/144/" in page.url
+    expect(page.locator('[data-hub-group="open"] .hub-pr-item')).to_have_count(2)
+    expect(page.locator('[data-hub-group="merged"] .hub-pr-item')).to_have_count(1)
+    expect(page.locator('[data-hub-group="closed"]')).to_have_class(re.compile(r"\bis-collapsed\b"))
+    page.screenshot(path=folder / "hub-overview-1440.png")
+
+    # Mark JS sentinel on window to prove PR switching performs ZERO full-page reloads!
+    page.evaluate("() => { window.__hubNoReload = true }")
+
+    # Click PR #145 in left sidebar -> instant pushState switch, no reload, fetches /r/.../pr/145/api/state + diffs!
+    page.locator('.hub-pr-item[data-hub-pr="145"]').click()
+    expect(page.locator("#prTitle")).to_have_text("fix(reader): pin jump alignment")
+    expect(page.locator("#prGhBtn")).to_contain_text("skills#145")
+    assert "/r/AtticusZeller/skills/pr/145/" in page.url
+    assert page.evaluate("() => window.__hubNoReload === true"), "Switching PR triggered full page reload!"
+    assert any(num == 145 and ep == "state" for num, ep in api_hits), api_hits
+    assert any(num == 145 and ep == "diffs" for num, ep in api_hits), api_hits
+
+    # Switch to Diff view on #145 -> verify stale_files Modified after review pill + orange dot & screenshot!
+    page.locator('#viewSwitch button[data-view="files"]').click()
+    expect(card_loc(page, "docs/使用说明.md").locator(".stale-pill")).to_have_text("Modified after review")
+    expect(page.locator('#sidebar .tree-file[data-open-file="docs/使用说明.md"] .stale-dot')).to_be_visible()
+    page.screenshot(path=folder / "hub-diff-1440.png")
+
+    # Toggle full-width focus via ⤢ button and `[` keyboard shortcut
+    page.locator("#focusToggleBtn").click()
+    expect(page.locator("#hubSidebar")).to_be_hidden()
+    page.keyboard.press("[")
+    expect(page.locator("#hubSidebar")).to_be_visible()
+
+    # Hub search via `/` shortcut filters across groups (including Closed/Archived) and clears via Esc
+    page.keyboard.press("/")
+    expect(page.locator("#hubSearchInput")).to_be_focused()
+    page.locator("#hubSearchInput").fill("archived")
+    expect(page.locator('[data-hub-group="closed"] .hub-pr-item')).to_have_count(1)
+    expect(page.locator('[data-hub-group="closed"]')).to_contain_text("Archived")
+    page.keyboard.press("Escape")
+    expect(page.locator("#hubSearchInput")).to_have_value("")
+
+    # popstate back returns from Diff -> Overview on #145, then back to #144, all with ZERO reload!
+    page.go_back()
+    expect(page.locator('#viewSwitch button[data-view="outline"]')).to_have_attribute("aria-pressed", "true")
+    page.go_back()
+    expect(page.locator("#prTitle")).to_have_text("feat(ui): Linear Reviews single-shell")
+    assert "/r/AtticusZeller/skills/pr/144/" in page.url
+    assert page.evaluate("() => window.__hubNoReload === true"), "popstate triggered full page reload!"
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert_english_chrome(page)
+    assert not errors, errors
+    ctx.close()
+
+    # Mobile Hub mode (390x844): `/` shows full-screen Reviews list; tapping PR opens workspace; #hubMenuBtn opens drawer
+    mctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    mpage = mctx.new_page()
+    mpage.set_default_timeout(6000)
+    merrors = []
+    mpage.on("pageerror", lambda e: merrors.append(str(e)))
+    mpage.route("**/*", route_hub)
+    mpage.goto(url + "/")
+    expect(mpage.locator("#hubSidebar")).to_be_visible()
+    expect(mpage.locator("#workspacePane")).to_be_hidden()
+    mpage.locator('.hub-pr-item[data-hub-pr="144"]').tap()
+    expect(mpage.locator("#workspacePane")).to_be_visible()
+    expect(mpage.locator("#prTitle")).to_have_text("feat(ui): Linear Reviews single-shell")
+    expect(mpage.locator("#hubSidebar")).to_be_hidden()
+    mpage.locator("#hubMenuBtn").tap()
+    expect(mpage.locator("#hubSidebar")).to_be_visible()
+    assert mpage.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not merrors, merrors
+    mctx.close()
+
+
 def _run_viewport_suite(browser, out, width, height, *, doctor=False):
     folder = out / str(width)
     folder.mkdir()
@@ -1396,6 +1620,7 @@ def _run_viewport_suite(browser, out, width, height, *, doctor=False):
             exercise_pr_and_regressions(browser, url, folder)
             exercise_batch_diffs_commit_and_fallback(browser, url, last)
             exercise_lazy_inbox_jump(browser, folder)
+            exercise_hub_single_shell(browser, url, folder)
         assert not errors, errors
     print(width, "OK")
     return False
