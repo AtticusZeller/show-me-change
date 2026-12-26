@@ -43,12 +43,11 @@
         padding-bottom: max(40px, env(safe-area-inset-bottom));
       }
       a { color: inherit; text-decoration: none; }
-      button, textarea { font: inherit; color: inherit; }
+      button, textarea, input { font: inherit; color: inherit; }
       button { cursor: pointer; }
 
       .wrap { max-width: 1360px; margin: 0 auto; padding: 0 20px; }
 
-      /* Top bar */
       header {
         position: sticky;
         top: 0;
@@ -165,7 +164,6 @@
         animation: smc-pulse 2s ease-in-out infinite;
       }
 
-      /* Non-disruptive sync banner */
       .sync-banner {
         display: flex;
         align-items: center;
@@ -190,13 +188,27 @@
         flex-shrink: 0;
       }
 
-      /* Hero / PR title strip */
       .hero {
         display: flex;
-        align-items: baseline;
+        align-items: flex-start;
+        justify-content: space-between;
         flex-wrap: wrap;
-        gap: 6px 14px;
+        gap: 8px 16px;
         padding: 12px 0 10px;
+      }
+      .hero-main {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        min-width: 0;
+        flex: 1 1 300px;
+      }
+      .hero-title-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        min-width: 0;
       }
       .hero h1 {
         margin: 0;
@@ -204,12 +216,13 @@
         font-weight: 600;
         letter-spacing: -0.015em;
         line-height: 1.35;
+        overflow-wrap: break-word;
       }
       .hero-meta {
         display: flex;
         align-items: center;
         flex-wrap: wrap;
-        gap: 10px;
+        gap: 6px 10px;
         font-size: 12.5px;
         color: var(--sub);
       }
@@ -223,7 +236,236 @@
       .counts .del { color: var(--del); }
       .read-stat { font: 12px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--sub); }
 
-      /* In-place single-select commit scope */
+      .pr-state-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 8px;
+        border-radius: 999px;
+        font: 11.5px/1.5 -apple-system, BlinkMacSystemFont, 'Inter', sans-serif;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        flex-shrink: 0;
+      }
+      .pr-state-pill.open { background: var(--add-bg); color: var(--add); border: 1px solid #bbf7d0; }
+      .pr-state-pill.draft { background: var(--subtle); color: var(--sub); border: 1px solid var(--border); }
+      .pr-state-pill.merged { background: #f3e8ff; color: #7e22ce; border: 1px solid #e9d5ff; }
+      .pr-state-pill.closed { background: var(--del-bg); color: var(--del); border: 1px solid #fecaca; }
+      .pr-decision {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-size: 11.5px;
+        font-weight: 550;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--sub);
+      }
+      .pr-decision.approved { background: var(--add-bg); color: var(--add); border-color: #bbf7d0; }
+      .pr-decision.changes { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-border); }
+      .pr-conflict {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-size: 11.5px;
+        font-weight: 550;
+        background: var(--del-bg);
+        color: var(--del);
+        border: 1px solid #fecaca;
+      }
+      .pr-branch {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        max-width: 100%;
+        font: 11.5px/1.4 var(--mono);
+        color: var(--sub);
+        overflow: hidden;
+      }
+      .pr-branch code {
+        background: #eceef2;
+        color: var(--ink);
+        padding: 1px 6px;
+        border-radius: 5px;
+        max-width: 180px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .pr-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        flex-shrink: 0;
+        position: relative;
+      }
+      .pr-btn-wrap { position: relative; display: inline-flex; align-items: center; }
+      .pr-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        height: 28px;
+        padding: 0 10px;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        background: var(--surface);
+        color: var(--ink);
+        font-size: 12.5px;
+        font-weight: 500;
+        white-space: nowrap;
+        transition: border-color 0.12s, background 0.12s, color 0.12s;
+      }
+      .pr-btn:hover { border-color: #cfd4df; background: var(--hover); }
+      .pr-btn:disabled { opacity: 0.5; cursor: default; }
+      .pr-btn .caret { font-size: 10px; color: var(--sub); margin-left: 1px; }
+      .pr-review-btn.is-approved { border-color: #bbf7d0; background: var(--add-bg); color: var(--add); }
+      .pr-review-btn.is-approved .caret { color: var(--add); }
+      .pr-split {
+        display: inline-flex;
+        align-items: stretch;
+        border-radius: 7px;
+        overflow: hidden;
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+      }
+      .pr-split button {
+        height: 28px;
+        border: none;
+        background: var(--ink);
+        color: #fff;
+        font-size: 12.5px;
+        font-weight: 500;
+        white-space: nowrap;
+        transition: background 0.12s;
+      }
+      .pr-split button:hover { background: #1f2937; }
+      .pr-split button:disabled { opacity: 0.5; cursor: default; }
+      .pr-split .pr-merge-main { padding: 0 10px; }
+      .pr-split .pr-merge-caret {
+        padding: 0 7px;
+        border-left: 1px solid rgba(255, 255, 255, 0.18);
+        display: inline-flex;
+        align-items: center;
+        font-size: 10px;
+      }
+      .pr-gh-btn { color: var(--sub); }
+      .pr-gh-btn:hover { color: var(--ink); }
+
+      .pr-pop {
+        position: absolute;
+        right: 0;
+        top: calc(100% + 6px);
+        width: min(340px, calc(100vw - 24px));
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        box-shadow: 0 14px 36px rgba(16, 24, 40, 0.14);
+        padding: 12px;
+        z-index: 45;
+      }
+      .pr-pop-title { font-size: 13px; font-weight: 600; color: var(--ink); margin: 0 0 8px; }
+      .pr-pop-sub { font-size: 12px; color: var(--sub); margin: 0 0 10px; line-height: 1.5; }
+      .pr-pop-warn {
+        padding: 7px 9px;
+        margin-bottom: 10px;
+        border-radius: 7px;
+        border: 1px solid var(--warn-border);
+        background: var(--warn-bg);
+        color: var(--warn);
+        font-size: 12px;
+        line-height: 1.45;
+      }
+      .pr-pop .seg { width: 100%; margin-bottom: 8px; }
+      .pr-pop .seg button { flex: 1; padding: 4px 6px; font-size: 12px; }
+      .pr-pop textarea {
+        width: 100%;
+        min-height: 68px;
+        padding: 8px 10px;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        background: var(--hover);
+        font-size: 13px;
+        line-height: 1.5;
+        resize: vertical;
+        outline: none;
+      }
+      .pr-pop textarea:focus { border-color: var(--accent); background: var(--surface); }
+      .pr-pop-foot {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .pr-pop-err { margin-right: auto; font-size: 12px; color: var(--del); }
+      .pr-method-list { display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px; }
+      .pr-method-opt {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 1px;
+        width: 100%;
+        padding: 7px 9px;
+        border: 1px solid transparent;
+        border-radius: 7px;
+        background: transparent;
+        text-align: left;
+      }
+      .pr-method-opt:hover { background: var(--hover); }
+      .pr-method-opt[aria-checked='true'] { background: var(--accent-soft); border-color: #c7d2fe; }
+      .pr-method-opt strong { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+      .pr-method-opt[aria-checked='true'] strong { color: var(--accent); }
+      .pr-method-opt span { font-size: 11.5px; color: var(--sub); }
+      .pr-check-row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 12.5px;
+        color: var(--ink);
+        padding: 6px 2px;
+        cursor: pointer;
+        user-select: none;
+      }
+      .pr-check-row input { margin: 0; accent-color: var(--accent); }
+      .pr-pop-divider { height: 1px; background: var(--hairline); margin: 8px 0; }
+      .pr-confirm-box {
+        padding: 8px 10px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--hover);
+        margin-bottom: 8px;
+        font-size: 12.5px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .pr-confirm-box code { font: 11.5px/1.3 var(--mono); background: #eceef2; padding: 1px 5px; border-radius: 4px; }
+      .btn-danger {
+        border: 1px solid #fecaca;
+        background: var(--del-bg);
+        color: var(--del);
+        font-size: 12.5px;
+        font-weight: 500;
+        padding: 5px 11px;
+        border-radius: 7px;
+      }
+      .btn-danger:hover { background: #fee2e2; }
+      .btn-danger:disabled { opacity: 0.5; cursor: default; }
+      .pr-close-link {
+        width: 100%;
+        text-align: left;
+        border: none;
+        background: transparent;
+        color: var(--del);
+        font-size: 12.5px;
+        font-weight: 500;
+        padding: 6px 8px;
+        border-radius: 6px;
+      }
+      .pr-close-link:hover { background: var(--del-bg); }
+
       .scope-wrap { position: relative; display: inline-flex; align-items: center; gap: 4px; }
       .scope-btn {
         display: inline-flex;
@@ -295,7 +537,6 @@
       .scope-opt .subj { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .scope-opt .fc { font: 11px/1 var(--mono); color: var(--faint); flex-shrink: 0; }
 
-      /* Files layout (desktop 2-col) */
       .files-layout {
         display: grid;
         grid-template-columns: 264px minmax(0, 1fr);
@@ -357,42 +598,123 @@
       .tree-file .ndot.is-agent { background: var(--agent-hot); animation: smc-pulse 2s ease-in-out infinite; }
       .tree-file .chk { font-size: 11px; color: var(--add); flex-shrink: 0; }
 
-      /* Reader card */
-      .reader {
+      .file-stream {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-width: 0;
+      }
+      .file-card {
         background: var(--surface);
         border: 1px solid var(--border);
         border-radius: 10px;
         overflow: clip;
         box-shadow: 0 1px 2px rgba(16, 24, 40, 0.03);
         min-width: 0;
+        scroll-margin-top: 56px;
+        transition: border-color 0.15s, background 0.15s;
       }
-      .reader-bar {
+      .file-card.is-collapsed { box-shadow: none; }
+      .file-card.is-read.is-collapsed { background: #fbfcfd; }
+      .file-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 12px 7px 10px;
+        background: rgba(255, 255, 255, 0.96);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+        border-bottom: 1px solid var(--hairline);
+        min-height: 40px;
+      }
+      .file-card:not(.is-collapsed) > .file-head {
         position: sticky;
         top: 48px;
         z-index: 15;
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        padding: 8px 14px;
-        background: rgba(255, 255, 255, 0.94);
-        backdrop-filter: blur(8px);
-        border-bottom: 1px solid var(--hairline);
       }
+      .file-card.is-collapsed > .file-head {
+        border-bottom-color: transparent;
+        background: transparent;
+        cursor: pointer;
+      }
+      .file-card.is-collapsed > .file-head:hover { background: var(--hover); }
+      .file-toggle {
+        width: 24px;
+        height: 24px;
+        border: none;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--sub);
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+        padding: 0;
+        transition: background 0.12s, color 0.12s;
+      }
+      .file-toggle:hover { background: #eceef2; color: var(--ink); }
+      .file-toggle svg {
+        width: 14px;
+        height: 14px;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        transition: transform 0.16s ease;
+      }
+      .file-card.is-collapsed .file-toggle svg { transform: rotate(-90deg); }
       .file-path {
         flex: 1;
         min-width: 0;
+        display: flex;
+        align-items: baseline;
         overflow: hidden;
-        text-overflow: ellipsis;
         white-space: nowrap;
         font: 12.5px/1.4 var(--mono);
         color: var(--ink);
+        cursor: pointer;
       }
+      .fp-dir {
+        color: var(--faint);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        flex-shrink: 10;
+        min-width: 0;
+      }
+      .fp-name {
+        color: var(--ink);
+        font-weight: 560;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        flex-shrink: 1;
+        min-width: 0;
+      }
+      .file-card.is-read.is-collapsed .fp-name { color: var(--sub); font-weight: 500; }
+      .file-head-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        flex-shrink: 0;
+      }
+      .file-note-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--accent);
+        flex-shrink: 0;
+      }
+      .file-note-dot.is-agent {
+        background: var(--agent-hot);
+        animation: smc-pulse 2s ease-in-out infinite;
+      }
+      .file-mode button { padding: 3px 9px; font-size: 12px; }
+      .file-card.is-collapsed .file-mode { display: none; }
       .read-btn {
         display: inline-flex;
         align-items: center;
         gap: 4px;
-        height: 28px;
-        padding: 0 10px;
+        height: 26px;
+        padding: 0 9px;
         border: 1px solid var(--border);
         border-radius: 7px;
         background: var(--surface);
@@ -404,8 +726,19 @@
       }
       .read-btn:hover { border-color: #cfd4df; color: var(--ink); }
       .read-btn[aria-pressed='true'] { border-color: #bbf7d0; background: var(--add-bg); color: var(--add); }
+      .read-btn:disabled { opacity: 0.55; cursor: default; }
 
-      /* Stale / pending comments banner inside file diff */
+      .file-body-wrap {
+        display: grid;
+        grid-template-rows: 1fr;
+        opacity: 1;
+        transition: grid-template-rows 0.16s cubic-bezier(0.2, 0, 0, 1), opacity 0.12s ease;
+      }
+      .file-card.is-collapsed .file-body-wrap { grid-template-rows: 0fr; opacity: 0; }
+      .file-body { min-height: 0; overflow: hidden; }
+      .file-card.is-collapsed .file-body { visibility: hidden; transition: visibility 0s linear 0.16s; }
+      .file-loading { padding: 28px 16px; text-align: center; color: var(--faint); font-size: 12.5px; }
+
       .stale-banner {
         margin: 10px 14px 6px;
         border: 1px solid var(--warn-border);
@@ -452,10 +785,8 @@
       .stale-entry .inline-thread { margin: 0; border: none; border-radius: 0; box-shadow: none; position: static; width: auto; max-width: none; }
       .stale-entry .inbox-quote { margin: 8px 12px 4px; }
 
-      /* Mobile file bar (hidden on desktop) */
       .m-bar { display: none; }
 
-      /* Diff / Source rendering */
       .diff-body, .raw-body {
         margin: 0;
         padding: 4px 0 12px;
@@ -465,17 +796,10 @@
         -webkit-overflow-scrolling: touch;
         tab-size: 4;
       }
-      .diff-inner, .raw-inner {
-        width: max-content;
-        min-width: 100%;
-      }
+      .diff-inner, .raw-inner { width: max-content; min-width: 100%; }
       .diff-body.wrap-doc .diff-inner { width: 100%; }
       .diff-body.wrap-doc .dline .code { white-space: pre-wrap; overflow-wrap: anywhere; }
-      .dline {
-        display: flex;
-        align-items: stretch;
-        width: 100%;
-      }
+      .dline { display: flex; align-items: stretch; width: 100%; }
       .dline.add { background: var(--add-bg); }
       .dline.del { background: var(--del-bg); }
       .dline.hunk {
@@ -508,11 +832,7 @@
       .dline.del .lno { background: var(--del-bg); }
       .lno:hover { color: var(--accent); font-weight: 600; }
       .lno[data-noted] { color: var(--accent); font-weight: 700; }
-      .code {
-        flex: 1;
-        padding: 0 14px 0 6px;
-        white-space: pre;
-      }
+      .code { flex: 1; padding: 0 14px 0 6px; white-space: pre; }
       .dline.add mark { background: var(--add-mark); color: inherit; border-radius: 2px; }
       .dline.del mark { background: var(--del-mark); color: inherit; border-radius: 2px; }
       .raw-line { display: flex; padding: 0 14px 0 0; }
@@ -534,7 +854,6 @@
       .raw-chunk-row .rn { white-space: pre; line-height: 1.62; }
       .raw-chunk-row .rc { white-space: pre; line-height: 1.62; }
 
-      /* Markdown reader */
       .md-body {
         max-width: 74ch;
         margin: 0 auto;
@@ -543,6 +862,9 @@
         line-height: 1.75;
         color: var(--ink);
         overflow-wrap: break-word;
+      }
+      .md-body h1, .md-body h2, .md-body h3, .md-body h4, .md-body h5, .md-body h6 {
+        scroll-margin-top: 112px;
       }
       .md-body h1, .md-body h2, .md-body h3 { margin: 1.3em 0 0.5em; line-height: 1.3; letter-spacing: -0.015em; }
       .md-body h1 { font-size: 1.45em; margin-top: 0; }
@@ -572,11 +894,11 @@
       }
       .md-body th { background: var(--hover); font-weight: 600; }
       .md-body td code { white-space: normal; word-break: break-word; overflow-wrap: break-word; }
+      .md-body td:first-child code { white-space: nowrap; word-break: normal; overflow-wrap: normal; }
       .frontmatter { margin-bottom: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--hover); }
       .frontmatter summary { padding: 7px 12px; font-size: 12px; color: var(--sub); cursor: pointer; }
       .frontmatter pre { margin: 0; border-top: 1px solid var(--hairline); border-radius: 0 0 8px 8px; }
 
-      /* Inline comments & unified composer */
       .inline-thread {
         margin: 6px 14px 10px 52px;
         border: 1px solid var(--border);
@@ -658,10 +980,8 @@
       }
       .composer-err { margin-right: auto; font-size: 12px; color: var(--del); }
 
-      /* Outline (centered 760px pure summary + PR description panel) */
       .narrow { max-width: 760px; margin: 0 auto; }
 
-      /* T3 Code style PR Description Card */
       .pr-desc-card {
         background: var(--surface);
         border: 1px solid var(--border);
@@ -682,19 +1002,6 @@
         color: var(--sub);
       }
       .pr-desc-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
-      .pr-state-pill {
-        display: inline-flex;
-        align-items: center;
-        padding: 1px 8px;
-        border-radius: 999px;
-        font: 11px/1.5 var(--mono);
-        font-weight: 600;
-        letter-spacing: 0.02em;
-      }
-      .pr-state-pill.open { background: var(--add-bg); color: var(--add); border: 1px solid #bbf7d0; }
-      .pr-state-pill.draft { background: var(--subtle); color: var(--sub); border: 1px solid var(--border); }
-      .pr-state-pill.merged { background: #f3e8ff; color: #7e22ce; border: 1px solid #e9d5ff; }
-      .pr-state-pill.closed { background: var(--del-bg); color: var(--del); border: 1px solid #fecaca; }
       .pr-desc-author { color: var(--ink); font-weight: 500; }
       .pr-gh-link {
         display: inline-flex;
@@ -783,10 +1090,7 @@
       .topic-read-btn:hover { border-color: #cfd4df; color: var(--ink); }
       .topic-read-btn[aria-pressed='true'] { border-color: #bbf7d0; background: var(--add-bg); color: var(--add); }
       .topic-items { list-style: none; margin: 0; padding: 0; }
-      .topic-item {
-        padding: 7px 0;
-        border-top: 1px solid var(--hairline);
-      }
+      .topic-item { padding: 7px 0; border-top: 1px solid var(--hairline); }
       .topic-item:first-child { border-top: none; padding-top: 2px; }
       .topic-item.hit { border-radius: 7px; outline: 2px solid var(--accent); outline-offset: 2px; }
       .item-row {
@@ -822,7 +1126,6 @@
       .file-chip:hover { border-color: #c7d2fe; background: var(--accent-soft); color: var(--accent); }
       .topic-item .inline-thread { margin: 8px 0 2px; }
 
-      /* Inbox (centered 760px) */
       .inbox-bar {
         display: flex;
         align-items: center;
@@ -895,7 +1198,6 @@
       }
       .toast-act:hover { background: rgba(255, 255, 255, 0.28); }
 
-      /* Mobile drawer embedded header */
       .m-drawer-head {
         padding: 8px 10px 10px;
         margin-bottom: 6px;
@@ -945,12 +1247,24 @@
         border-radius: 0 0 8px 8px;
       }
 
-      /* Mobile & Landscape unified compact breakpoint */
       @media (max-width: 780px), (max-height: 500px) {
         .wrap { padding: 0 12px; }
         .topbar { height: 44px; gap: 6px; }
         .inbox-btn .lbl { display: none; }
         .hero.hide-on-mobile-files { display: none; }
+        .hero.mobile-pr-compact { padding: 8px 0; gap: 6px; }
+        .hero.mobile-pr-compact .hero-main { display: none; }
+        .hero.mobile-pr-compact .pr-actions { width: 100%; }
+        .pr-pop {
+          position: fixed;
+          left: 12px;
+          right: 12px;
+          top: 52px;
+          width: auto;
+          max-width: none;
+          max-height: calc(100dvh - 68px);
+          overflow: auto;
+        }
         .scope-pop {
           position: fixed;
           left: 12px;
@@ -961,8 +1275,19 @@
         }
         .files-layout { display: block; }
         .sidebar { display: none; }
-        .reader { border: none; border-radius: 0; box-shadow: none; margin: 0 -12px; }
-        .reader-bar { display: none; }
+        .file-stream { gap: 8px; margin: 0 -12px; }
+        .file-card {
+          border-left: none;
+          border-right: none;
+          border-radius: 0;
+          box-shadow: none;
+          scroll-margin-top: 94px;
+        }
+        .file-card:not(.is-collapsed) > .file-head { top: 86px; z-index: 14; }
+        .file-head { padding: 6px 10px 6px 8px; gap: 6px; }
+        .file-head-actions { gap: 5px; }
+        .file-mode button { padding: 3px 7px; font-size: 11.5px; }
+        .read-btn { height: 26px; padding: 0 8px; font-size: 11.5px; }
         .m-bar {
           position: sticky;
           top: 44px;
@@ -975,7 +1300,7 @@
           background: rgba(255, 255, 255, 0.95);
           backdrop-filter: blur(8px);
           border-bottom: 1px solid var(--border);
-          margin: 0 -12px;
+          margin: 0 -12px 8px;
         }
         .m-pick {
           flex: 1;
@@ -1030,6 +1355,7 @@
           border-radius: 6px;
           background: var(--surface);
           font-size: 12px;
+          font-weight: 500;
           color: var(--sub);
           flex-shrink: 0;
         }
@@ -1059,6 +1385,9 @@
           max-width: calc(100vw - 20px);
         }
         .md-body { padding: 16px 14px 28px; }
+        .md-body h1, .md-body h2, .md-body h3, .md-body h4, .md-body h5, .md-body h6 {
+          scroll-margin-top: 144px;
+        }
         .topic-card { padding: 14px 16px; border-radius: 10px; }
         .stale-banner { margin: 8px 10px 4px; }
       }
@@ -1094,8 +1423,14 @@
         <button type="button" id="syncApplyBtn">立即刷新</button>
       </div>
       <div class="hero" id="hero" hidden>
-        <h1 id="prTitle"></h1>
-        <div class="hero-meta" id="heroMeta"></div>
+        <div class="hero-main">
+          <div class="hero-title-row">
+            <h1 id="prTitle"></h1>
+            <span id="heroStateBadge"></span>
+          </div>
+          <div class="hero-meta" id="heroMeta"></div>
+        </div>
+        <div class="pr-actions" id="prActions" hidden></div>
       </div>
       <div id="root"><div class="empty">加载中…</div></div>
     </div>
@@ -1113,6 +1448,17 @@
       const isDoc = (p) => /\.(md|mdown|markdown|mkd|txt|rst)$/i.test(p)
       const clock = (v) => new Date(v).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
+      const MERGE_LABELS = {
+        squash: 'Squash & Merge',
+        merge: 'Merge commit',
+        rebase: 'Rebase & Merge',
+      }
+      const REVIEW_LABELS = {
+        approve: 'Approve',
+        request_changes: 'Request changes',
+        comment: 'Comment',
+      }
+
       const urlParams = new URLSearchParams(location.search)
       let data = null
       let bySha = new Map()
@@ -1121,27 +1467,52 @@
       let prevView = 'files'
       let selectedCommit = urlParams.get('commit') || ''
       let selectedFile = urlParams.get('file') || ''
-      let fullMode = ['full', 'preview', 'raw'].includes(urlParams.get('mode'))
+      let initialDeepFile = urlParams.get('file') || ''
+      let initialFullMode = ['full', 'preview', 'raw'].includes(urlParams.get('mode'))
       let inboxFilter = 'open'
       let orderedFiles = []
-      let activeComposer = null // { key, el, context, openedAt }
+      let activeComposer = null
       let jumpTarget = null
+      let pendingMdHash = null
+      let activeAnchorPin = null
       let scopeOpen = false
       let toastTimer = null
       let draftTimer = null
-      let currentReq = null
       let outlineScrollY = 0
       let prDescExpanded = false
       let pendingState = null
+      let pendingRender = false
+      let pendingHeadChanged = false
       let pollInFlight = false
       let ptrDown = null
+      let renderEpoch = 0
+      let lazyObserver = null
+      let spyObserver = null
+      let scrollSpyLockUntil = 0
+      const visibleCards = new Set()
+      const cardByPath = new Map()
+      const cardMdApi = new Map()
+      const fileModes = new Map()
+      const userExpandedFiles = new Set()
+      const userCollapsedFiles = new Set()
       const cache = new Map()
       const drafts = new Map()
       const closedFolders = new Set()
       let topicGroups = []
       let mdMod = null
 
-      // Setup back link
+      let prPop = ''
+      let prReviewAction = 'approve'
+      let prReviewDraft = ''
+      let prMergeMethod = 'squash'
+      let prDeleteBranch = false
+      let prActionBusy = false
+
+      if (initialDeepFile) {
+        userExpandedFiles.add(initialDeepFile)
+        if (initialFullMode) fileModes.set(initialDeepFile, 'full')
+      }
+
       const backLink = $('#backLink')
       if (location.pathname.startsWith('/r/')) {
         const parts = location.pathname.split('/')
@@ -1190,6 +1561,14 @@
         return Boolean(document.activeElement?.closest?.('input,textarea,select,[contenteditable]'))
       }
 
+      function isMobileViewport() {
+        return window.matchMedia('(max-width: 780px), (max-height: 500px)').matches
+      }
+
+      function stickyOffset() {
+        return isMobileViewport() ? 92 : 54
+      }
+
       function draftStorageKey() {
         return `smc2/${location.pathname}/${data?.review || ''}/drafts`
       }
@@ -1218,12 +1597,39 @@
       function hasPrBody() {
         return typeof data?.pr_body === 'string' && data.pr_body.trim().length > 0
       }
+      function hasPrMeta() {
+        return Boolean(data?.pr_meta && typeof data.pr_meta === 'object')
+      }
       function canShowOutline() {
         return hasTopics() || hasPrBody()
       }
 
+      function prStateInfo(meta) {
+        if (!meta) return { key: '', label: '', raw: '' }
+        const raw = String(meta.state || '').toUpperCase()
+        const isDraft = Boolean(meta.isDraft ?? meta.draft)
+        if (raw === 'MERGED') return { key: 'merged', label: 'Merged', raw }
+        if (raw === 'CLOSED') return { key: 'closed', label: 'Closed', raw }
+        if (isDraft) return { key: 'draft', label: 'Draft', raw: raw || 'OPEN' }
+        if (raw === 'OPEN' || data?.pr) return { key: 'open', label: 'Open', raw: 'OPEN' }
+        return { key: '', label: '', raw }
+      }
+
       function isAgentWaiting(c) {
         return !c.resolved && (c.last_author === 'agent' || c.replies.at(-1)?.author === 'agent')
+      }
+
+      function getFileMode(path) {
+        return fileModes.get(path) || 'diff'
+      }
+      function isFileFull(path) {
+        return getFileMode(path) === 'full'
+      }
+
+      function shouldCollapseCard(path) {
+        if (userExpandedFiles.has(path)) return false
+        if (userCollapsedFiles.has(path)) return true
+        return !selectedCommit && isFileRead(path)
       }
 
       function disambiguateLabels(paths) {
@@ -1257,6 +1663,12 @@
         return new Map(list.map((p) => [p, labelFor(p, depth.get(p))]))
       }
 
+      function splitPathHtml(path) {
+        const idx = path.lastIndexOf('/')
+        if (idx < 0) return `<span class="fp-name">${esc(path)}</span>`
+        return `<span class="fp-dir">${esc(path.slice(0, idx + 1))}</span><span class="fp-name">${esc(path.slice(idx + 1))}</span>`
+      }
+
       function syncUrl({ push = false } = {}) {
         const u = new URL(location.href)
         for (const k of ['view', 'by', 'file', 'mode', 'commit', 'panel', 'item', 'revision', 'unread', 'annotated', 'details']) u.searchParams.delete(k)
@@ -1265,11 +1677,11 @@
         else {
           if (selectedFile) u.searchParams.set('file', selectedFile)
           else if (canShowOutline()) u.searchParams.set('view', 'files')
-          if (fullMode) u.searchParams.set('mode', 'full')
+          if (selectedFile && isFileFull(selectedFile)) u.searchParams.set('mode', 'full')
         }
         if (selectedCommit) u.searchParams.set('commit', selectedCommit)
         const nextUrl = u.toString()
-        const st = { view, selectedFile, selectedCommit, fullMode }
+        const st = { view, selectedFile, selectedCommit }
         if (push && nextUrl !== location.href) history.pushState(st, '', u)
         else history.replaceState(st, '', u)
       }
@@ -1289,16 +1701,16 @@
         return json
       }
 
-      function fetchCached(reqPath, { signal } = {}) {
+      function fetchCached(reqPath) {
         const hit = cache.get(reqPath)
         if (hit && !(hit instanceof Promise)) return Promise.resolve(hit)
         if (hit) return hit
-        const p = fetch('./api/' + reqPath, signal ? { signal } : {})
+        const p = fetch('./api/' + reqPath)
           .then(async (r) => {
             const j = await r.json().catch(() => ({}))
             if (!r.ok) throw new Error(j.error || `加载失败 (${r.status})`)
             cache.set(reqPath, j)
-            if (cache.size > 48) cache.delete(cache.keys().next().value)
+            if (cache.size > 120) cache.delete(cache.keys().next().value)
             return j
           })
           .catch((e) => {
@@ -1322,26 +1734,6 @@
 
       function ensureMdMod() {
         return mdMod ? Promise.resolve(mdMod) : import('/markdown.js').then((m) => (mdMod = m))
-      }
-
-      function prefetchNeighbors() {
-        if (!data || view !== 'files' || !orderedFiles.length) return
-        const idx = orderedFiles.indexOf(selectedFile)
-        const targets = []
-        if (idx >= 0) {
-          if (orderedFiles[idx + 1]) targets.push(orderedFiles[idx + 1])
-          if (orderedFiles[idx - 1]) targets.push(orderedFiles[idx - 1])
-        }
-        for (const f of orderedFiles.slice(0, 4)) if (f !== selectedFile && !targets.includes(f)) targets.push(f)
-        const run = () => {
-          for (const f of targets.slice(0, 4)) {
-            const p = fileReqPath(f, false)
-            if (!cache.has(p)) fetchCached(p).catch(() => {})
-          }
-          if (!mdMod && (orderedFiles.some(isMd) || hasPrBody())) ensureMdMod().catch(() => {})
-        }
-        if ('requestIdleCallback' in window) requestIdleCallback(run, { timeout: 300 })
-        else setTimeout(run, 40)
       }
 
       function activeFiles() {
@@ -1374,11 +1766,19 @@
         return countHtml({ additions: add, deletions: del })
       }
 
-      function commentsForFile(path) {
+      function inlineCommentsForFile(path) {
         return data.comments.filter((c) => {
           if (c.resolved || c.file !== path || !c.line) return false
+          if (selectedCommit) return !c.base && c.commit === selectedCommit && !c.outdated
+          return Boolean(c.base) && !c.outdated
+        })
+      }
+
+      function staleCommentsForFile(path, mountedIds) {
+        return data.comments.filter((c) => {
+          if (c.resolved || c.file !== path || mountedIds.has(c.id)) return false
           if (selectedCommit) return !c.base && c.commit === selectedCommit
-          return !c.outdated || c.commit === data.versions.files[path]
+          return Boolean(c.base)
         })
       }
 
@@ -1421,7 +1821,7 @@
       function renderTreeHtml(paths) {
         const { nodes, seen, ordered } = computeOrderedFiles(paths)
         orderedFiles = ordered
-        if (!orderedFiles.includes(selectedFile)) selectedFile = orderedFiles[0] || ''
+        if (!orderedFiles.includes(selectedFile)) selectedFile = orderedFiles.find((f) => !shouldCollapseCard(f)) || orderedFiles[0] || ''
 
         const flatDisambig = nodes.every((n) => n.type === 'file') ? disambiguateLabels(paths) : null
 
@@ -1555,7 +1955,7 @@
             `<div class="dline${isDel ? ' del' : isAdd ? ' add' : ''}" data-line="${i + 1}" data-side="${isDel ? 'deletions' : 'additions'}" data-num="${num}"><button type="button" class="lno" data-line-btn="${i + 1}" aria-label="批注第 ${num} 行" title="点击添加行批注">${num}</button><span class="code">${body || ' '}</span></div>`,
           )
         }
-        return out.length ? `<div class="diff-inner">${out.join('')}</div>` : '<div class="empty">此文件无文本差异</div>'
+        return out.length ? `<div class="diff-inner">${out.join('')}</div>` : '<div class="empty">此文件无文本 Diff</div>'
       }
 
       function renderRawHtml(res) {
@@ -1608,10 +2008,48 @@
         </div>`
       }
 
-      function closeComposer() {
+      function flushPendingUpdates() {
+        if (pendingState) {
+          const st = pendingState
+          pendingState = null
+          pendingRender = false
+          pendingHeadChanged = false
+          applyIncomingState(st.json, st.etag)
+          return
+        }
+        if (!pendingRender) return
+        const headChanged = pendingHeadChanged
+        pendingRender = false
+        pendingHeadChanged = false
+        if (headChanged) {
+          const y = window.scrollY
+          renderView({ skipHistory: true })
+          if (view !== 'files') window.scrollTo(0, y)
+          return
+        }
+        updateHeaderControls()
+        renderHero()
+        if (view === 'files') {
+          mountAllCardComments()
+          syncAllCardReadStates()
+          updateSidebarBadges()
+          renderMobileDrawer(renderTreeHtml(activeFiles()))
+        } else if (view === 'outline') {
+          const y = window.scrollY
+          renderOutline()
+          window.scrollTo(0, y)
+        } else if (view === 'inbox') {
+          const y = window.scrollY
+          renderInbox()
+          window.scrollTo(0, y)
+        }
+      }
+
+      function closeComposer({ skipFlush = false } = {}) {
         if (!activeComposer) return
         activeComposer.el?.remove()
         activeComposer = null
+        if (!skipFlush) flushPendingUpdates()
       }
 
       function openComposer(anchorEl, context, { bare = false, placeholder = '写下批注或反馈…' } = {}) {
@@ -1620,7 +2058,7 @@
           closeComposer()
           return
         }
-        closeComposer()
+        closeComposer({ skipFlush: true })
         const scroller = anchorEl.closest('.diff-body')
         const prevScrollLeft = scroller ? scroller.scrollLeft : 0
         const el = document.createElement('form')
@@ -1638,51 +2076,70 @@
           if (isCommentSubmitKey(e, false)) { e.preventDefault(); e.stopPropagation(); el.requestSubmit() }
           else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeComposer() }
         })
-        $('[data-cancel-compose]', el).onclick = closeComposer
+        $('[data-cancel-compose]', el).onclick = () => closeComposer()
         el.onsubmit = async (e) => {
           e.preventDefault()
           const body = ta.value.trim()
           if (!body) return
           const btn = $('.btn-primary', el)
           btn.disabled = ta.disabled = true
+          $('.composer-err', el).textContent = ''
           const submitOnce = (ctx) =>
             ctx.reply ? apiPost(`comments/${ctx.reply}`, { reply: body }) : apiPost('comments', { ...ctx, body })
           try {
-            let saved
-            try {
-              saved = await submitOnce(context)
-            } catch (err) {
-              if (err.status === 400 && !context.reply) {
-                const refreshed = await fetchState(true, { keepComposer: true })
-                let retried = false
-                if (refreshed && data) {
-                  if (context.base && context.file && data.versions.files[context.file] === context.commit) {
-                    context = { ...context, base: data.base, head: data.head }
-                    saved = await submitOnce(context)
-                    retried = true
-                  } else if (context.item && !context.file) {
-                    const latestVer = data.versions.items[context.item]
-                    const latestItem = data.items.find((i) => i.id === context.item)
-                    if (latestVer && latestItem && latestVer !== context.expected_item_version) {
-                      const sha = selectedCommit || latestItem.commits.filter((s) => bySha.has(s)).at(-1) || data.head
-                      context = { ...context, commit: sha, expected_item_version: latestVer }
-                      saved = await submitOnce(context)
-                      retried = true
-                    }
-                  }
-                }
-                if (!retried) throw err
-              } else {
-                throw err
-              }
-            }
+            const saved = await submitOnce(context)
             mergeComment(saved)
             saveDraft(key, '')
             flushDrafts()
-            closeComposer()
+            closeComposer({ skipFlush: true })
             refreshAfterComment(context)
+            if (pendingState || pendingRender) flushPendingUpdates()
             toast(context.reply ? '回复已保存' : '批注已保存')
           } catch (err) {
+            if (err.status === 400 && !context.reply) {
+              const prevBase = context.base
+              const prevHead = context.head
+              const prevCommit = context.commit
+              const prevItemVer = context.expected_item_version
+              const refreshed = await fetchState(true, { keepComposer: true })
+              let conflictMsg = ''
+              if (refreshed && data) {
+                if (context.item && !context.file) {
+                  const latestVer = data.versions.items[context.item]
+                  const latestItem = data.items.find((i) => i.id === context.item)
+                  if (!latestItem) {
+                    conflictMsg = '该概览条目已被移除，无法保存批注。'
+                  } else {
+                    const itemEl = el.closest('.topic-item') || $(`.topic-item[data-item-id="${CSS.escape(context.item)}"]`)
+                    const textEl = itemEl ? $('.item-text', itemEl) : null
+                    if (textEl) {
+                      textEl.innerHTML = prose(latestItem.text)
+                      itemEl.classList.add('hit')
+                      setTimeout(() => itemEl.classList.remove('hit'), 1800)
+                    }
+                    if (latestVer && latestVer !== prevItemVer) {
+                      const sha = selectedCommit || latestItem.commits.filter((s) => bySha.has(s)).at(-1) || data.head
+                      context = { ...context, commit: sha, expected_item_version: latestVer }
+                      if (activeComposer && activeComposer.el === el) activeComposer.context = context
+                      conflictMsg = '说明已更新，上方已刷新最新内容。请核对后再点击「保存」。'
+                    }
+                  }
+                } else if (context.base && context.file) {
+                  if (
+                    data.base !== prevBase ||
+                    data.head !== prevHead ||
+                    data.versions.files[context.file] !== prevCommit
+                  ) {
+                    conflictMsg = '代码基线或文件已更新，当前行号可能已变化。请取消后刷新 Diff 再重新批注。'
+                    $('#syncBanner').hidden = false
+                  }
+                }
+              }
+              $('.composer-err', el).textContent = conflictMsg || err.message
+              btn.disabled = ta.disabled = false
+              ta.focus({ preventScroll: true })
+              return
+            }
             $('.composer-err', el).textContent = err.message
             btn.disabled = ta.disabled = false
             ta.focus({ preventScroll: true })
@@ -1722,8 +2179,10 @@
           renderOutline()
           window.scrollTo(0, y)
         } else if (view === 'files') {
-          mountFileComments()
+          if (context?.file) mountFileCommentsForCard(context.file)
+          else mountAllCardComments()
           updateSidebarBadges()
+          syncAllCardNoteDots()
         }
       }
 
@@ -1741,12 +2200,158 @@
         badge.title = hasAgent ? '有 Agent 已回复的批注待复核' : ''
       }
 
+      function renderPrPopHtml() {
+        const meta = data?.pr_meta
+        if (!meta || !prPop) return ''
+        const st = prStateInfo(meta)
+        const isDraft = Boolean(meta.isDraft ?? meta.draft)
+        const hasConflict = meta.mergeable === 'CONFLICTING' || meta.mergeStateStatus === 'DIRTY'
+
+        if (prPop === 'review') {
+          const needBody = prReviewAction !== 'approve'
+          return `<div class="pr-pop" id="prReviewPop" role="dialog" aria-label="审阅 PR">
+            <div class="pr-pop-title">提交 PR Review</div>
+            <div class="seg" id="prReviewSeg">
+              <button type="button" data-review-act="approve" aria-pressed="${prReviewAction === 'approve'}">Approve</button>
+              <button type="button" data-review-act="request_changes" aria-pressed="${prReviewAction === 'request_changes'}">Request changes</button>
+              <button type="button" data-review-act="comment" aria-pressed="${prReviewAction === 'comment'}">Comment</button>
+            </div>
+            <textarea id="prReviewBody" maxlength="8000" placeholder="${needBody ? '请填写审阅意见（必填）…' : '补充审阅意见（可选）…'}">${esc(prReviewDraft)}</textarea>
+            <div class="pr-pop-foot">
+              <span class="pr-pop-err" id="prReviewErr" role="alert"></span>
+              <button type="button" class="btn-ghost" data-close-pr-pop>取消</button>
+              <button type="button" class="btn-primary" id="prReviewSubmit" ${prActionBusy ? 'disabled' : ''}>${esc(REVIEW_LABELS[prReviewAction])}</button>
+            </div>
+          </div>`
+        }
+
+        if (prPop === 'merge-menu') {
+          const methods = [
+            ['squash', 'Squash & Merge', '将全部提交压缩为单条 commit 合入'],
+            ['merge', 'Merge commit', '保留完整提交历史并创建合并节点'],
+            ['rebase', 'Rebase & Merge', '线性变基后直接快进合入'],
+          ]
+          return `<div class="pr-pop" id="prMergePop" role="dialog" aria-label="合并选项">
+            <div class="pr-pop-title">选择合并方式</div>
+            <div class="pr-method-list">
+              ${methods
+                .map(
+                  ([k, lbl, desc]) => `<button type="button" class="pr-method-opt" data-merge-method="${k}" role="menuitemradio" aria-checked="${prMergeMethod === k}">
+                    <strong>${esc(lbl)}</strong>
+                    <span>${esc(desc)}</span>
+                  </button>`,
+                )
+                .join('')}
+            </div>
+            <label class="pr-check-row">
+              <input type="checkbox" data-delete-branch ${prDeleteBranch ? 'checked' : ''} />
+              <span>合并后删除远程分支</span>
+            </label>
+            <div class="pr-pop-foot">
+              <button type="button" class="btn-ghost" data-close-pr-pop>取消</button>
+              <button type="button" class="btn-primary" id="prMergeNextBtn">下一步：确认合并</button>
+            </div>
+            <div class="pr-pop-divider"></div>
+            <button type="button" class="pr-close-link" id="prCloseMenuBtn">Close PR…</button>
+          </div>`
+        }
+
+        if (prPop === 'merge-confirm') {
+          const warnParts = []
+          if (isDraft) warnParts.push('该 PR 当前为 Draft 状态，可能无法直接合并。')
+          if (hasConflict) warnParts.push('GitHub 检测到合并冲突，合并前请先解决冲突。')
+          const branchLine =
+            meta.baseRefName && meta.headRefName
+              ? `<div>分支：<code>${esc(meta.headRefName)}</code> → <code>${esc(meta.baseRefName)}</code></div>`
+              : ''
+          return `<div class="pr-pop" id="prMergeConfirmPop" role="dialog" aria-label="确认合并 PR">
+            <div class="pr-pop-title">确认合并 PR</div>
+            ${warnParts.length ? `<div class="pr-pop-warn">${esc(warnParts.join(' '))}</div>` : ''}
+            <div class="pr-confirm-box">
+              <div>方式：<strong>${esc(MERGE_LABELS[prMergeMethod])}</strong></div>
+              ${branchLine}
+            </div>
+            <label class="pr-check-row">
+              <input type="checkbox" data-delete-branch ${prDeleteBranch ? 'checked' : ''} />
+              <span>合并后删除远程分支</span>
+            </label>
+            <div class="pr-pop-foot">
+              <span class="pr-pop-err" id="prMergeErr" role="alert"></span>
+              <button type="button" class="btn-ghost" id="prMergeCancel" data-close-pr-pop>取消</button>
+              <button type="button" class="btn-primary" id="prMergeConfirmBtn" ${prActionBusy || st.raw !== 'OPEN' ? 'disabled' : ''}>确认 ${esc(MERGE_LABELS[prMergeMethod])}</button>
+            </div>
+          </div>`
+        }
+
+        if (prPop === 'close-confirm') {
+          return `<div class="pr-pop" id="prCloseConfirmPop" role="dialog" aria-label="确认关闭 PR">
+            <div class="pr-pop-title">确认 Close PR</div>
+            <p class="pr-pop-sub">关闭后该 PR 将转为 Closed 状态，后续可随时 Reopen。</p>
+            <div class="pr-pop-foot">
+              <span class="pr-pop-err" id="prMergeErr" role="alert"></span>
+              <button type="button" class="btn-ghost" data-close-pr-pop>取消</button>
+              <button type="button" class="btn-danger" id="prCloseConfirmBtn" ${prActionBusy ? 'disabled' : ''}>确认 Close PR</button>
+            </div>
+          </div>`
+        }
+        return ''
+      }
+
+      function renderPrActions() {
+        const box = $('#prActions')
+        if (!box) return
+        if (!hasPrMeta()) {
+          box.hidden = true
+          box.innerHTML = ''
+          return
+        }
+        const meta = data.pr_meta
+        const st = prStateInfo(meta)
+        const ghUrl = typeof meta.url === 'string' && /^https?:\/\//i.test(meta.url) ? meta.url : ''
+        const isOpen = st.raw === 'OPEN'
+        const isClosed = st.raw === 'CLOSED'
+        const approved = meta.reviewDecision === 'APPROVED'
+
+        let controls = ''
+        if (isOpen) {
+          controls += `<span class="pr-btn-wrap">
+            <button type="button" class="pr-btn pr-review-btn${approved ? ' is-approved' : ''}" id="prReviewBtn" aria-expanded="${prPop === 'review'}">
+              <span>Approve</span><span class="caret">▾</span>
+            </button>
+            ${prPop === 'review' ? renderPrPopHtml() : ''}
+          </span>`
+          controls += `<span class="pr-btn-wrap">
+            <span class="pr-split">
+              <button type="button" class="pr-merge-main" id="prMergeTrigger" aria-expanded="${prPop === 'merge-confirm'}">${esc(MERGE_LABELS[prMergeMethod])}</button>
+              <button type="button" class="pr-merge-caret" id="prMergeMenuBtn" aria-label="更多合并选项" aria-expanded="${prPop === 'merge-menu'}">▾</button>
+            </span>
+            ${prPop === 'merge-menu' || prPop === 'merge-confirm' || prPop === 'close-confirm' ? renderPrPopHtml() : ''}
+          </span>`
+        } else if (isClosed) {
+          controls += `<button type="button" class="pr-btn" id="prReopenBtn" ${prActionBusy ? 'disabled' : ''}>Reopen PR</button>`
+        }
+        if (ghUrl) {
+          controls += `<a class="pr-btn pr-gh-btn" id="prGhBtn" href="${esc(ghUrl)}" target="_blank" rel="noreferrer noopener">GitHub ↗</a>`
+        }
+        box.hidden = !controls
+        box.innerHTML = controls
+      }
+
       function renderHero() {
         const hero = $('#hero')
         hero.hidden = view === 'inbox'
-        hero.classList.toggle('hide-on-mobile-files', view === 'files')
+        const isPr = hasPrMeta()
+        hero.classList.toggle('hide-on-mobile-files', view === 'files' && !isPr)
+        hero.classList.toggle('mobile-pr-compact', view === 'files' && isPr)
+
         $('#prTitle').textContent = data.title
         document.title = data.title
+
+        const stateEl = $('#heroStateBadge')
+        const meta = data.pr_meta
+        const st = prStateInfo(meta)
+        stateEl.innerHTML = st.label ? `<span class="pr-state-pill ${esc(st.key)}" id="heroStatePill">${esc(st.label)}</span>` : ''
+
         const files = activeFiles()
         const readCount = files.filter(isFileRead).length
         const readMeta = !selectedCommit && files.length ? `<span class="read-stat">${readCount}/${files.length} 已阅</span>` : ''
@@ -1760,7 +2365,35 @@
             <div class="scope-pop" id="scopePop" ${scopeOpen ? '' : 'hidden'}>${renderCommitOptsHtml()}</div>
           </span>`
         }
-        $('#heroMeta').innerHTML = `<span>${files.length} 个文件</span>${totalCounts()}${readMeta}${scopeHtml}`
+
+        let prExtra = ''
+        if (isPr) {
+          if (meta.reviewDecision === 'APPROVED') prExtra += '<span class="pr-decision approved">Approved</span>'
+          else if (meta.reviewDecision === 'CHANGES_REQUESTED') prExtra += '<span class="pr-decision changes">Changes requested</span>'
+          else if (meta.reviewDecision === 'REVIEW_REQUIRED') prExtra += '<span class="pr-decision">Review required</span>'
+          if (meta.mergeable === 'CONFLICTING' || meta.mergeStateStatus === 'DIRTY') {
+            prExtra += '<span class="pr-conflict">有合并冲突</span>'
+          }
+          if (meta.baseRefName && meta.headRefName) {
+            prExtra += `<span class="pr-branch" title="${esc(meta.baseRefName)} ← ${esc(meta.headRefName)}"><code>${esc(meta.baseRefName)}</code><span>←</span><code>${esc(meta.headRefName)}</code></span>`
+          }
+        }
+
+        $('#heroMeta').innerHTML = `<span>${files.length} 个文件</span>${totalCounts()}${readMeta}${scopeHtml}${prExtra}`
+        renderPrActions()
+      }
+
+      async function applyPrActionResult(res) {
+        if (res && typeof res === 'object' && Array.isArray(res.commits) && res.stats) {
+          applyIncomingState(res, '')
+          return
+        }
+        if (res && typeof res === 'object' && res.pr_meta) {
+          data.pr_meta = res.pr_meta
+          renderHero()
+          if (view === 'outline') renderOutline()
+        }
+        await fetchState(true)
       }
 
       function revealSidebarFile(path) {
@@ -1777,6 +2410,47 @@
           parent = parent.parentElement
         }
         btn.scrollIntoView({ block: 'nearest' })
+      }
+
+      function updateActiveFileChrome() {
+        document.querySelectorAll('.tree-file[data-open-file]').forEach((btn) => {
+          btn.setAttribute('aria-current', String(btn.dataset.openFile === selectedFile))
+        })
+        updateMobileChrome()
+      }
+
+      function updateMobileChrome() {
+        const path = selectedFile
+        const idx = orderedFiles.indexOf(path)
+        const labels = disambiguateLabels(orderedFiles)
+        const shownName = labels.get(path) || path.split('/').at(-1) || ''
+        const read = path ? isFileRead(path) : false
+        const canMark = !selectedCommit && !!data?.versions?.files?.[path]
+        const full = path ? isFileFull(path) : false
+
+        const mp = $('#mpName')
+        if (mp) { mp.textContent = shownName; mp.title = path }
+        const mpos = $('#mpPos')
+        if (mpos) mpos.textContent = orderedFiles.length ? `${idx + 1}/${orderedFiles.length}` : ''
+        const mScope = $('#mScopeClear')
+        if (mScope) {
+          mScope.hidden = !selectedCommit
+          if (selectedCommit) mScope.textContent = `${short(selectedCommit)} ✕`
+        }
+        const mprev = $('#mPrev'), mnext = $('#mNext')
+        if (mprev) mprev.disabled = idx <= 0
+        if (mnext) mnext.disabled = idx < 0 || idx >= orderedFiles.length - 1
+        const mmode = $('#mMode')
+        if (mmode) {
+          mmode.setAttribute('aria-pressed', String(full))
+          mmode.textContent = full ? '全文' : 'Diff'
+          mmode.title = full ? '当前：全文，点击切换 Diff' : '当前：Diff，点击切换全文'
+        }
+        const mread = $('#mRead')
+        if (mread) {
+          mread.hidden = !canMark
+          mread.setAttribute('aria-pressed', String(read))
+        }
       }
 
       function updateSidebarBadges() {
@@ -1803,63 +2477,91 @@
           }
         })
         renderHero()
-        updateReaderChrome()
+        updateMobileChrome()
       }
 
-      function updateReaderChrome() {
-        const path = selectedFile
-        const idx = orderedFiles.indexOf(path)
-        const labels = disambiguateLabels(orderedFiles)
-        const shownName = labels.get(path) || path.split('/').at(-1) || ''
-        const read = isFileRead(path)
+      function syncCardHeaderState(path) {
+        const card = cardByPath.get(path)
+        if (!card) return
+        const read = !selectedCommit && isFileRead(path)
         const canMark = !selectedCommit && !!data.versions.files[path]
-
-        const fp = $('#filePath')
-        if (fp) { fp.textContent = path; fp.title = path }
-        const fc = $('#fileCounts')
-        if (fc) fc.innerHTML = countHtml(fileStat(path))
-        const rb = $('#readBtn')
+        const full = isFileFull(path)
+        card.classList.toggle('is-read', read)
+        const rb = $('.read-btn', card)
         if (rb) {
           rb.hidden = !canMark
           rb.setAttribute('aria-pressed', String(read))
           rb.textContent = read ? '✓ 已阅' : '标为已阅'
         }
-        document.querySelectorAll('#modeSeg button').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.mode === 'full') === fullMode)))
-
-        const mp = $('#mpName')
-        if (mp) { mp.textContent = shownName; mp.title = path }
-        const mpos = $('#mpPos')
-        if (mpos) mpos.textContent = orderedFiles.length ? `${idx + 1}/${orderedFiles.length}` : ''
-        const mScope = $('#mScopeClear')
-        if (mScope) {
-          mScope.hidden = !selectedCommit
-          if (selectedCommit) mScope.textContent = `${short(selectedCommit)} ✕`
+        card.querySelectorAll('.file-mode button[data-set-mode]').forEach((b) => {
+          b.setAttribute('aria-pressed', String((b.dataset.setMode === 'full') === full))
+        })
+        const st = fileNoteStatus(path)
+        let dot = $('.file-note-dot', card)
+        if (st.count && !dot) {
+          dot = document.createElement('span')
+          dot.className = 'file-note-dot'
+          $('.file-path', card).after(dot)
+        } else if (!st.count && dot) {
+          dot.remove()
+          dot = null
         }
-        const mprev = $('#mPrev'), mnext = $('#mNext')
-        if (mprev) mprev.disabled = idx <= 0
-        if (mnext) mnext.disabled = idx < 0 || idx >= orderedFiles.length - 1
-        const mmode = $('#mMode')
-        if (mmode) {
-          mmode.setAttribute('aria-pressed', String(fullMode))
-          mmode.textContent = fullMode ? '差异' : '全文'
-        }
-        const mread = $('#mRead')
-        if (mread) {
-          mread.hidden = !canMark
-          mread.setAttribute('aria-pressed', String(read))
+        if (dot) {
+          dot.classList.toggle('is-agent', st.agentReplied)
+          dot.title = st.agentReplied ? 'Agent 已回复，待复核' : '有未解决批注'
         }
       }
 
-      function mountFileComments() {
-        const container = $('#readerContent')
-        const body = $('#diffBody')
-        if (!container || !body || fullMode) return
-        const prevStaleOpen = $('#staleBanner')?.open ?? false
-        $('#staleBanner')?.remove()
+      function syncAllCardReadStates() {
+        for (const path of cardByPath.keys()) syncCardHeaderState(path)
+      }
+
+      function syncAllCardNoteDots() {
+        for (const path of cardByPath.keys()) syncCardHeaderState(path)
+      }
+
+      function setCardCollapsed(path, collapsed, { preserveTop = false } = {}) {
+        const card = cardByPath.get(path)
+        if (!card) return
+        const wasCollapsed = card.classList.contains('is-collapsed')
+        if (wasCollapsed === collapsed) return
+
+        let snapY = null
+        if (collapsed && preserveTop) {
+          const rect = card.getBoundingClientRect()
+          const off = stickyOffset()
+          if (rect.top < off - 2) {
+            snapY = Math.max(0, window.scrollY + rect.top - off)
+          }
+        }
+
+        card.classList.toggle('is-collapsed', collapsed)
+        const toggle = $('.file-toggle', card)
+        if (toggle) {
+          toggle.setAttribute('aria-expanded', String(!collapsed))
+          toggle.setAttribute('aria-label', collapsed ? '展开文件' : '折叠文件')
+        }
+
+        if (collapsed) {
+          if (activeComposer && card.contains(activeComposer.el)) closeComposer({ skipFlush: true })
+          if (snapY !== null) window.scrollTo({ top: snapY, behavior: 'instant' })
+        } else {
+          loadFileCard(path)
+        }
+      }
+
+      function mountFileCommentsForCard(path) {
+        const card = cardByPath.get(path)
+        if (!card || isFileFull(path)) return
+        const body = $('.diff-body', card)
+        if (!body) return
+        const prevBanner = $('.stale-banner', card)
+        const prevStaleOpen = prevBanner?.open ?? false
+        prevBanner?.remove()
         body.querySelectorAll('.inline-thread').forEach((n) => n.remove())
         body.querySelectorAll('[data-noted]').forEach((n) => n.removeAttribute('data-noted'))
 
-        const inlineEligible = commentsForFile(selectedFile)
+        const inlineEligible = inlineCommentsForFile(path)
         const mountedIds = new Set()
         for (const c of inlineEligible) {
           const line = c.end_line || c.line
@@ -1871,14 +2573,14 @@
           }
         }
 
-        const stale = openFileComments(selectedFile).filter((c) => !mountedIds.has(c.id))
+        const stale = staleCommentsForFile(path, mountedIds)
         if (stale.length) {
-          const hasJumpInStale = Boolean(jumpTarget && jumpTarget.file === selectedFile && stale.some((c) => c.id === jumpTarget.cid))
+          const hasJumpInStale = Boolean(jumpTarget && jumpTarget.file === path && stale.some((c) => c.id === jumpTarget.cid))
           const openAttr = prevStaleOpen || hasJumpInStale ? ' open' : ''
           const hasAgent = stale.some(isAgentWaiting)
           const itemsHtml = stale
             .map((c) => {
-              const loc = c.source_line ? `原第 ${c.source_line} 行` : c.line ? `原差异第 ${c.line} 行` : '文件批注'
+              const loc = c.source_line ? `原第 ${c.source_line} 行` : c.line ? `原 Diff 第 ${c.line} 行` : '文件批注'
               return `<div class="stale-entry" data-stale-cid="${c.id}">
                 <div class="stale-entry-meta"><span>${esc(loc)}</span><span class="c-outdated-tag">代码已更新</span></div>
                 ${c.quote ? `<div class="inbox-quote">${esc(c.quote)}</div>` : ''}
@@ -1888,7 +2590,7 @@
             .join('')
           body.insertAdjacentHTML(
             'beforebegin',
-            `<details class="stale-banner" id="staleBanner"${openAttr}>
+            `<details class="stale-banner"${openAttr}>
               <summary>
                 <span>代码已更新 · 待确认批注 (${stale.length})</span>
                 ${hasAgent ? '<span class="c-agent-tag">Agent 已回复</span>' : ''}
@@ -1899,62 +2601,194 @@
         }
       }
 
-      async function loadCurrentFile() {
-        const container = $('#readerContent')
-        if (!container || !selectedFile) return
-        updateReaderChrome()
-        const path = selectedFile
-        const reqPath = fileReqPath(path, fullMode)
-        if (currentReq) currentReq.abort()
-        const ac = new AbortController()
-        currentReq = ac
+      function mountAllCardComments() {
+        for (const path of cardByPath.keys()) mountFileCommentsForCard(path)
+      }
 
-        const cached = cache.get(reqPath)
-        if (!cached || cached instanceof Promise) {
-          container.innerHTML = '<div class="empty">载入中…</div>'
+      function applyJumpWithinCard(path, card) {
+        if (pendingMdHash && pendingMdHash.file === path) {
+          const { hash } = pendingMdHash
+          const api = cardMdApi.get(path)
+          if (api) {
+            pendingMdHash = null
+            activeAnchorPin = { file: path, hash, until: Date.now() + 900 }
+            scrollSpyLockUntil = Date.now() + 900
+            requestAnimationFrame(() => api.scrollToHash(hash, { behavior: 'instant' }))
+          }
+        } else if (activeAnchorPin && Date.now() < activeAnchorPin.until && activeAnchorPin.file !== path) {
+          const targetIdx = orderedFiles.indexOf(activeAnchorPin.file)
+          const curIdx = orderedFiles.indexOf(path)
+          if (curIdx >= 0 && curIdx < targetIdx) {
+            const api = cardMdApi.get(activeAnchorPin.file)
+            if (api) requestAnimationFrame(() => api.scrollToHash(activeAnchorPin.hash, { behavior: 'instant' }))
+          }
         }
-        try {
-          const [res, md] = await Promise.all([
-            fetchCached(reqPath, { signal: ac.signal }),
-            fullMode && isMd(path) ? ensureMdMod() : null,
-          ])
-          if (ac.signal.aborted || path !== selectedFile) return
-          if (fullMode && isMd(path) && res.content) {
-            container.innerHTML = '<div class="md-body" id="mdBody"></div>'
-            md.render($('#mdBody'), res.content, path)
-          } else if (fullMode) {
-            container.innerHTML = `<div class="raw-body">${renderRawHtml(res)}</div>`
-          } else {
-            container.innerHTML = `<div class="diff-body${isDoc(path) ? ' wrap-doc' : ''}" id="diffBody">${renderDiffHtml(res.diff)}</div>`
-            mountFileComments()
-            if (jumpTarget && jumpTarget.file === path) {
-              const target = jumpTarget
-              jumpTarget = null
-              const staleEntry = target.cid ? container.querySelector(`.stale-entry[data-stale-cid="${target.cid}"]`) : null
-              if (staleEntry) {
-                const banner = $('#staleBanner')
-                if (banner) banner.open = true
-                staleEntry.classList.add('hit')
-                staleEntry.scrollIntoView({ block: 'center' })
-                setTimeout(() => staleEntry.classList.remove('hit'), 1600)
-              } else {
-                const row = container.querySelector(`.dline[data-line="${target.line}"]`)
-                if (row) {
-                  row.classList.add('hit')
-                  row.scrollIntoView({ block: 'center' })
-                  setTimeout(() => row.classList.remove('hit'), 1600)
-                }
-              }
+        if (jumpTarget && jumpTarget.file === path) {
+          const target = jumpTarget
+          jumpTarget = null
+          const staleEntry = target.cid ? card.querySelector(`.stale-entry[data-stale-cid="${target.cid}"]`) : null
+          if (staleEntry) {
+            const banner = $('.stale-banner', card)
+            if (banner) banner.open = true
+            staleEntry.classList.add('hit')
+            staleEntry.scrollIntoView({ block: 'center' })
+            setTimeout(() => staleEntry.classList.remove('hit'), 1600)
+          } else if (target.line) {
+            const row = card.querySelector(`.dline[data-line="${target.line}"]`)
+            if (row) {
+              row.classList.add('hit')
+              row.scrollIntoView({ block: 'center' })
+              setTimeout(() => row.classList.remove('hit'), 1600)
             }
           }
-          prefetchNeighbors()
-        } catch (err) {
-          if (err.name === 'AbortError' || path !== selectedFile) return
-          container.innerHTML = `<div class="empty">${esc(err.message)}</div>`
         }
       }
 
-      function renderFilesView() {
+      function canNavigateRepoFile(targetPath) {
+        if (!data) return false
+        return activeFiles().includes(targetPath) || Boolean(data.stats?.[targetPath])
+      }
+
+      function handleMarkdownNavigate(targetPath, hash = '') {
+        if (!data || !canNavigateRepoFile(targetPath)) return
+        if (selectedCommit && !activeFiles().includes(targetPath) && data.stats?.[targetPath]) {
+          selectedCommit = ''
+        }
+        userExpandedFiles.add(targetPath)
+        userCollapsedFiles.delete(targetPath)
+        const preferFull = Boolean(hash) || isMd(targetPath)
+        if (preferFull) fileModes.set(targetPath, 'full')
+        pendingMdHash = hash ? { file: targetPath, hash } : null
+
+        if (view !== 'files') {
+          if (view === 'outline') outlineScrollY = window.scrollY
+          selectedFile = targetPath
+          view = 'files'
+          prevView = 'files'
+          renderView({ push: true, scrollToSelected: !hash })
+          return
+        }
+
+        selectedFile = targetPath
+        syncCardHeaderState(targetPath)
+        setCardCollapsed(targetPath, false)
+        updateActiveFileChrome()
+        revealSidebarFile(targetPath)
+        syncUrl({ push: true })
+        scrollSpyLockUntil = Date.now() + 600
+        loadFileCard(targetPath).then(() => {
+          const card = cardByPath.get(targetPath)
+          if (!card) return
+          if (pendingMdHash && pendingMdHash.file === targetPath) {
+            applyJumpWithinCard(targetPath, card)
+          } else if (!hash) {
+            card.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }
+        })
+      }
+
+      async function loadFileCard(path, { force = false } = {}) {
+        const card = cardByPath.get(path)
+        if (!card) return
+        const bodyWrap = $('.file-body', card)
+        if (!bodyWrap) return
+        const full = isFileFull(path)
+        const reqPath = fileReqPath(path, full)
+        if (!force && card.dataset.loadedKey === reqPath) {
+          applyJumpWithinCard(path, card)
+          return
+        }
+        if (card.dataset.loadingKey === reqPath && !force) return
+        const epoch = renderEpoch
+        card.dataset.loadingKey = reqPath
+
+        const cached = cache.get(reqPath)
+        if (!cached || cached instanceof Promise) {
+          bodyWrap.innerHTML = '<div class="file-loading">载入中…</div>'
+        }
+        try {
+          const [res, md] = await Promise.all([
+            fetchCached(reqPath),
+            full && isMd(path) ? ensureMdMod() : null,
+          ])
+          if (epoch !== renderEpoch || !card.isConnected || card.dataset.loadingKey !== reqPath) return
+          card.dataset.loadedKey = reqPath
+          cardMdApi.delete(path)
+
+          if (full && isMd(path) && res.content) {
+            bodyWrap.innerHTML = '<div class="md-body"></div>'
+            const mdEl = $('.md-body', bodyWrap)
+            const api = md.render(mdEl, res.content, path, {
+              canNavigate: canNavigateRepoFile,
+              onNavigate: handleMarkdownNavigate,
+            })
+            cardMdApi.set(path, api)
+          } else if (full) {
+            bodyWrap.innerHTML = `<div class="raw-body">${renderRawHtml(res)}</div>`
+          } else {
+            bodyWrap.innerHTML = `<div class="diff-body${isDoc(path) ? ' wrap-doc' : ''}">${renderDiffHtml(res.diff)}</div>`
+            mountFileCommentsForCard(path)
+          }
+          applyJumpWithinCard(path, card)
+        } catch (err) {
+          if (epoch !== renderEpoch || !card.isConnected || card.dataset.loadingKey !== reqPath) return
+          card.dataset.loadingKey = ''
+          bodyWrap.innerHTML = `<div class="empty">${esc(err.message)}</div>`
+        }
+      }
+
+      function teardownFileObservers() {
+        lazyObserver?.disconnect()
+        spyObserver?.disconnect()
+        lazyObserver = null
+        spyObserver = null
+        visibleCards.clear()
+        cardByPath.clear()
+        cardMdApi.clear()
+      }
+
+      function renderFileCardSkeleton(path) {
+        const read = !selectedCommit && isFileRead(path)
+        const collapsed = shouldCollapseCard(path)
+        const full = isFileFull(path)
+        const canMark = !selectedCommit && !!data.versions.files[path]
+        const st = fileNoteStatus(path)
+        const dot = st.count
+          ? `<span class="file-note-dot${st.agentReplied ? ' is-agent' : ''}" title="${st.agentReplied ? 'Agent 已回复，待复核' : '有未解决批注'}"></span>`
+          : ''
+        return `<section class="file-card${collapsed ? ' is-collapsed' : ''}${read ? ' is-read' : ''}" data-file="${esc(path)}">
+          <div class="file-head">
+            <button type="button" class="file-toggle" data-toggle-card="${esc(path)}" aria-expanded="${!collapsed}" aria-label="${collapsed ? '展开文件' : '折叠文件'}">
+              <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <span class="file-path" data-head-toggle="${esc(path)}" title="${esc(path)}">${splitPathHtml(path)}</span>
+            ${dot}
+            <div class="file-head-actions">
+              <span class="file-counts">${countHtml(fileStat(path))}</span>
+              <div class="seg file-mode" data-card-mode="${esc(path)}">
+                <button type="button" data-set-mode="diff" aria-pressed="${!full}">Diff</button>
+                <button type="button" data-set-mode="full" aria-pressed="${full}">全文</button>
+              </div>
+              <button type="button" class="read-btn" data-card-read="${esc(path)}" aria-pressed="${read}" ${canMark ? '' : 'hidden'}>${read ? '✓ 已阅' : '标为已阅'}</button>
+            </div>
+          </div>
+          <div class="file-body-wrap">
+            <div class="file-body"></div>
+          </div>
+        </section>`
+      }
+
+      function pickActiveSpyFile() {
+        if (!visibleCards.size) return ''
+        for (const p of orderedFiles) {
+          if (visibleCards.has(p)) return p
+        }
+        return ''
+      }
+
+      function renderFilesView({ scrollToSelected = false } = {}) {
+        teardownFileObservers()
+        renderEpoch++
         const paths = activeFiles()
         if (!paths.length) {
           orderedFiles = []
@@ -1963,7 +2797,16 @@
           return
         }
         const treeHtml = renderTreeHtml(paths)
+        if (initialFullMode && selectedFile && !fileModes.has(selectedFile)) {
+          fileModes.set(selectedFile, 'full')
+          initialFullMode = false
+        }
+        if (initialDeepFile && orderedFiles.includes(initialDeepFile)) {
+          userExpandedFiles.add(initialDeepFile)
+        }
         renderMobileDrawer(treeHtml)
+
+        const cardsHtml = orderedFiles.map(renderFileCardSkeleton).join('')
         $('#root').innerHTML = `
           <div class="m-bar">
             <button type="button" class="m-pick" id="mPick" aria-expanded="false">
@@ -1973,40 +2816,87 @@
             <button type="button" class="m-scope-pill" id="mScopeClear" hidden title="返回全部净改动"></button>
             <button type="button" class="m-ico" id="mPrev" aria-label="上一个文件"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
             <button type="button" class="m-ico" id="mNext" aria-label="下一个文件"><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
-            <button type="button" class="m-mode" id="mMode" aria-pressed="false">全文</button>
+            <button type="button" class="m-mode" id="mMode" aria-pressed="false">Diff</button>
             <button type="button" class="m-ico" id="mRead" aria-label="标为已阅" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg></button>
           </div>
           <div class="files-layout">
             <aside class="sidebar" id="sidebar">${treeHtml}</aside>
-            <article class="reader">
-              <div class="reader-bar">
-                <span class="file-path" id="filePath"></span>
-                <span id="fileCounts"></span>
-                <div class="seg" id="modeSeg">
-                  <button type="button" data-mode="diff" aria-pressed="true">差异</button>
-                  <button type="button" data-mode="full" aria-pressed="false">全文</button>
-                </div>
-                <button type="button" class="read-btn" id="readBtn" aria-pressed="false">标为已阅</button>
-              </div>
-              <div id="readerContent"></div>
-            </article>
+            <main class="file-stream" id="fileStream">${cardsHtml}</main>
           </div>`
-        loadCurrentFile()
+
+        const stream = $('#fileStream')
+        for (const card of stream.querySelectorAll('.file-card[data-file]')) {
+          cardByPath.set(card.dataset.file, card)
+        }
+
+        lazyObserver = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              if (!entry.isIntersecting) continue
+              const card = entry.target
+              lazyObserver?.unobserve(card)
+              if (!card.classList.contains('is-collapsed')) {
+                loadFileCard(card.dataset.file)
+              }
+            }
+          },
+          { rootMargin: '900px 0px 900px 0px', threshold: 0 },
+        )
+
+        spyObserver = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              const p = entry.target.dataset.file
+              if (entry.isIntersecting) visibleCards.add(p)
+              else visibleCards.delete(p)
+            }
+            if (Date.now() < scrollSpyLockUntil) return
+            const active = pickActiveSpyFile()
+            if (active && active !== selectedFile) {
+              selectedFile = active
+              updateActiveFileChrome()
+              revealSidebarFile(active)
+              syncUrl({ push: false })
+            }
+          },
+          { rootMargin: '-88px 0px -65% 0px', threshold: 0 },
+        )
+
+        let eagerCount = 0
+        for (const p of orderedFiles) {
+          const card = cardByPath.get(p)
+          if (!card) continue
+          spyObserver.observe(card)
+          if (card.classList.contains('is-collapsed')) continue
+          if (eagerCount < 5 || p === selectedFile || p === jumpTarget?.file || p === pendingMdHash?.file) {
+            eagerCount++
+            loadFileCard(p)
+          } else {
+            lazyObserver.observe(card)
+          }
+        }
+
+        updateMobileChrome()
+        if ((scrollToSelected || initialDeepFile) && selectedFile) {
+          const targetCard = cardByPath.get(selectedFile)
+          initialDeepFile = ''
+          if (targetCard && !pendingMdHash) {
+            scrollSpyLockUntil = Date.now() + 550
+            requestAnimationFrame(() => targetCard.scrollIntoView({ behavior: 'instant', block: 'start' }))
+          }
+        }
       }
 
       function renderPrDescCardHtml() {
         if (!hasPrBody()) return ''
         const meta = data.pr_meta || {}
-        const isDraft = Boolean(meta.isDraft ?? meta.draft)
-        const rawState = String(meta.state || '').toUpperCase()
-        const stateLabel = isDraft ? 'DRAFT' : rawState || (data.pr ? 'OPEN' : '')
-        const stateClass = stateLabel ? stateLabel.toLowerCase() : ''
+        const st = prStateInfo(meta)
         const authorName = typeof meta.author === 'string' ? meta.author : meta.author?.login || ''
         const ghUrl = typeof meta.url === 'string' && /^https?:\/\//i.test(meta.url) ? meta.url : ''
         return `<section class="pr-desc-card" id="prDescCard">
           <div class="pr-desc-head">
             <div class="pr-desc-meta">
-              ${stateLabel ? `<span class="pr-state-pill ${esc(stateClass)}">${esc(stateLabel)}</span>` : ''}
+              ${st.label ? `<span class="pr-state-pill ${esc(st.key)}">${esc(st.label)}</span>` : ''}
               <span>PR 描述</span>
               ${authorName ? `<span class="pr-desc-author">@${esc(authorName)}</span>` : ''}
             </div>
@@ -2038,7 +2928,10 @@
         ensureMdMod()
           .then((md) => {
             if (!bodyEl.isConnected) return
-            md.render(bodyEl, source, '')
+            md.render(bodyEl, source, '', {
+              canNavigate: canNavigateRepoFile,
+              onNavigate: handleMarkdownNavigate,
+            })
             syncOverflow()
           })
           .catch(() => {
@@ -2049,6 +2942,7 @@
       }
 
       function renderOutline() {
+        teardownFileObservers()
         const active = activeFiles()
         const activeSet = new Set(active)
         const labels = disambiguateLabels(active)
@@ -2130,6 +3024,7 @@
       }
 
       function renderInbox() {
+        teardownFileObservers()
         const list = data.comments
           .filter((c) => (inboxFilter === 'resolved' ? c.resolved : !c.resolved))
           .slice()
@@ -2141,7 +3036,7 @@
           .map((c) => {
             const item = c.item ? data.items.find((i) => i.id === c.item) : null
             const loc = c.file
-              ? `${c.file}${c.source_line ? ` : 第 ${c.source_line} 行` : c.line ? ` : 差异第 ${c.line} 行` : ''}`
+              ? `${c.file}${c.source_line ? ` : 第 ${c.source_line} 行` : c.line ? ` : Diff 第 ${c.line} 行` : ''}`
               : item
                 ? item.text.slice(0, 48)
                 : c.item_text
@@ -2190,9 +3085,9 @@
         </div>`
       }
 
-      function renderView({ push = false, skipHistory = false, restoreOutlineScroll = false } = {}) {
+      function renderView({ push = false, skipHistory = false, restoreOutlineScroll = false, scrollToSelected = false } = {}) {
         if (!data) return
-        closeComposer()
+        closeComposer({ skipFlush: true })
         $('#mDrawer').hidden = true
         $('#mPick')?.setAttribute('aria-expanded', 'false')
         if (view === 'files') {
@@ -2200,7 +3095,7 @@
           if (paths.length) {
             const { ordered } = computeOrderedFiles(paths)
             orderedFiles = ordered
-            if (!orderedFiles.includes(selectedFile)) selectedFile = orderedFiles[0] || ''
+            if (!orderedFiles.includes(selectedFile)) selectedFile = orderedFiles.find((f) => !shouldCollapseCard(f)) || orderedFiles[0] || ''
           }
         }
         updateHeaderControls()
@@ -2211,34 +3106,42 @@
           renderOutline()
           if (restoreOutlineScroll) requestAnimationFrame(() => window.scrollTo(0, outlineScrollY))
         } else {
-          renderFilesView()
+          renderFilesView({ scrollToSelected })
         }
       }
 
-      function selectFile(path, { push = true } = {}) {
-        if (!path || path === selectedFile) {
-          $('#mDrawer').hidden = true
-          $('#mPick')?.setAttribute('aria-expanded', 'false')
-          return
-        }
-        closeComposer()
-        selectedFile = path
+      function selectFile(path, { push = true, expand = true, scroll = true } = {}) {
+        if (!path) return
         $('#mDrawer').hidden = true
         $('#mPick')?.setAttribute('aria-expanded', 'false')
+        selectedFile = path
+        if (expand) {
+          userExpandedFiles.add(path)
+          userCollapsedFiles.delete(path)
+          setCardCollapsed(path, false)
+        }
         syncUrl({ push })
-        updateSidebarBadges()
+        updateActiveFileChrome()
         revealSidebarFile(path)
-        loadCurrentFile()
-        if (!jumpTarget) window.scrollTo(0, 0)
+        const card = cardByPath.get(path)
+        if (card) {
+          if (!card.classList.contains('is-collapsed')) loadFileCard(path)
+          if (scroll && !jumpTarget) {
+            scrollSpyLockUntil = Date.now() + 600
+            card.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          }
+        }
       }
 
       async function setFilesRead(paths, next) {
         if (selectedCommit || !paths.length) return false
         const filesPayload = {}
         const expectedFiles = {}
+        const snapshot = {}
         for (const p of paths) {
           const token = data.versions.files[p]
           if (!token) continue
+          snapshot[p] = data.reviewed.files[p]
           filesPayload[p] = next ? token : null
           if (!next) expectedFiles[p] = token
           if (next) data.reviewed.files[p] = token
@@ -2246,31 +3149,74 @@
         }
         if (!Object.keys(filesPayload).length) return false
         if (view === 'outline') updateOutlineReadVisuals()
-        else updateSidebarBadges()
+        else {
+          for (const p of Object.keys(filesPayload)) syncCardHeaderState(p)
+          updateSidebarBadges()
+        }
         try {
           const payload = { items: {}, files: filesPayload }
           if (!next) payload.expected = { items: {}, files: expectedFiles }
           data.reviewed = await apiPost('reviewed', payload)
-          if (view === 'outline') updateOutlineReadVisuals()
-          else updateSidebarBadges()
+          if (view === 'outline') {
+            for (const p of Object.keys(filesPayload)) {
+              if (next) userExpandedFiles.delete(p)
+              else userCollapsedFiles.delete(p)
+            }
+            updateOutlineReadVisuals()
+          } else {
+            for (const p of Object.keys(filesPayload)) {
+              syncCardHeaderState(p)
+              if (next) {
+                userExpandedFiles.delete(p)
+                userCollapsedFiles.delete(p)
+                setCardCollapsed(p, true, { preserveTop: true })
+              } else {
+                userCollapsedFiles.delete(p)
+                userExpandedFiles.add(p)
+                setCardCollapsed(p, false)
+              }
+            }
+            if (next && filesPayload[selectedFile]) {
+              const curIdx = orderedFiles.indexOf(selectedFile)
+              const nextUnread =
+                orderedFiles.slice(curIdx + 1).find((f) => !isFileRead(f)) ||
+                orderedFiles.slice(0, Math.max(0, curIdx)).find((f) => !isFileRead(f)) ||
+                ''
+              if (nextUnread) {
+                selectedFile = nextUnread
+                syncUrl({ push: false })
+              }
+            }
+            updateSidebarBadges()
+          }
           return true
         } catch (err) {
+          for (const [p, prev] of Object.entries(snapshot)) {
+            if (prev) data.reviewed.files[p] = prev
+            else delete data.reviewed.files[p]
+          }
+          if (view === 'outline') updateOutlineReadVisuals()
+          else {
+            for (const p of Object.keys(filesPayload)) syncCardHeaderState(p)
+            updateSidebarBadges()
+          }
           toast('保存已阅失败：' + err.message)
           fetchState(true)
           return false
         }
       }
 
-      async function toggleFileRead() {
-        if (selectedCommit || !selectedFile) return
-        await setFilesRead([selectedFile], !isFileRead(selectedFile))
+      async function toggleFileRead(path) {
+        if (selectedCommit || !path) return false
+        return setFilesRead([path], !isFileRead(path))
       }
 
       async function markReadAndNext() {
         if (selectedCommit || !selectedFile || !orderedFiles.length) return
         const cur = selectedFile
         if (!isFileRead(cur)) {
-          await setFilesRead([cur], true)
+          const ok = await setFilesRead([cur], true)
+          if (!ok) return
         }
         const idx = orderedFiles.indexOf(cur)
         let nextUnread = ''
@@ -2282,7 +3228,7 @@
             if (!isFileRead(orderedFiles[i])) { nextUnread = orderedFiles[i]; break }
           }
         }
-        if (nextUnread) selectFile(nextUnread)
+        if (nextUnread) selectFile(nextUnread, { push: true, expand: true, scroll: true })
         else toast('已全部已阅')
       }
 
@@ -2324,7 +3270,7 @@
           }
           if (view === 'outline' && !canShowOutline()) view = 'files'
           prevView = view === 'inbox' ? (canShowOutline() && !data.pr ? 'outline' : 'files') : view
-          renderView()
+          renderView({ scrollToSelected: Boolean(initialDeepFile) })
           return
         }
 
@@ -2333,20 +3279,26 @@
         if (headChanged) cache.clear()
 
         if (keepComposer) {
+          pendingRender = true
+          if (headChanged || filesChanged) pendingHeadChanged = true
           updateHeaderControls()
           renderHero()
           return
         }
 
+        pendingRender = false
+        pendingHeadChanged = false
+
         if (!headChanged && !filesChanged) {
           updateHeaderControls()
+          renderHero()
           if (view === 'files') {
-            mountFileComments()
+            mountAllCardComments()
+            syncAllCardReadStates()
             updateSidebarBadges()
             renderMobileDrawer(renderTreeHtml(activeFiles()))
           } else if (view === 'outline') {
             const y = window.scrollY
-            renderHero()
             renderOutline()
             window.scrollTo(0, y)
           } else if (view === 'inbox') {
@@ -2420,7 +3372,14 @@
         openComposer($('.item-row', li), { item: id, commit: sha, expected_item_version: data.versions.items[id] }, { bare: true, placeholder: '针对这条说明写下反馈…' })
       }
 
-      // Pointer tracking to prevent accidental composer open on drag/selection/double-click
+      function closePrPop() {
+        if (!prPop) return
+        const ta = $('#prReviewBody')
+        if (ta) prReviewDraft = ta.value
+        prPop = ''
+        renderPrActions()
+      }
+
       document.addEventListener(
         'pointerdown',
         (e) => {
@@ -2444,7 +3403,6 @@
         return true
       }
 
-      // Close freshly auto-opened empty composer if user is double/triple-clicking to select text
       function dismissAccidentalComposer() {
         if (!hasLiveComposer()) return
         if (Date.now() - activeComposer.openedAt > 450) return
@@ -2452,14 +3410,25 @@
         if (ta && !ta.value.trim()) closeComposer()
       }
 
-      // Event delegation
+      document.addEventListener('input', (e) => {
+        if (e.target.id === 'prReviewBody') prReviewDraft = e.target.value
+      })
+      document.addEventListener('change', (e) => {
+        if (e.target.matches('[data-delete-branch]')) {
+          prDeleteBranch = Boolean(e.target.checked)
+        }
+      })
+
       document.addEventListener('click', async (e) => {
         const t = e.target
         if (e.detail >= 2 && !t.closest('button,a,summary,input,textarea')) {
           dismissAccidentalComposer()
         }
 
-        // Close popovers/drawers on outside click AND stop click penetration immediately
+        if (!t.closest('.pr-actions') && prPop) {
+          closePrPop()
+          return
+        }
         if (!t.closest('.scope-wrap') && scopeOpen) {
           scopeOpen = false
           const pop = $('#scopePop')
@@ -2470,6 +3439,127 @@
         if (!t.closest('#mDrawer') && !t.closest('#mPick') && !$('#mDrawer').hidden) {
           $('#mDrawer').hidden = true
           $('#mPick')?.setAttribute('aria-expanded', 'false')
+          return
+        }
+
+        if (t.closest('[data-close-pr-pop]')) {
+          closePrPop()
+          return
+        }
+        if (t.closest('#prReviewBtn')) {
+          prPop = prPop === 'review' ? '' : 'review'
+          renderPrActions()
+          if (prPop === 'review') $('#prReviewBody')?.focus({ preventScroll: true })
+          return
+        }
+        const reviewActBtn = t.closest('[data-review-act]')
+        if (reviewActBtn) {
+          const ta = $('#prReviewBody')
+          if (ta) prReviewDraft = ta.value
+          prReviewAction = reviewActBtn.dataset.reviewAct
+          renderPrActions()
+          $('#prReviewBody')?.focus({ preventScroll: true })
+          return
+        }
+        if (t.closest('#prReviewSubmit')) {
+          const ta = $('#prReviewBody')
+          const body = (ta ? ta.value : prReviewDraft).trim()
+          if (prReviewAction !== 'approve' && !body) {
+            const errEl = $('#prReviewErr')
+            if (errEl) errEl.textContent = '请填写审阅意见'
+            ta?.focus({ preventScroll: true })
+            return
+          }
+          prActionBusy = true
+          renderPrActions()
+          try {
+            const res = await apiPost('pr/review', { action: prReviewAction, body })
+            prReviewDraft = ''
+            prPop = ''
+            prActionBusy = false
+            await applyPrActionResult(res)
+            toast(`已提交 ${REVIEW_LABELS[prReviewAction]}`)
+          } catch (err) {
+            prActionBusy = false
+            renderPrActions()
+            const errEl = $('#prReviewErr')
+            if (errEl) errEl.textContent = err.message
+          }
+          return
+        }
+        if (t.closest('#prMergeTrigger')) {
+          prPop = prPop === 'merge-confirm' ? '' : 'merge-confirm'
+          renderPrActions()
+          return
+        }
+        if (t.closest('#prMergeMenuBtn')) {
+          prPop = prPop === 'merge-menu' ? '' : 'merge-menu'
+          renderPrActions()
+          return
+        }
+        const methodOpt = t.closest('[data-merge-method]')
+        if (methodOpt) {
+          prMergeMethod = methodOpt.dataset.mergeMethod
+          renderPrActions()
+          return
+        }
+        if (t.closest('#prMergeNextBtn')) {
+          prPop = 'merge-confirm'
+          renderPrActions()
+          return
+        }
+        if (t.closest('#prMergeConfirmBtn')) {
+          prActionBusy = true
+          renderPrActions()
+          try {
+            const res = await apiPost('pr/merge', { method: prMergeMethod, delete_branch: prDeleteBranch })
+            prPop = ''
+            prActionBusy = false
+            await applyPrActionResult(res)
+            toast('PR 已合并')
+          } catch (err) {
+            prActionBusy = false
+            renderPrActions()
+            const errEl = $('#prMergeErr')
+            if (errEl) errEl.textContent = err.message
+          }
+          return
+        }
+        if (t.closest('#prCloseMenuBtn')) {
+          prPop = 'close-confirm'
+          renderPrActions()
+          return
+        }
+        if (t.closest('#prCloseConfirmBtn')) {
+          prActionBusy = true
+          renderPrActions()
+          try {
+            const res = await apiPost('pr/close', {})
+            prPop = ''
+            prActionBusy = false
+            await applyPrActionResult(res)
+            toast('PR 已关闭')
+          } catch (err) {
+            prActionBusy = false
+            renderPrActions()
+            const errEl = $('#prMergeErr')
+            if (errEl) errEl.textContent = err.message
+          }
+          return
+        }
+        if (t.closest('#prReopenBtn')) {
+          prActionBusy = true
+          renderPrActions()
+          try {
+            const res = await apiPost('pr/reopen', {})
+            prActionBusy = false
+            await applyPrActionResult(res)
+            toast('PR 已重新打开')
+          } catch (err) {
+            prActionBusy = false
+            renderPrActions()
+            toast(err.message)
+          }
           return
         }
 
@@ -2535,26 +3625,28 @@
         if (commitOpt) {
           selectedCommit = commitOpt.dataset.pickCommit
           scopeOpen = false
-          fullMode = false
+          fileModes.clear()
           renderView({ push: true })
           return
         }
 
         const openFile = t.closest('[data-open-file]')
         if (openFile) {
-          selectFile(openFile.dataset.openFile, { push: true })
+          selectFile(openFile.dataset.openFile, { push: true, expand: true, scroll: true })
           return
         }
 
         const jumpFile = t.closest('[data-jump-file]')
         if (jumpFile) {
           if (view === 'outline') outlineScrollY = window.scrollY
-          selectedFile = jumpFile.dataset.jumpFile
-          fullMode = false
+          const target = jumpFile.dataset.jumpFile
+          selectedFile = target
+          userExpandedFiles.add(target)
+          userCollapsedFiles.delete(target)
+          fileModes.set(target, 'diff')
           view = 'files'
           prevView = 'files'
-          renderView({ push: true })
-          window.scrollTo(0, 0)
+          renderView({ push: true, scrollToSelected: true })
           return
         }
 
@@ -2566,22 +3658,87 @@
           return
         }
 
-        const modeBtn = t.closest('#modeSeg button[data-mode]')
-        if (modeBtn) {
-          const next = modeBtn.dataset.mode === 'full'
-          if (next !== fullMode) { fullMode = next; syncUrl({ push: true }); loadCurrentFile() }
+        const cardModeBtn = t.closest('.file-mode button[data-set-mode]')
+        if (cardModeBtn) {
+          const card = cardModeBtn.closest('.file-card')
+          const path = card?.dataset.file
+          if (!path) return
+          const nextMode = cardModeBtn.dataset.setMode
+          if (getFileMode(path) !== nextMode) {
+            fileModes.set(path, nextMode)
+            selectedFile = path
+            syncCardHeaderState(path)
+            updateMobileChrome()
+            syncUrl({ push: true })
+            loadFileCard(path)
+          }
           return
+        }
+
+        const cardReadBtn = t.closest('[data-card-read]')
+        if (cardReadBtn) {
+          const path = cardReadBtn.dataset.cardRead
+          cardReadBtn.disabled = true
+          await toggleFileRead(path)
+          cardReadBtn.disabled = false
+          return
+        }
+
+        const toggleBtn = t.closest('[data-toggle-card]')
+        if (toggleBtn) {
+          const path = toggleBtn.dataset.toggleCard
+          const card = cardByPath.get(path)
+          if (!card) return
+          const nextCollapsed = !card.classList.contains('is-collapsed')
+          if (nextCollapsed) {
+            userCollapsedFiles.add(path)
+            userExpandedFiles.delete(path)
+          } else {
+            userExpandedFiles.add(path)
+            userCollapsedFiles.delete(path)
+          }
+          setCardCollapsed(path, nextCollapsed, { preserveTop: true })
+          return
+        }
+
+        const headEl = t.closest('.file-head')
+        if (headEl && !t.closest('button,a,.file-mode')) {
+          const card = headEl.closest('.file-card')
+          const path = card?.dataset.file
+          if (path && (card.classList.contains('is-collapsed') || t.closest('[data-head-toggle]'))) {
+            const nextCollapsed = !card.classList.contains('is-collapsed')
+            if (nextCollapsed) {
+              userCollapsedFiles.add(path)
+              userExpandedFiles.delete(path)
+            } else {
+              userExpandedFiles.add(path)
+              userCollapsedFiles.delete(path)
+            }
+            setCardCollapsed(path, nextCollapsed, { preserveTop: true })
+            return
+          }
         }
 
         if (t.closest('#mMode')) {
-          fullMode = !fullMode
+          if (!selectedFile) return
+          const nextMode = isFileFull(selectedFile) ? 'diff' : 'full'
+          fileModes.set(selectedFile, nextMode)
+          userExpandedFiles.add(selectedFile)
+          userCollapsedFiles.delete(selectedFile)
+          setCardCollapsed(selectedFile, false)
+          syncCardHeaderState(selectedFile)
+          updateMobileChrome()
           syncUrl({ push: true })
-          loadCurrentFile()
+          loadFileCard(selectedFile)
           return
         }
 
-        if (t.closest('#readBtn') || t.closest('#mRead')) {
-          toggleFileRead()
+        if (t.closest('#mRead')) {
+          if (!selectedFile) return
+          const btn = $('#mRead')
+          btn.disabled = true
+          await toggleFileRead(selectedFile)
+          btn.disabled = false
           return
         }
 
@@ -2594,12 +3751,12 @@
 
         if (t.closest('#mPrev')) {
           const i = orderedFiles.indexOf(selectedFile)
-          if (i > 0) selectFile(orderedFiles[i - 1], { push: true })
+          if (i > 0) selectFile(orderedFiles[i - 1], { push: true, expand: true, scroll: true })
           return
         }
         if (t.closest('#mNext')) {
           const i = orderedFiles.indexOf(selectedFile)
-          if (i >= 0 && i < orderedFiles.length - 1) selectFile(orderedFiles[i + 1], { push: true })
+          if (i >= 0 && i < orderedFiles.length - 1) selectFile(orderedFiles[i + 1], { push: true, expand: true, scroll: true })
           return
         }
 
@@ -2610,7 +3767,6 @@
           return
         }
 
-        // Line comment click (gutter button or clean single tap on diff line)
         const isLineBtn = Boolean(t.closest('[data-line-btn]'))
         const drow = isLineBtn
           ? t.closest('.dline')
@@ -2619,12 +3775,14 @@
             : null
         if (drow) {
           const row = drow
+          const card = row.closest('.file-card')
+          const file = card?.dataset.file || selectedFile
           const line = Number(row.dataset.line)
-          const sha = selectedCommit || data.versions.files[selectedFile] || data.head
+          const sha = selectedCommit || data.versions.files[file] || data.head
           const ctx = {
             item: '',
             commit: sha,
-            file: selectedFile,
+            file,
             line,
             end_line: line,
             quote: $('.code', row)?.textContent || '',
@@ -2634,14 +3792,12 @@
           return
         }
 
-        // Outline item comment click (clean single tap on text block)
         const itemBtn = isCleanSingleTap(e) ? t.closest('[data-comment-item]') : null
         if (itemBtn) {
           openOutlineItemComposer(itemBtn)
           return
         }
 
-        // Reply / Resolve / Delete
         const replyBtn = t.closest('[data-reply]')
         if (replyBtn) {
           const cid = Number(replyBtn.dataset.reply)
@@ -2658,7 +3814,7 @@
           try {
             const saved = await apiPost(`comments/${cid}`, { resolved: next })
             mergeComment(saved)
-            refreshAfterComment({})
+            refreshAfterComment({ file: saved.file })
             if (next) {
               toast('已标记解决', {
                 duration: 4000,
@@ -2666,7 +3822,7 @@
                 onAction: async () => {
                   const undone = await apiPost(`comments/${cid}`, { resolved: false })
                   mergeComment(undone)
-                  refreshAfterComment({})
+                  refreshAfterComment({ file: undone.file })
                   toast('已撤销解决')
                 },
               })
@@ -2701,21 +3857,23 @@
           const c = data.comments.find((x) => x.id === Number(jumpBtn.dataset.jumpCid))
           if (!c) return
           if (c.file) {
-            let nextCommit = c.base ? '' : selectedCommit
-            if (nextCommit && (!bySha.get(nextCommit)?.files?.includes(c.file) || nextCommit !== c.commit)) {
-              nextCommit = ''
-            }
-            if (!nextCommit && !data.stats[c.file]) {
-              if (!c.base && bySha.has(c.commit) && bySha.get(c.commit).files.includes(c.file)) {
+            let nextCommit = ''
+            if (!c.base) {
+              if (bySha.has(c.commit) && bySha.get(c.commit).files.includes(c.file)) {
                 nextCommit = c.commit
               } else {
-                toast('该文件已不在当前变更范围内')
+                toast('该提交或文件已不在当前变更范围内')
                 return
               }
+            } else if (!data.stats[c.file]) {
+              toast('该文件已不在当前变更范围内')
+              return
             }
             selectedCommit = nextCommit
             selectedFile = c.file
-            fullMode = false
+            userExpandedFiles.add(c.file)
+            userCollapsedFiles.delete(c.file)
+            fileModes.set(c.file, 'diff')
             jumpTarget = { file: c.file, line: c.end_line || c.line, cid: c.id }
             view = 'files'
             prevView = 'files'
@@ -2754,6 +3912,7 @@
       document.addEventListener('keydown', (e) => {
         if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return
         if (e.key === 'Escape') {
+          if (prPop) { closePrPop(); return }
           if (hasLiveComposer()) { closeComposer(); return }
           if (scopeOpen) {
             scopeOpen = false
@@ -2782,7 +3941,7 @@
         if (view === 'files' && (e.key === 'j' || e.key === 'k')) {
           const i = orderedFiles.indexOf(selectedFile)
           const next = e.key === 'j' ? orderedFiles[i + 1] : orderedFiles[i - 1]
-          if (next) { e.preventDefault(); selectFile(next, { push: true }) }
+          if (next) { e.preventDefault(); selectFile(next, { push: true, expand: false, scroll: true }) }
           return
         }
         if (view === 'files' && e.key === 'r') {
@@ -2798,11 +3957,15 @@
         selectedCommit = p.get('commit') || ''
         if (selectedCommit && !bySha.has(selectedCommit)) selectedCommit = ''
         selectedFile = p.get('file') || ''
-        fullMode = ['full', 'preview', 'raw'].includes(p.get('mode'))
+        if (selectedFile) {
+          userExpandedFiles.add(selectedFile)
+          if (['full', 'preview', 'raw'].includes(p.get('mode'))) fileModes.set(selectedFile, 'full')
+          else fileModes.set(selectedFile, 'diff')
+        }
         const goingOutline = nextView === 'outline' && view !== 'outline'
         view = nextView === 'outline' && !canShowOutline() ? 'files' : nextView
         if (view !== 'inbox') prevView = view
-        renderView({ skipHistory: true, restoreOutlineScroll: goingOutline })
+        renderView({ skipHistory: true, restoreOutlineScroll: goingOutline, scrollToSelected: Boolean(selectedFile) })
       })
 
       document.addEventListener('visibilitychange', () => {

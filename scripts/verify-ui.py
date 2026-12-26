@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import socket
 import subprocess as sp
 import sys
@@ -17,6 +18,15 @@ SKILL = Path(__file__).resolve().parents[1]
 
 def write(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def card_loc(page, path):
+    return page.locator(f'#fileStream .file-card[data-file="{path}"]')
+
+
+def assert_no_chayi(page):
+    text = page.evaluate("document.body.innerText")
+    assert "差异" not in text, f"Found unexpected '差异' in UI text: {text}"
 
 
 @contextmanager
@@ -41,15 +51,24 @@ def fixture(root):
     (root / "skills/beta").mkdir(parents=True)
     (root / path).write_text(
         "# 使用说明\n\n"
-        "请先阅读 [示例文件](../example.txt) 或访问 [官方文档](https://example.com)。\n\n"
+        "目录：[跳转参数章节](#参数说明) · [Alpha 详情](../skills/alpha/SKILL.md#details) · "
+        "[示例文件](../example.txt) · [官方文档](https://example.com)。\n\n"
         "| 列一 | 列二 | 列三 |\n"
         "|---|---|---|\n"
         "| `a_long_code_token_example` | 内容说明 | 参数校验与返回值 |\n\n"
-        + "".join(f"- 第 {i} 行的说明\n" for i in range(45)),
+        + "".join(f"- 第 {i} 行的说明\n" for i in range(45))
+        + "\n## 参数说明\n\n这里是参数说明章节内容，用于验证目录锚点不被吸顶栏遮挡。\n\n"
+        + "".join(f"- 补充说明 {i}\n" for i in range(25)),
         encoding="utf-8",
     )
-    (root / "skills/alpha/SKILL.md").write_text("# Alpha Skill\n", encoding="utf-8")
-    (root / "skills/beta/SKILL.md").write_text("# Beta Skill\n", encoding="utf-8")
+    (root / "skills/alpha/SKILL.md").write_text(
+        "# Alpha Skill\n\n"
+        + "".join(f"Alpha 介绍段落 {i}。\n\n" for i in range(28))
+        + "## details\n\n这里是 Alpha 的详细章节内容。\n\n"
+        + "".join(f"- Detail line {i}\n" for i in range(20)),
+        encoding="utf-8",
+    )
+    (root / "skills/beta/SKILL.md").write_text("# Beta Skill\n\nBeta 内容。\n", encoding="utf-8")
     git("add", ".")
     git("commit", "-qm", "补充使用说明")
     first = git("rev-parse", "HEAD")
@@ -100,19 +119,19 @@ def exercise(page, url, cli, first, last, git, root, folder, mobile):
             loc.click()
 
     page.goto(url)
-    # Local review with topics defaults to outline (expanded by default, zero embedded diffs)
+    # Local review with topics defaults to outline, zero embedded diffs, zero PR action bar
     expect(page.locator(".topic-card")).to_have_count(1)
     expect(page.locator(".topic-card")).to_contain_text("阅读使用说明和示例")
-    expect(page.locator("#more")).to_have_count(0)
-    expect(page.locator("#toolbar")).to_have_count(0)
+    expect(page.locator("#prActions")).to_be_hidden()
     expect(page.locator(".topic-card .patch")).to_have_count(0)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert_no_chayi(page)
 
     # Same-basename file chips are disambiguated with parent prefix
     expect(page.locator('.file-chip[data-jump-file="skills/alpha/SKILL.md"]')).to_contain_text("alpha/SKILL.md")
     expect(page.locator('.file-chip[data-jump-file="skills/beta/SKILL.md"]')).to_contain_text("beta/SKILL.md")
 
-    # Topic card one-click "全已阅" toggle (mark all read -> then unmark)
+    # Topic card one-click "全已阅" toggle
     topic_read_btn = page.locator('.topic-card [data-topic-read="0"]')
     expect(topic_read_btn).to_have_text("全已阅")
     with page.expect_response("**/api/reviewed") as resp:
@@ -121,153 +140,228 @@ def exercise(page, url, cli, first, last, git, root, folder, mobile):
     expect(topic_read_btn).to_have_attribute("aria-pressed", "true")
     expect(topic_read_btn).to_have_text("✓ 已阅")
     expect(page.locator("#heroMeta")).to_contain_text("4/4 已阅")
-    expect(page.locator('.file-chip[data-jump-file="docs/使用说明.md"] .chk')).to_have_text("✓")
     with page.expect_response("**/api/reviewed") as resp:
         act(topic_read_btn)
     assert resp.value.ok
     expect(topic_read_btn).to_have_attribute("aria-pressed", "false")
     expect(page.locator("#heroMeta")).to_contain_text("0/4 已阅")
 
-    # Add outline item comment via keyboard Enter on desktop or tap on mobile
+    # Add outline item comment
     if not mobile:
         page.locator('[data-comment-item="guide"]').focus()
         page.keyboard.press("Enter")
     else:
         act(page.locator('[data-comment-item="guide"]'))
-    expect(page.locator(".composer select")).to_have_count(0)
     page.locator(".composer textarea").fill("说明很清楚。")
     act(page.locator('.composer [type="submit"]'))
     expect(page.locator(".inline-thread")).to_contain_text("说明很清楚。")
     assert len(cli()) == 1
 
-    # Click file chip to jump straight to files view
+    # Jump to files view: Linear-style multi-file vertical Diff stream renders ALL 4 files at once!
     act(page.locator('.file-chip[data-jump-file="docs/使用说明.md"]'))
-    expect(page.locator("#diffBody")).to_contain_text("第 44 行的说明")
+    expect(page.locator("#fileStream .file-card")).to_have_count(4)
+    doc_card = card_loc(page, "docs/使用说明.md")
+    ex_card = card_loc(page, "example.txt")
+    alpha_card = card_loc(page, "skills/alpha/SKILL.md")
+    expect(doc_card.locator(".diff-body")).to_contain_text("第 44 行的说明")
+    expect(ex_card.locator(".diff-body")).to_contain_text("示例内容")
+    expect(alpha_card.locator(".diff-body")).to_contain_text("Alpha Skill")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    page.screenshot(path=folder / "diff.png")
+    assert_no_chayi(page)
+    page.screenshot(path=folder / "stream-diff.png")
 
-    # Desktop: scroll down, switch file -> scroll resets to 0; double-click code does not leave composer
+    # Mobile mode button label must match aria-pressed (no contradiction!)
+    if mobile:
+        mmode = page.locator("#mMode")
+        expect(mmode).to_have_text("Diff")
+        expect(mmode).to_have_attribute("aria-pressed", "false")
+
+    # Double-click on code does not leave composer open
     if not mobile:
-        page.evaluate("window.scrollTo(0, 420)")
-        assert page.evaluate("window.scrollY > 100")
-        act(page.locator('#sidebar .tree-file[data-open-file="example.txt"]'))
-        expect(page.locator("#diffBody")).to_contain_text("示例内容")
-        assert page.evaluate("window.scrollY === 0")
-        page.locator("#diffBody .dline.add .code").first.dblclick()
+        ex_card.locator(".diff-body .dline.add .code").first.dblclick()
         expect(page.locator(".composer")).to_have_count(0)
-        # Reload deep-link /?file=example.txt must stay in files view on example.txt!
-        page.reload()
-        expect(page.locator("#filePath")).to_have_text("example.txt")
-        # Return to docs/使用说明.md for markdown test
-        act(page.locator('#sidebar .tree-file[data-open-file="docs/使用说明.md"]'))
-        expect(page.locator("#diffBody")).to_contain_text("第 44 行的说明")
 
-    # Toggle 全文 (Markdown renders cleanly with styled links, wrapped table, and clickable relative link)
+    # Toggle 全文 on docs/使用说明.md and verify Markdown rendering, table first-col nowrap, anchor scroll-margin, and cross-file #anchor
     if mobile:
         act(page.locator("#mMode"))
+        expect(page.locator("#mMode")).to_have_text("全文")
+        expect(page.locator("#mMode")).to_have_attribute("aria-pressed", "true")
     else:
-        act(page.locator('#modeSeg button[data-mode="full"]'))
-    expect(page.locator("#mdBody h1")).to_have_text("使用说明")
-    expect(page.locator("#mdBody .table-wrap table")).to_have_count(1)
-    link_deco = page.locator('#mdBody a[href^="https://"]').evaluate("el => getComputedStyle(el).textDecorationLine")
+        act(doc_card.locator('.file-mode button[data-set-mode="full"]'))
+    expect(doc_card.locator(".md-body h1")).to_have_text("使用说明")
+    expect(doc_card.locator(".md-body .table-wrap table")).to_have_count(1)
+    first_col_ws = doc_card.locator(".md-body td:first-child code").first.evaluate(
+        "el => getComputedStyle(el).whiteSpace"
+    )
+    assert first_col_ws == "nowrap", f"Expected nowrap on td:first-child code, got {first_col_ws}"
+    link_deco = doc_card.locator('.md-body a[href^="https://"]').evaluate(
+        "el => getComputedStyle(el).textDecorationLine"
+    )
     assert "underline" in link_deco
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
-    page.screenshot(path=folder / "md.png")
+    page.screenshot(path=folder / "stream-md.png")
 
-    # Click relative link [示例文件](../example.txt) -> switches to example.txt
-    act(page.locator("#mdBody a", has_text="示例文件"))
-    expect(page.locator("#readerContent")).to_contain_text("示例内容")
-    # Switch back to diff mode on example.txt and add a line comment (will become stale in c3)
-    if mobile:
-        act(page.locator("#mMode"))
-    else:
-        act(page.locator('#modeSeg button[data-mode="diff"]'))
-    expect(page.locator("#diffBody")).to_contain_text("示例内容")
-    act(page.locator(".lno").first)
-    page.locator(".composer textarea").fill("示例行需要补充边界说明。")
-    act(page.locator('.composer [type="submit"]'))
-    expect(page.locator("#diffBody .inline-thread")).to_contain_text("示例行需要补充边界说明。")
+    # Internal #anchor click must NOT be obscured by sticky topbar + sticky .file-head!
+    act(doc_card.locator(".md-body a", has_text="跳转参数章节"))
+    page.wait_for_timeout(350)
+    anchor_check = doc_card.evaluate(
+        """card => {
+          const h2 = [...card.querySelectorAll('.md-body h2')].find(el => el.textContent.includes('参数说明'))
+          const head = card.querySelector('.file-head')
+          return {
+            h2Top: h2 ? h2.getBoundingClientRect().top : -1,
+            headBottom: head ? head.getBoundingClientRect().bottom : 0,
+          }
+        }"""
+    )
+    assert anchor_check["h2Top"] >= anchor_check["headBottom"] - 1, f"Heading obscured by sticky head: {anchor_check}"
 
-    # Switch back to docs/使用说明.md, add line comment, mark read
+    # Cross-file Markdown link with #anchor -> navigates to skills/alpha/SKILL.md in full mode & scrolls to #details!
+    act(doc_card.locator(".md-body a", has_text="Alpha 详情"))
+    expect(alpha_card.locator(".md-body h2")).to_have_text("details")
+    page.wait_for_timeout(350)
+    cross_anchor = alpha_card.evaluate(
+        """card => {
+          const h2 = card.querySelector('.md-body h2')
+          const head = card.querySelector('.file-head')
+          return {
+            h2Top: h2 ? h2.getBoundingClientRect().top : -1,
+            headBottom: head ? head.getBoundingClientRect().bottom : 0,
+            inView: h2 ? h2.getBoundingClientRect().top < window.innerHeight : false,
+          }
+        }"""
+    )
+    assert cross_anchor["inView"] and cross_anchor["h2Top"] >= cross_anchor["headBottom"] - 1, cross_anchor
+
+    # Switch docs/使用说明.md back to Diff mode
+    act(doc_card.locator('.file-mode button[data-set-mode="diff"]'))
+    expect(doc_card.locator(".diff-body")).to_contain_text("使用说明")
+
+    # Add line comment on example.txt (range mode -> c.base set; will become stale in c3)
+    act(ex_card.locator(".lno").first)
+    ex_card.locator(".composer textarea").fill("示例行需要补充边界说明。")
+    act(ex_card.locator('.composer [type="submit"]'))
+    expect(ex_card.locator(".diff-body .inline-thread")).to_contain_text("示例行需要补充边界说明。")
+
+    # Add line comment on docs/使用说明.md (untouched in c3 -> stays inline)
+    act(doc_card.locator(".lno").first)
+    doc_card.locator(".composer textarea").fill("行内意见。")
+    act(doc_card.locator('.composer [type="submit"]'))
+    expect(doc_card.locator(".diff-body .inline-thread")).to_contain_text("行内意见。")
+
+    # Mark docs/使用说明.md read -> auto-collapses to compact single-line header!
+    with page.expect_response("**/api/reviewed") as resp:
+        act(doc_card.locator('[data-card-read="docs/使用说明.md"]'))
+    assert resp.value.ok
+    expect(doc_card).to_have_class(re.compile(r"\bis-collapsed\b"))
+    expect(doc_card.locator(".file-body")).to_be_hidden()
+    expect(doc_card.locator(".file-mode")).to_be_hidden()
+    page.screenshot(path=folder / "stream-collapsed.png")
+
+    # Clicking collapsed header re-expands it cleanly
+    act(doc_card.locator('[data-toggle-card="docs/使用说明.md"]'))
+    expect(doc_card).not_to_have_class(re.compile(r"\bis-collapsed\b"))
+    expect(doc_card.locator(".diff-body")).to_be_visible()
+
+    # Reload without ?file= on docs/使用说明.md -> read file defaults to collapsed AND sends 0 range requests for it!
+    range_reqs = []
+    page.on("request", lambda r: range_reqs.append(r.url) if "/api/range?" in r.url else None)
+    page.goto(url + "?view=files")
+    expect(card_loc(page, "docs/使用说明.md")).to_have_class(re.compile(r"\bis-collapsed\b"))
+    expect(card_loc(page, "example.txt")).not_to_have_class(re.compile(r"\bis-collapsed\b"))
+    expect(card_loc(page, "example.txt").locator(".diff-body")).to_contain_text("示例内容")
+    assert not any("%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E" in u for u in range_reqs), range_reqs
+
+    # Clicking collapsed read file in sidebar (or mobile drawer) auto-expands, loads, and highlights it!
     if mobile:
-        # Mobile drawer anti-penetration + commit scope switch inside drawer
         act(page.locator("#mPick"))
         expect(page.locator("#mDrawer .m-drawer-title")).to_have_text("审阅使用说明")
-        # Tap outside drawer onto diff line -> drawer closes and NO composer opens!
-        box = page.locator("#diffBody .dline").last.bounding_box()
-        page.touchscreen.tap(box["x"] + box["width"] / 2, max(box["y"] + box["height"] / 2, 760))
+        # Tap outside drawer -> closes drawer without opening composer
+        page.touchscreen.tap(360, 790)
         expect(page.locator("#mDrawer")).to_be_hidden()
         expect(page.locator(".composer")).to_have_count(0)
 
-        # Open drawer -> switch to single commit `last` -> verify m-bar scope pill -> clear
-        act(page.locator("#mPick"))
-        act(page.locator("#mDrawer .m-commits summary"))
-        act(page.locator(f'#mDrawer [data-pick-commit="{last}"]'))
-        expect(page.locator("#mScopeClear")).to_be_visible()
-        expect(page.locator("#diffBody")).to_contain_text("示例内容")
-        act(page.locator("#mScopeClear"))
-        expect(page.locator("#mScopeClear")).to_be_hidden()
-
-        # Select docs/使用说明.md from drawer
         act(page.locator("#mPick"))
         act(page.locator('#mDrawer .tree-file[data-open-file="docs/使用说明.md"]'))
     else:
         act(page.locator('#sidebar .tree-file[data-open-file="docs/使用说明.md"]'))
+        expect(page.locator('#sidebar .tree-file[data-open-file="docs/使用说明.md"]')).to_have_attribute("aria-current", "true")
+    expect(card_loc(page, "docs/使用说明.md")).not_to_have_class(re.compile(r"\bis-collapsed\b"))
+    expect(card_loc(page, "docs/使用说明.md").locator(".diff-body")).to_contain_text("行内意见。")
+    assert "file=docs" in page.url
 
-    expect(page.locator("#diffBody")).to_contain_text("使用说明")
-    act(page.locator(".lno").first)
-    page.locator(".composer textarea").fill("行内意见。")
-    act(page.locator('.composer [type="submit"]'))
-    expect(page.locator("#diffBody .inline-thread")).to_contain_text("行内意见。")
+    # Deep-link reload with ?file=docs/使用说明.md stays expanded even though read!
+    page.reload()
+    expect(card_loc(page, "docs/使用说明.md")).not_to_have_class(re.compile(r"\bis-collapsed\b"))
+    expect(card_loc(page, "docs/使用说明.md").locator(".diff-body")).to_contain_text("行内意见。")
 
-    # Mark docs/使用说明.md read
-    read_btn = page.locator("#mRead" if mobile else "#readBtn")
-    with page.expect_response("**/api/reviewed") as resp:
-        act(read_btn)
-    assert resp.value.ok
-    expect(read_btn).to_have_attribute("aria-pressed", "true")
-
-    # Desktop: single-select commit scope + r shortcut
+    # Desktop: single-commit scope + single-commit comment (C-Blocking #2) + r shortcut auto-collapse & advance
     if not mobile:
         act(page.locator("#scopeToggle"))
         expect(page.locator("#scopePop .scope-opt")).to_have_count(3)
         act(page.locator(f'#scopePop [data-pick-commit="{last}"]'))
-        expect(page.locator("#diffBody")).to_contain_text("示例内容")
+        expect(page.locator("#fileStream .file-card")).to_have_count(1)
+        expect(card_loc(page, "example.txt").locator(".diff-body")).to_contain_text("示例内容")
+        # Add a single-commit comment (!c.base) on example.txt
+        act(card_loc(page, "example.txt").locator(".lno").nth(1))
+        card_loc(page, "example.txt").locator(".composer textarea").fill("单提交批注内容。")
+        act(card_loc(page, "example.txt").locator('.composer [type="submit"]'))
+        expect(card_loc(page, "example.txt").locator(".diff-body .inline-thread")).to_contain_text("单提交批注内容。")
+
+        # Clear single-commit scope -> merged range diff must NOT mount single-commit comment inline!
         act(page.locator("#scopeClear"))
         expect(page.locator("#scopeToggle")).to_contain_text("2 次提交")
+        expect(card_loc(page, "example.txt").locator(".diff-body")).to_contain_text("示例行需要补充边界说明。")
+        expect(card_loc(page, "example.txt").locator(".diff-body")).not_to_contain_text("单提交批注内容。")
 
-        # Press `r` on example.txt -> marks read and advances to next unread file
+        # Inbox click on single-commit comment automatically switches to selectedCommit = last!
+        act(page.locator("#inboxBtn"))
+        single_card = page.locator(".inbox-card", has_text="单提交批注内容。")
+        expect(single_card).to_have_count(1)
+        act(single_card.locator(".inbox-loc"))
+        expect(page.locator("#scopeToggle")).to_contain_text(last[:7])
+        expect(card_loc(page, "example.txt").locator(".diff-body .inline-thread")).to_contain_text("单提交批注内容。")
+        act(page.locator("#scopeClear"))
+
+        # Press `r` on example.txt -> marks read, auto-collapses example.txt, and advances to next unread!
         act(page.locator('#sidebar .tree-file[data-open-file="example.txt"]'))
-        expect(page.locator("#filePath")).to_have_text("example.txt")
         with page.expect_response("**/api/reviewed") as resp:
             page.keyboard.press("r")
         assert resp.value.ok
-        expect(page.locator("#filePath")).not_to_have_text("example.txt")
+        expect(card_loc(page, "example.txt")).to_have_class(re.compile(r"\bis-collapsed\b"))
+        expect(page.locator('#sidebar .tree-file[aria-current="true"]')).not_to_have_attribute("data-open-file", "example.txt")
+    else:
+        # Mobile commit scope switch inside drawer
+        act(page.locator("#mPick"))
+        act(page.locator("#mDrawer .m-commits summary"))
+        act(page.locator(f'#mDrawer [data-pick-commit="{last}"]'))
+        expect(page.locator("#mScopeClear")).to_be_visible()
+        expect(page.locator("#fileStream .file-card")).to_have_count(1)
+        act(page.locator("#mScopeClear"))
+        expect(page.locator("#mScopeClear")).to_be_hidden()
 
-    # Cross-round P0 check: commit c3 modifying ONLY example.txt; refresh via #refreshBtn
+    # Cross-round check: commit c3 modifying ONLY example.txt; refresh via #refreshBtn
     (root / "example.txt").write_bytes("第一行新前缀\r\n示例内容修订版\r\n第二行\r\n".encode())
     git("add", "example.txt")
     git("commit", "-qm", "修订示例内容")
     cli("reply", "2", "--body", "已修订示例内容。")
     act(page.locator("#refreshBtn"))
-    # Untouched docs/使用说明.md comment #3 stays inline!
+
+    # Untouched docs/使用说明.md comment stays inline; modified example.txt moves outdated comment #2 into stale banner!
     if mobile:
         act(page.locator("#mPick"))
         act(page.locator('#mDrawer .tree-file[data-open-file="docs/使用说明.md"]'))
     else:
         act(page.locator('#sidebar .tree-file[data-open-file="docs/使用说明.md"]'))
-    expect(page.locator("#diffBody .inline-thread")).to_contain_text("行内意见。")
-    # Modified example.txt shows pending outdated comment #2 in stale banner!
-    if mobile:
-        act(page.locator("#mPick"))
-        act(page.locator('#mDrawer .tree-file[data-open-file="example.txt"]'))
-    else:
-        act(page.locator('#sidebar .tree-file[data-open-file="example.txt"]'))
-    expect(page.locator("#staleBanner")).to_contain_text("代码已更新 · 待确认批注 (1)")
+    expect(card_loc(page, "docs/使用说明.md").locator(".diff-body .inline-thread")).to_contain_text("行内意见。")
+    expect(card_loc(page, "example.txt").locator(".stale-banner")).to_contain_text("代码已更新 · 待确认批注 (1)")
+    assert_no_chayi(page)
 
-    # Inbox: Esc in reply composer must NOT leave inbox; resolve + undo; delete
+    # Inbox: Esc in reply composer stays in inbox; resolve + undo; delete
     act(page.locator("#inboxBtn"))
-    expect(page.locator(".inbox-card")).to_have_count(3)
+    assert_no_chayi(page)
+    expected_open = 4 if not mobile else 3
+    expect(page.locator(".inbox-card")).to_have_count(expected_open)
     expect(page.locator('.inbox-card[data-cid="2"]')).to_contain_text("Agent 已回复")
     expect(page.locator('.inbox-card[data-cid="2"]')).to_contain_text("代码已更新")
     act(page.locator('.inbox-card[data-cid="1"] [data-reply="1"]'))
@@ -275,62 +369,395 @@ def exercise(page, url, cli, first, last, git, root, folder, mobile):
     page.keyboard.press("Escape")
     expect(page.locator(".composer")).to_have_count(0)
     expect(page.locator("#inboxBtn")).to_have_attribute("aria-pressed", "true")
-    expect(page.locator(".inbox-card")).to_have_count(3)
+    expect(page.locator(".inbox-card")).to_have_count(expected_open)
 
-    # Resolve comment 1 -> click Undo in toast -> reopens -> resolve again -> delete
     act(page.locator('.inbox-card [data-resolve="1"]'))
-    expect(page.locator(".inbox-card")).to_have_count(2)
+    expect(page.locator(".inbox-card")).to_have_count(expected_open - 1)
     expect(page.locator("#toast .toast-act")).to_have_text("撤销")
     act(page.locator("#toast .toast-act"))
-    expect(page.locator(".inbox-card")).to_have_count(3)
+    expect(page.locator(".inbox-card")).to_have_count(expected_open)
     act(page.locator('.inbox-card [data-resolve="1"]'))
-    expect(page.locator(".inbox-card")).to_have_count(2)
+    expect(page.locator(".inbox-card")).to_have_count(expected_open - 1)
     act(page.locator('#inboxSeg button[data-inbox="resolved"]'))
     expect(page.locator(".inbox-card")).to_have_count(1)
     act(page.locator('.inbox-card [data-delete="1"]'))
     expect(page.locator(".inbox-card")).to_have_count(0)
 
 
-def exercise_pr_desc(browser, url):
+def exercise_pr_and_regressions(browser, url, folder):
     long_body = (
         "## Summary\n\n"
-        "Implements PR description rendering and [docs](https://example.com).\n\n"
+        "Implements Linear-style PR actions, [docs](https://example.com), "
+        "and relative link to [参数说明](docs/使用说明.md#参数说明).\n\n"
         + "".join(f"- Change detail item {i} with extra explanation text.\n" for i in range(18))
     )
 
-    # Case 1: PR with no topics (`items: []`) + long `pr_body` -> viewSwitch visible, outline shows PR desc with collapse/expand
-    page = browser.new_page(viewport={"width": 1366, "height": 844})
-    page.set_default_timeout(6000)
+    # 1. Linear PR Action Bar (Approve, Request changes, Merge 2-step confirm, Close/Reopen) + PR desc relative link + 1440 & 390 zero overflow
+    for width, height, mobile in ((1440, 900, False), (390, 844, True)):
+        page = browser.new_page(viewport={"width": width, "height": height}, is_mobile=mobile, has_touch=mobile)
+        page.set_default_timeout(6000)
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
 
-    def inject_pr_desc(route):
-        resp = route.fetch()
-        data = resp.json()
-        data["pr"] = 42
-        data["items"] = []
-        data["pr_body"] = long_body
-        data["pr_meta"] = {
+        pr_state = {
             "state": "OPEN",
             "isDraft": False,
             "author": "octocat",
             "url": "https://github.com/org/repo/pull/42",
+            "baseRefName": "main",
+            "headRefName": "feat/w4-ui",
+            "mergeable": "MERGEABLE",
+            "mergeStateStatus": "CLEAN",
+            "reviewDecision": "REVIEW_REQUIRED",
         }
+        review_calls = []
+        merge_calls = []
+        close_calls = []
+        reopen_calls = []
+
+        def build_state(orig):
+            data = dict(orig)
+            data["pr"] = 42
+            data["items"] = []
+            data["pr_body"] = long_body
+            data["pr_meta"] = dict(pr_state)
+            return data
+
+        def handle_state(route):
+            resp = route.fetch()
+            if resp.status == 304:
+                route.fulfill(response=resp)
+                return
+            route.fulfill(response=resp, json=build_state(resp.json()))
+
+        def handle_review(route):
+            payload = route.request.post_data_json
+            review_calls.append(payload)
+            if payload["action"] == "approve":
+                pr_state["reviewDecision"] = "APPROVED"
+            elif payload["action"] == "request_changes":
+                pr_state["reviewDecision"] = "CHANGES_REQUESTED"
+            resp = page.request.get(url + "/api/state")
+            route.fulfill(status=200, json=build_state(resp.json()))
+
+        def handle_merge(route):
+            payload = route.request.post_data_json
+            merge_calls.append(payload)
+            pr_state["state"] = "MERGED"
+            resp = page.request.get(url + "/api/state")
+            route.fulfill(status=200, json=build_state(resp.json()))
+
+        def handle_close(route):
+            close_calls.append(route.request.post_data_json)
+            pr_state["state"] = "CLOSED"
+            resp = page.request.get(url + "/api/state")
+            route.fulfill(status=200, json=build_state(resp.json()))
+
+        def handle_reopen(route):
+            reopen_calls.append(route.request.post_data_json)
+            pr_state["state"] = "OPEN"
+            resp = page.request.get(url + "/api/state")
+            route.fulfill(status=200, json=build_state(resp.json()))
+
+        page.route("**/api/state*", handle_state)
+        page.route("**/api/pr/review", handle_review)
+        page.route("**/api/pr/merge", handle_merge)
+        page.route("**/api/pr/close", handle_close)
+        page.route("**/api/pr/reopen", handle_reopen)
+
+        page.goto(url)
+        expect(page.locator("#prActions")).to_be_visible()
+        expect(page.locator("#prReviewBtn")).to_be_visible()
+        expect(page.locator("#prMergeTrigger")).to_have_text("Squash & Merge")
+        expect(page.locator("#prGhBtn")).to_have_attribute("href", "https://github.com/org/repo/pull/42")
+        if not mobile:
+            expect(page.locator("#heroStatePill")).to_have_text("Open")
+            expect(page.locator(".pr-branch")).to_contain_text("main")
+            expect(page.locator(".pr-branch")).to_contain_text("feat/w4-ui")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert_no_chayi(page)
+        page.screenshot(path=folder / f"pr-bar-{width}.png")
+
+        # Outline PR description card + relative link jump with #anchor
+        page.locator('#viewSwitch button[data-view="outline"]').click()
+        expect(page.locator("#prDescCard")).to_be_visible()
+        expect(page.locator("#prDescCard .pr-state-pill")).to_have_text("Open")
+        expect(page.locator(".pr-desc-author")).to_have_text("@octocat")
+        expect(page.locator("#prDescClip")).to_have_class("pr-desc-clip is-collapsed")
+        expect(page.locator("#prDescToggle")).to_have_text("展开完整描述")
+        page.locator("#prDescToggle").click()
+        expect(page.locator("#prDescToggle")).to_have_text("收起")
+        # Click relative link inside PR description card -> switches to files view & scrolls to #参数说明
+        page.locator("#prDescBody a", has_text="参数说明").click()
+        doc_card = card_loc(page, "docs/使用说明.md")
+        expect(doc_card.locator(".md-body h2")).to_have_text("参数说明")
+
+        # Approve flow (one-click Approve + Request changes validation)
+        page.locator("#prReviewBtn").click()
+        expect(page.locator("#prReviewPop")).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.locator('[data-review-act="request_changes"]').click()
+        page.locator("#prReviewSubmit").click()
+        expect(page.locator("#prReviewErr")).to_contain_text("请填写审阅意见")
+        assert len(review_calls) == 0
+        page.locator("#prReviewBody").fill("请补充单测")
+        page.locator("#prReviewSubmit").click()
+        expect(page.locator("#prReviewPop")).to_have_count(0)
+        assert review_calls[-1] == {"action": "request_changes", "body": "请补充单测"}
+
+        page.locator("#prReviewBtn").click()
+        page.locator('[data-review-act="approve"]').click()
+        page.locator("#prReviewSubmit").click()
+        expect(page.locator("#prReviewPop")).to_have_count(0)
+        assert review_calls[-1] == {"action": "approve", "body": ""}
+        expect(page.locator("#prReviewBtn")).to_have_class(re.compile(r"\bis-approved\b"))
+
+        # Close PR -> Closed -> Reopen PR -> Open
+        page.locator("#prMergeMenuBtn").click()
+        expect(page.locator("#prMergePop")).to_be_visible()
+        page.locator("#prCloseMenuBtn").click()
+        expect(page.locator("#prCloseConfirmPop")).to_be_visible()
+        assert len(close_calls) == 0
+        page.locator("#prCloseConfirmBtn").click()
+        expect(page.locator("#prReopenBtn")).to_be_visible()
+        assert len(close_calls) == 1
+        if not mobile:
+            expect(page.locator("#heroStatePill")).to_have_text("Closed")
+        page.locator("#prReopenBtn").click()
+        expect(page.locator("#prMergeTrigger")).to_be_visible()
+        assert len(reopen_calls) == 1
+
+        # Merge flow with mandatory 2-step confirmation
+        page.locator("#prMergeMenuBtn").click()
+        page.locator('[data-merge-method="rebase"]').click()
+        page.locator('#prMergePop [data-delete-branch]').check()
+        assert len(merge_calls) == 0
+        page.locator("#prMergeNextBtn").click()
+        expect(page.locator("#prMergeConfirmPop")).to_be_visible()
+        expect(page.locator("#prMergeConfirmPop")).to_contain_text("Rebase & Merge")
+        assert len(merge_calls) == 0
+        page.screenshot(path=folder / f"pr-merge-confirm-{width}.png")
+        page.locator("#prMergeConfirmBtn").click()
+        expect(page.locator("#prMergeTrigger")).to_have_count(0)
+        expect(page.locator("#prReviewBtn")).to_have_count(0)
+        assert merge_calls == [{"method": "rebase", "delete_branch": True}]
+        if not mobile:
+            expect(page.locator("#heroStatePill")).to_have_text("Merged")
+        assert not errors, errors
+        page.close()
+
+    # 2. C-Blocking #2: base_changed outdated comment with matching file commit must NOT mount inline!
+    page_b2 = browser.new_page(viewport={"width": 1366, "height": 844})
+    page_b2.set_default_timeout(6000)
+
+    def inject_base_changed(route):
+        resp = route.fetch()
+        if resp.status == 304:
+            route.fulfill(response=resp)
+            return
+        data = resp.json()
+        data["reviewed"] = {"items": {}, "files": {}}
+        file_ver = data["versions"]["files"]["docs/使用说明.md"]
+        data["comments"] = [
+            {
+                "id": 99,
+                "commit": file_ver,
+                "base": "oldbase0000",
+                "head": data["head"],
+                "file": "docs/使用说明.md",
+                "line": 5,
+                "end_line": 5,
+                "source_line": 1,
+                "quote": "# 使用说明",
+                "body": "基线变化后的过时批注",
+                "created": "2026-01-01T00:00:00Z",
+                "resolved": False,
+                "replies": [],
+                "outdated": True,
+                "outdated_reason": "base_changed",
+                "last_author": "user",
+            }
+        ]
         route.fulfill(response=resp, json=data)
 
-    page.route("**/api/state*", inject_pr_desc)
-    page.goto(url)
-    expect(page.locator("#viewSwitch")).to_be_visible()
-    page.locator('#viewSwitch button[data-view="outline"]').click()
-    expect(page.locator("#prDescCard")).to_be_visible()
-    expect(page.locator(".pr-state-pill")).to_have_text("OPEN")
-    expect(page.locator(".pr-desc-author")).to_have_text("@octocat")
-    expect(page.locator(".pr-gh-link")).to_have_attribute("href", "https://github.com/org/repo/pull/42")
-    expect(page.locator("#prDescClip")).to_have_class("pr-desc-clip is-collapsed")
-    expect(page.locator("#prDescToggle")).to_have_text("展开完整描述")
-    page.locator("#prDescToggle").click()
-    expect(page.locator("#prDescToggle")).to_have_text("收起")
-    page.close()
+    page_b2.route("**/api/state*", inject_base_changed)
+    page_b2.goto(url + "?view=files")
+    doc_card = card_loc(page_b2, "docs/使用说明.md")
+    expect(doc_card.locator(".diff-body")).to_contain_text("使用说明")
+    expect(doc_card.locator(".diff-body .inline-thread")).to_have_count(0)
+    expect(doc_card.locator(".stale-banner")).to_contain_text("代码已更新 · 待确认批注 (1)")
+    doc_card.locator(".stale-banner summary").click()
+    expect(doc_card.locator(".stale-banner")).to_contain_text("基线变化后的过时批注")
+    page_b2.close()
 
-    # Case 2: Topic-less PR without pr_body -> #inboxBtn stays right-aligned (no left drift!)
+    # 3. C-Blocking #3: HTTP 400 expected_item_version conflict MUST NOT silently retry!
+    page_b3 = browser.new_page(viewport={"width": 1366, "height": 844})
+    page_b3.set_default_timeout(6000)
+    state_rev = {"n": 0}
+    post_payloads = []
+
+    def handle_conflict_state(route):
+        resp = route.fetch()
+        if resp.status == 304:
+            route.fulfill(response=resp)
+            return
+        data = resp.json()
+        if state_rev["n"] >= 1:
+            for it in data["items"]:
+                if it["id"] == "guide":
+                    it["text"] = "更新后的最新说明文案（需要用户先核对）。"
+            data["versions"]["items"]["guide"] = "v2-updated-hash"
+        route.fulfill(response=resp, json=data)
+
+    def handle_conflict_post(route):
+        payload = route.request.post_data_json
+        post_payloads.append(payload)
+        if len(post_payloads) == 1:
+            state_rev["n"] = 1
+            route.fulfill(status=400, json={"error": "item version mismatch"})
+        else:
+            route.fulfill(
+                status=200,
+                json={
+                    "id": 201,
+                    "item": payload["item"],
+                    "commit": payload["commit"],
+                    "file": "",
+                    "body": payload["body"],
+                    "created": "2026-01-01T00:00:00Z",
+                    "resolved": False,
+                    "replies": [],
+                    "outdated": False,
+                    "outdated_reason": None,
+                    "last_author": "user",
+                },
+            )
+
+    page_b3.route("**/api/state*", handle_conflict_state)
+    page_b3.route("**/api/comments", handle_conflict_post)
+    page_b3.goto(url)
+    page_b3.locator('[data-comment-item="guide"]').click()
+    page_b3.locator(".composer textarea").fill("我的核对反馈")
+    page_b3.locator('.composer [type="submit"]').click()
+    expect(page_b3.locator(".composer-err")).to_contain_text("说明已更新")
+    expect(page_b3.locator('[data-item-id="guide"] .item-text')).to_contain_text("更新后的最新说明文案")
+    assert len(post_payloads) == 1, f"Expected NO silent retry, got {len(post_payloads)} posts"
+    expect(page_b3.locator(".composer textarea")).to_have_value("我的核对反馈")
+    # Explicit second Save by user succeeds with refreshed expected_item_version
+    page_b3.locator('.composer [type="submit"]').click()
+    expect(page_b3.locator(".composer")).to_have_count(0)
+    assert len(post_payloads) == 2 and post_payloads[1]["expected_item_version"] == "v2-updated-hash", post_payloads
+    page_b3.close()
+
+    # 4. C-Blocking #3 (part 2): pendingRender flushes on composer close even when subsequent polls return 304!
+    page_pr = browser.new_page(viewport={"width": 1366, "height": 844})
+    page_pr.set_default_timeout(6000)
+    poll_stage = {"n": 0}
+
+    def handle_pending_state(route):
+        if poll_stage["n"] >= 2:
+            route.fulfill(status=304)
+            return
+        resp = route.fetch()
+        if resp.status == 304:
+            route.fulfill(response=resp)
+            return
+        data = resp.json()
+        if poll_stage["n"] == 0:
+            route.fulfill(status=200, headers={"ETag": '"etag-1"'}, json=data)
+        elif poll_stage["n"] == 1:
+            poll_stage["n"] = 2
+            data["comments"].append(
+                {
+                    "id": 303,
+                    "item": "guide",
+                    "commit": data["head"],
+                    "file": "",
+                    "body": "后台推送的新批注（防304吞掉）",
+                    "created": "2026-01-01T00:00:00Z",
+                    "resolved": False,
+                    "replies": [],
+                    "outdated": False,
+                    "outdated_reason": None,
+                    "last_author": "user",
+                }
+            )
+            route.fulfill(status=200, headers={"ETag": '"etag-2"'}, json=data)
+        else:
+            route.fulfill(status=304)
+
+    page_pr.route("**/api/state*", handle_pending_state)
+    page_pr.goto(url)
+    page_pr.locator('[data-comment-item="guide"]').click()
+    expect(page_pr.locator(".composer")).to_have_count(1)
+    poll_stage["n"] = 1
+    page_pr.locator("#refreshBtn").click()
+    # Composer stays open while background update is buffered
+    expect(page_pr.locator(".composer")).to_have_count(1)
+    # Close composer -> pendingRender immediately flushes the new comment without needing another 200!
+    page_pr.keyboard.press("Escape")
+    expect(page_pr.locator(".composer")).to_have_count(0)
+    expect(page_pr.locator(".inline-thread")).to_contain_text("后台推送的新批注（防304吞掉）")
+    page_pr.close()
+
+    # 4b. C-Blocking #3 (part 3): Range diff comment HTTP 400 when data.base changed MUST NOT silently retry!
+    page_rb = browser.new_page(viewport={"width": 1366, "height": 844})
+    page_rb.set_default_timeout(6000)
+    rb_stage = {"n": 0}
+    rb_posts = []
+
+    def handle_rb_state(route):
+        resp = route.fetch()
+        if resp.status == 304:
+            route.fulfill(response=resp)
+            return
+        data = resp.json()
+        data["reviewed"] = {"items": {}, "files": {}}
+        if rb_stage["n"] >= 1:
+            data["base"] = "newbase999999"
+        route.fulfill(response=resp, json=data)
+
+    def handle_rb_post(route):
+        rb_posts.append(route.request.post_data_json)
+        rb_stage["n"] = 1
+        route.fulfill(status=400, json={"error": "base mismatch"})
+
+    page_rb.route("**/api/state*", handle_rb_state)
+    page_rb.route("**/api/comments", handle_rb_post)
+    page_rb.goto(url + "?view=files")
+    doc_c = card_loc(page_rb, "docs/使用说明.md")
+    expect(doc_c.locator(".diff-body")).to_contain_text("使用说明")
+    doc_c.locator(".lno").first.click()
+    doc_c.locator(".composer textarea").fill("范围批注测试")
+    doc_c.locator('.composer [type="submit"]').click()
+    expect(doc_c.locator(".composer-err")).to_contain_text("代码基线或文件已更新")
+    assert len(rb_posts) == 1, f"Expected NO silent retry on base change, got {len(rb_posts)}"
+    page_rb.close()
+
+    # 5. C-Non-blocking: markReadAndNext (`r`) must NOT collapse/advance or toast '已全部已阅' when /api/reviewed fails!
+    page_rf = browser.new_page(viewport={"width": 1366, "height": 844})
+    page_rf.set_default_timeout(6000)
+
+    def clear_reviewed_state(route):
+        resp = route.fetch()
+        if resp.status == 304:
+            route.fulfill(response=resp)
+            return
+        data = resp.json()
+        data["reviewed"] = {"items": {}, "files": {}}
+        route.fulfill(response=resp, json=data)
+
+    page_rf.route("**/api/state*", clear_reviewed_state)
+    page_rf.route("**/api/reviewed", lambda route: route.fulfill(status=500, json={"error": "disk full"}))
+    page_rf.goto(url + "?view=files")
+    first_file = page_rf.locator("#fileStream .file-card").first.get_attribute("data-file")
+    page_rf.keyboard.press("r")
+    expect(page_rf.locator("#toast")).to_contain_text("保存已阅失败")
+    expect(page_rf.locator("#toast")).not_to_contain_text("已全部已阅")
+    expect(card_loc(page_rf, first_file)).not_to_have_class(re.compile(r"\bis-collapsed\b"))
+    page_rf.close()
+
+    # 6. Topic-less PR without pr_body on mobile -> #inboxBtn stays right-aligned
     page2 = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
     page2.set_default_timeout(6000)
 
@@ -358,7 +785,7 @@ def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         try:
-            for width, height in ((390, 844), (1366, 844)):
+            for width, height in ((390, 844), (1366, 844), (1440, 900)):
                 folder = out / str(width)
                 folder.mkdir()
                 errors = []
@@ -378,7 +805,7 @@ def main():
                     exercise(page, url, cli, first, last, git, root, folder, width < 780)
                     page.close()
                     if width == 1366:
-                        exercise_pr_desc(browser, url)
+                        exercise_pr_and_regressions(browser, url, folder)
                     assert not errors, errors
                 print(width, "OK")
         finally:

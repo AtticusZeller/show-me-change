@@ -3,13 +3,18 @@ import MarkdownIt from './markdown-it.js'
 const parser = new MarkdownIt({ html: false, linkify: false })
 parser.renderer.rules.image = (tokens, index) =>
   `<span class="image-alt">${parser.utils.escapeHtml(tokens[index].content || '图片')}</span>`
+
 const slug = (text) =>
   text
     .trim()
     .toLowerCase()
     .replace(/[^\p{L}\p{N}_\s-]/gu, '')
     .replace(/\s+/g, '-')
-export function render(body, source, currentPath = '') {
+
+const ORIGIN = 'https://local.invalid'
+
+export function render(body, source, currentPath = '', options = {}) {
+  const { onNavigate = null, canNavigate = null } = options
   const front = source.match(/^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/)
   const metadata = front && /^[\w.-]+:(?:\s|$)/m.test(front[1])
   body.innerHTML = parser.render(metadata ? source.slice(front[0].length) : source)
@@ -23,6 +28,7 @@ export function render(body, source, currentPath = '') {
     details.append(summary, pre)
     body.prepend(details)
   }
+
   const headings = new Map()
   for (const heading of body.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
     const name = slug(heading.textContent)
@@ -30,19 +36,29 @@ export function render(body, source, currentPath = '') {
     for (let i = 1; headings.has(key); i++) key = `${name}-${i}`
     headings.set(key, heading)
   }
+
+  const scrollToHash = (rawHash, { behavior = 'smooth' } = {}) => {
+    if (!rawHash) return false
+    let key = rawHash.startsWith('#') ? rawHash.slice(1) : rawHash
+    try {
+      key = decodeURIComponent(key)
+    } catch {}
+    const heading = headings.get(key.toLowerCase()) || headings.get(slug(key))
+    if (!heading) return false
+    heading.scrollIntoView({ behavior, block: 'start' })
+    return true
+  }
+
+  const basePath = currentPath ? '/' + currentPath.split('/').map(encodeURIComponent).join('/') : '/'
+  const baseUrl = new URL(basePath, ORIGIN)
+
   for (const anchor of body.querySelectorAll('a')) {
     const href = anchor.getAttribute('href')
     if (!href) continue
     if (href.startsWith('#')) {
       anchor.onclick = (e) => {
         e.preventDefault()
-        let key = href.slice(1)
-        try {
-          key = decodeURIComponent(key)
-        } catch {}
-        const heading = headings.get(key.toLowerCase()) || headings.get(slug(key))
-        if (heading)
-          heading.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        scrollToHash(href)
       }
     } else if (/^https?:\/\//i.test(href)) {
       anchor.target = '_blank'
@@ -54,28 +70,32 @@ export function render(body, source, currentPath = '') {
       } catch {
         anchor.title = href
       }
-      if (!/^(?:[a-z]+:|\/\/)/i.test(href)) {
-        const file = currentPath || body.dataset.path || body.closest('[data-path]')?.dataset.path || ''
-        if (!file) continue
-        const base = new URL(file.split('/').map(encodeURIComponent).join('/'), location.origin)
-        let path
+      if (!/^(?:[a-z]+:|\/\/)/i.test(href) && typeof onNavigate === 'function') {
+        let resolved
         try {
-          path = decodeURIComponent(new URL(href, base).pathname.slice(1))
+          resolved = new URL(href, baseUrl)
         } catch {
           continue
         }
-        const findNode = () =>
-          [...document.querySelectorAll('#sidebar .tree-file[data-open-file], .tree-file[data-open-file]')].find((n) => n.dataset.openFile === path)
-        if (findNode()) {
-          anchor.href = '#'
-          anchor.onclick = (event) => {
-            event.preventDefault()
-            findNode()?.click()
-          }
+        if (resolved.origin !== ORIGIN) continue
+        let targetPath
+        try {
+          targetPath = decodeURIComponent(resolved.pathname.replace(/^\/+/, ''))
+        } catch {
+          continue
+        }
+        if (!targetPath) continue
+        if (typeof canNavigate === 'function' && !canNavigate(targetPath)) continue
+        const hash = resolved.hash || ''
+        anchor.href = '#'
+        anchor.onclick = (event) => {
+          event.preventDefault()
+          onNavigate(targetPath, hash)
         }
       }
     }
   }
+
   for (const el of body.querySelectorAll('li')) {
     const first = (el.firstElementChild?.tagName === 'P' ? el.firstElementChild : el).firstChild
     const match = first?.nodeValue?.match(/^\[([xX ])\]\s+/)
@@ -88,10 +108,13 @@ export function render(body, source, currentPath = '') {
     first.before(input)
     el.classList.add('task')
   }
+
   for (const table of body.querySelectorAll('table')) {
     const scroll = document.createElement('div')
     scroll.className = 'table-wrap'
     table.before(scroll)
     scroll.append(table)
   }
+
+  return { scrollToHash, headings }
 }
