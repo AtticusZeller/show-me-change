@@ -32,6 +32,7 @@ export function render(body, source, currentPath = '') {
   }
   for (const anchor of body.querySelectorAll('a')) {
     const href = anchor.getAttribute('href')
+    if (!href) continue
     if (href.startsWith('#')) {
       anchor.onclick = (e) => {
         e.preventDefault()
@@ -64,7 +65,7 @@ export function render(body, source, currentPath = '') {
           continue
         }
         const findNode = () =>
-          [...document.querySelectorAll('.tree-file[data-open-file]')].find((n) => n.dataset.openFile === path)
+          [...document.querySelectorAll('#sidebar .tree-file[data-open-file], .tree-file[data-open-file]')].find((n) => n.dataset.openFile === path)
         if (findNode()) {
           anchor.href = '#'
           anchor.onclick = (event) => {

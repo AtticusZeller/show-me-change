@@ -26,6 +26,10 @@
         --del: #b91c1c;
         --del-bg: #fef2f2;
         --del-mark: #fecaca;
+        --warn: #b45309;
+        --warn-bg: #fffbeb;
+        --warn-border: #fde68a;
+        --agent-hot: #e11d48;
         --mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
       }
       * { box-sizing: border-box; }
@@ -57,7 +61,7 @@
       .topbar {
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: 8px;
         height: 48px;
       }
       .back {
@@ -65,6 +69,7 @@
         align-items: center;
         gap: 8px;
         min-width: 0;
+        margin-right: auto;
         color: var(--sub);
         font-size: 13px;
         font-weight: 500;
@@ -105,7 +110,28 @@
         color: var(--ink);
         box-shadow: 0 1px 2px rgba(16, 24, 40, 0.06);
       }
-      .views { margin-left: auto; }
+      .icon-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        border: 1px solid transparent;
+        border-radius: 7px;
+        background: transparent;
+        color: var(--sub);
+        flex-shrink: 0;
+        transition: background 0.12s, color 0.12s;
+      }
+      .icon-btn:hover { background: #eceef2; color: var(--ink); }
+      .icon-btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+      .icon-btn.is-spinning svg { animation: smc-spin 0.8s linear infinite; }
+      @keyframes smc-spin { to { transform: rotate(360deg); } }
+      @keyframes smc-pulse {
+        0%, 100% { box-shadow: 0 0 0 0 rgba(225, 29, 72, 0.36); }
+        50% { box-shadow: 0 0 0 4px rgba(225, 29, 72, 0); }
+      }
       .inbox-btn {
         display: inline-flex;
         align-items: center;
@@ -118,6 +144,7 @@
         color: var(--sub);
         font-size: 13px;
         font-weight: 500;
+        flex-shrink: 0;
         transition: background 0.12s, color 0.12s;
       }
       .inbox-btn:hover { background: #eceef2; color: var(--ink); }
@@ -132,6 +159,35 @@
         color: #fff;
         font: 11px/17px var(--mono);
         text-align: center;
+      }
+      .badge.has-agent {
+        background: var(--agent-hot);
+        animation: smc-pulse 2s ease-in-out infinite;
+      }
+
+      /* Non-disruptive sync banner */
+      .sync-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin: 10px 0 0;
+        padding: 8px 12px;
+        border: 1px solid #c7d2fe;
+        border-radius: 9px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: 12.5px;
+      }
+      .sync-banner button {
+        border: none;
+        background: var(--accent);
+        color: #fff;
+        padding: 4px 10px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 500;
+        flex-shrink: 0;
       }
 
       /* Hero / PR title strip */
@@ -298,6 +354,7 @@
       .tree-file.is-read:not([aria-current='true']) { opacity: 0.56; }
       .tree-file .fn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .tree-file .ndot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+      .tree-file .ndot.is-agent { background: var(--agent-hot); animation: smc-pulse 2s ease-in-out infinite; }
       .tree-file .chk { font-size: 11px; color: var(--add); flex-shrink: 0; }
 
       /* Reader card */
@@ -348,6 +405,53 @@
       .read-btn:hover { border-color: #cfd4df; color: var(--ink); }
       .read-btn[aria-pressed='true'] { border-color: #bbf7d0; background: var(--add-bg); color: var(--add); }
 
+      /* Stale / pending comments banner inside file diff */
+      .stale-banner {
+        margin: 10px 14px 6px;
+        border: 1px solid var(--warn-border);
+        border-radius: 9px;
+        background: var(--warn-bg);
+        overflow: hidden;
+      }
+      .stale-banner > summary {
+        list-style: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 12px;
+        cursor: pointer;
+        font-size: 12.5px;
+        font-weight: 550;
+        color: var(--warn);
+        user-select: none;
+      }
+      .stale-banner > summary::-webkit-details-marker { display: none; }
+      .stale-banner > summary::before {
+        content: '';
+        width: 5px;
+        height: 5px;
+        border-right: 1.5px solid currentColor;
+        border-bottom: 1.5px solid currentColor;
+        transform: rotate(-45deg);
+        transition: transform 0.12s;
+      }
+      .stale-banner[open] > summary::before { transform: rotate(45deg); }
+      .stale-body { padding: 4px 10px 10px; display: flex; flex-direction: column; gap: 8px; }
+      .stale-entry { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+      .stale-entry.hit { outline: 2px solid var(--accent); outline-offset: -2px; }
+      .stale-entry-meta {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 12px;
+        background: var(--hover);
+        border-bottom: 1px solid var(--hairline);
+        font: 11.5px/1.3 var(--mono);
+        color: var(--sub);
+      }
+      .stale-entry .inline-thread { margin: 0; border: none; border-radius: 0; box-shadow: none; position: static; width: auto; max-width: none; }
+      .stale-entry .inbox-quote { margin: 8px 12px 4px; }
+
       /* Mobile file bar (hidden on desktop) */
       .m-bar { display: none; }
 
@@ -357,16 +461,21 @@
         padding: 4px 0 12px;
         font: 12.5px/1.62 var(--mono);
         overflow-x: auto;
+        container-type: inline-size;
         -webkit-overflow-scrolling: touch;
         tab-size: 4;
       }
+      .diff-inner, .raw-inner {
+        width: max-content;
+        min-width: 100%;
+      }
+      .diff-body.wrap-doc .diff-inner { width: 100%; }
       .diff-body.wrap-doc .dline .code { white-space: pre-wrap; overflow-wrap: anywhere; }
       .dline {
         display: flex;
         align-items: stretch;
-        min-width: fit-content;
+        width: 100%;
       }
-      .diff-body.wrap-doc .dline { min-width: 0; }
       .dline.add { background: var(--add-bg); }
       .dline.del { background: var(--del-bg); }
       .dline.hunk {
@@ -385,16 +494,18 @@
         width: 52px;
         padding: 0 8px 0 4px;
         border: none;
-        background: transparent;
+        background: inherit;
         text-align: right;
         color: var(--faint);
         font: 11.5px/1.62 var(--mono);
         user-select: none;
         position: sticky;
         left: 0;
-        background: inherit;
+        z-index: 1;
       }
       .dline:not(.add):not(.del) .lno { background: var(--surface); }
+      .dline.add .lno { background: var(--add-bg); }
+      .dline.del .lno { background: var(--del-bg); }
       .lno:hover { color: var(--accent); font-weight: 600; }
       .lno[data-noted] { color: var(--accent); font-weight: 700; }
       .code {
@@ -405,9 +516,23 @@
       .dline.add mark { background: var(--add-mark); color: inherit; border-radius: 2px; }
       .dline.del mark { background: var(--del-mark); color: inherit; border-radius: 2px; }
       .raw-line { display: flex; padding: 0 14px 0 0; }
-      .raw-line .rn { flex-shrink: 0; width: 48px; padding-right: 10px; text-align: right; color: var(--faint); user-select: none; font-size: 11.5px; }
+      .raw-line .rn, .raw-chunk-row .rn {
+        flex-shrink: 0;
+        width: 52px;
+        padding-right: 10px;
+        text-align: right;
+        color: var(--faint);
+        user-select: none;
+        font-size: 11.5px;
+        position: sticky;
+        left: 0;
+        background: var(--surface);
+        z-index: 1;
+      }
       .raw-line .rc { white-space: pre; }
-      .raw-chunk { display: block; padding: 0 14px; white-space: pre; }
+      .raw-chunk-row { display: flex; padding: 0 14px 0 0; }
+      .raw-chunk-row .rn { white-space: pre; line-height: 1.62; }
+      .raw-chunk-row .rc { white-space: pre; line-height: 1.62; }
 
       /* Markdown reader */
       .md-body {
@@ -417,7 +542,7 @@
         font-size: 14.5px;
         line-height: 1.75;
         color: var(--ink);
-        overflow-wrap: anywhere;
+        overflow-wrap: break-word;
       }
       .md-body h1, .md-body h2, .md-body h3 { margin: 1.3em 0 0.5em; line-height: 1.3; letter-spacing: -0.015em; }
       .md-body h1 { font-size: 1.45em; margin-top: 0; }
@@ -425,14 +550,28 @@
       .md-body h3 { font-size: 1.05em; }
       .md-body p, .md-body ul, .md-body ol { margin: 0.7em 0; }
       .md-body ul, .md-body ol { padding-left: 1.4em; }
-      .md-body code { font: 0.88em var(--mono); background: var(--subtle); padding: 1px 5px; border-radius: 4px; }
+      .md-body li.task { list-style: none; margin-left: -1.1em; }
+      .md-body li.task input { margin-right: 6px; vertical-align: middle; }
+      .md-body a[href] { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+      .md-body a[href]:hover { opacity: 0.82; }
+      .md-body a:not([href]) { color: var(--sub); border-bottom: 1px dashed var(--border); cursor: default; }
+      .md-body code { font: 0.88em var(--mono); background: var(--subtle); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
       .md-body pre { background: #f6f8fa; padding: 12px 14px; border-radius: 8px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
-      .md-body pre code { background: none; padding: 0; }
+      .md-body pre code { background: none; padding: 0; overflow-wrap: normal; }
       .md-body blockquote { margin: 0.8em 0; padding: 2px 14px; border-left: 3px solid var(--border); color: var(--sub); }
-      .md-body table { width: 100%; border-collapse: collapse; margin: 1em 0; font-size: 13px; display: block; overflow-x: auto; }
-      .md-body th, .md-body td { border: 1px solid var(--border); padding: 7px 10px; text-align: left; vertical-align: top; }
+      .md-body .table-wrap { overflow-x: auto; max-width: 100%; margin: 1em 0; -webkit-overflow-scrolling: touch; }
+      .md-body .table-wrap table { display: table; width: 100%; border-collapse: collapse; margin: 0; font-size: 13px; }
+      .md-body th, .md-body td {
+        border: 1px solid var(--border);
+        padding: 7px 10px;
+        text-align: left;
+        vertical-align: top;
+        word-break: normal;
+        overflow-wrap: break-word;
+        min-width: 72px;
+      }
       .md-body th { background: var(--hover); font-weight: 600; }
-      .md-body td code { white-space: normal; word-break: break-word; }
+      .md-body td code { white-space: normal; word-break: break-word; overflow-wrap: break-word; }
       .frontmatter { margin-bottom: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--hover); }
       .frontmatter summary { padding: 7px 12px; font-size: 12px; color: var(--sub); cursor: pointer; }
       .frontmatter pre { margin: 0; border-top: 1px solid var(--hairline); border-radius: 0 0 8px 8px; }
@@ -449,12 +588,22 @@
         overflow: hidden;
         box-shadow: 0 1px 3px rgba(16, 24, 40, 0.04);
       }
+      .diff-body .inline-thread,
+      .diff-body .composer {
+        position: sticky;
+        left: 12px;
+        margin: 6px 12px 10px 12px;
+        width: min(680px, calc(100cqw - 24px));
+        max-width: calc(100vw - 24px);
+        z-index: 2;
+      }
       .c-item { padding: 10px 13px; border-bottom: 1px solid var(--hairline); }
       .c-item:last-child { border-bottom: none; }
       .c-item.is-agent { background: #fafafe; }
-      .c-head { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--sub); margin-bottom: 4px; }
+      .c-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; font-size: 12px; color: var(--sub); margin-bottom: 4px; }
       .c-head strong { color: var(--ink); font-weight: 600; }
       .c-agent-tag { font-size: 11px; color: var(--accent); background: var(--accent-soft); padding: 1px 6px; border-radius: 999px; font-weight: 500; }
+      .c-outdated-tag { font-size: 11px; color: var(--warn); background: var(--warn-bg); border: 1px solid var(--warn-border); padding: 0 6px; border-radius: 999px; font-weight: 500; }
       .c-body { margin: 0; white-space: pre-wrap; word-break: break-word; color: var(--ink); }
       .c-actions { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--hover); border-top: 1px solid var(--hairline); }
       .btn-ghost {
@@ -488,7 +637,7 @@
         box-shadow: 0 2px 10px rgba(79, 70, 229, 0.08);
         font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', sans-serif;
       }
-      .composer.bare { margin: 8px 0 0; }
+      .composer.bare { margin: 8px 0 0; position: static; width: auto; max-width: none; }
       .composer textarea {
         width: 100%;
         min-height: 62px;
@@ -509,8 +658,88 @@
       }
       .composer-err { margin-right: auto; font-size: 12px; color: var(--del); }
 
-      /* Outline (centered 760px pure summary) */
+      /* Outline (centered 760px pure summary + PR description panel) */
       .narrow { max-width: 760px; margin: 0 auto; }
+
+      /* T3 Code style PR Description Card */
+      .pr-desc-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        margin-bottom: 14px;
+        overflow: hidden;
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.02);
+      }
+      .pr-desc-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 16px;
+        background: var(--hover);
+        border-bottom: 1px solid var(--hairline);
+        font-size: 12.5px;
+        color: var(--sub);
+      }
+      .pr-desc-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+      .pr-state-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 8px;
+        border-radius: 999px;
+        font: 11px/1.5 var(--mono);
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      .pr-state-pill.open { background: var(--add-bg); color: var(--add); border: 1px solid #bbf7d0; }
+      .pr-state-pill.draft { background: var(--subtle); color: var(--sub); border: 1px solid var(--border); }
+      .pr-state-pill.merged { background: #f3e8ff; color: #7e22ce; border: 1px solid #e9d5ff; }
+      .pr-state-pill.closed { background: var(--del-bg); color: var(--del); border: 1px solid #fecaca; }
+      .pr-desc-author { color: var(--ink); font-weight: 500; }
+      .pr-gh-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        color: var(--sub);
+        font-size: 12px;
+        padding: 2px 7px;
+        border-radius: 6px;
+        flex-shrink: 0;
+        transition: background 0.12s, color 0.12s;
+      }
+      .pr-gh-link:hover { background: #eceef2; color: var(--ink); }
+      .pr-desc-clip { position: relative; }
+      .pr-desc-clip.is-collapsed { max-height: 220px; overflow: hidden; }
+      .pr-desc-clip.is-collapsed::after {
+        content: '';
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 54px;
+        background: linear-gradient(to bottom, rgba(255, 255, 255, 0), var(--surface) 88%);
+        pointer-events: none;
+      }
+      .pr-desc-body.md-body { max-width: none; padding: 14px 18px 16px; font-size: 13.8px; line-height: 1.68; }
+      .pr-desc-foot {
+        display: flex;
+        justify-content: center;
+        padding: 6px 12px 10px;
+        border-top: 1px solid var(--hairline);
+        background: var(--surface);
+      }
+      .pr-desc-toggle {
+        border: 1px solid var(--border);
+        background: var(--hover);
+        color: var(--sub);
+        font-size: 12px;
+        font-weight: 500;
+        padding: 4px 12px;
+        border-radius: 999px;
+        transition: border-color 0.12s, color 0.12s, background 0.12s;
+      }
+      .pr-desc-toggle:hover { border-color: #cfd4df; color: var(--ink); background: var(--surface); }
+
       .topic-card {
         background: var(--surface);
         border: 1px solid var(--border);
@@ -518,20 +747,48 @@
         padding: 18px 22px;
         margin-bottom: 12px;
         box-shadow: 0 1px 2px rgba(16, 24, 40, 0.02);
+        transition: border-color 0.15s, background 0.15s;
+      }
+      .topic-card.is-read { border-color: #dcfce7; }
+      .topic-card.is-read h2 { color: var(--sub); }
+      .topic-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 10px;
       }
       .topic-card h2 {
-        margin: 0 0 10px;
+        margin: 0;
         font-size: 15.5px;
         font-weight: 600;
         letter-spacing: -0.015em;
         line-height: 1.4;
       }
+      .topic-read-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        height: 26px;
+        padding: 0 9px;
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        background: var(--surface);
+        color: var(--sub);
+        font-size: 12px;
+        font-weight: 500;
+        flex-shrink: 0;
+        transition: all 0.12s;
+      }
+      .topic-read-btn:hover { border-color: #cfd4df; color: var(--ink); }
+      .topic-read-btn[aria-pressed='true'] { border-color: #bbf7d0; background: var(--add-bg); color: var(--add); }
       .topic-items { list-style: none; margin: 0; padding: 0; }
       .topic-item {
         padding: 7px 0;
         border-top: 1px solid var(--hairline);
       }
       .topic-item:first-child { border-top: none; padding-top: 2px; }
+      .topic-item.hit { border-radius: 7px; outline: 2px solid var(--accent); outline-offset: 2px; }
       .item-row {
         display: block;
         width: 100%;
@@ -542,14 +799,15 @@
         transition: background 0.12s;
       }
       .item-row:hover { background: var(--hover); }
-      .item-text { font-size: 14px; line-height: 1.68; color: #1f2937; }
-      .item-text code { font: 0.88em var(--mono); background: var(--subtle); padding: 1px 5px; border-radius: 4px; }
+      .item-text { font-size: 14px; line-height: 1.68; color: #1f2937; overflow-wrap: break-word; }
+      .item-text code { font: 0.88em var(--mono); background: var(--subtle); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; word-break: break-word; }
       .dline[data-line] { cursor: pointer; }
       .topic-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--hairline); }
       .file-chip {
         display: inline-flex;
         align-items: center;
         gap: 5px;
+        max-width: 100%;
         padding: 3px 9px;
         border: 1px solid var(--border);
         border-radius: 6px;
@@ -558,6 +816,9 @@
         color: var(--sub);
         transition: border-color 0.12s, color 0.12s, background 0.12s;
       }
+      .file-chip .fc-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .file-chip .chk { color: var(--add); font-size: 11px; flex-shrink: 0; }
+      .file-chip.is-read { border-color: #dcfce7; background: #f6fef9; }
       .file-chip:hover { border-color: #c7d2fe; background: var(--accent-soft); color: var(--accent); }
       .topic-item .inline-thread { margin: 8px 0 2px; }
 
@@ -590,6 +851,8 @@
         font: 12.5px/1.3 var(--mono);
         color: var(--ink);
       }
+      .inbox-loc .loc-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .inbox-loc .loc-arrow { flex-shrink: 0; }
       .inbox-loc:hover { color: var(--accent); }
       .inbox-quote {
         margin: 8px 14px 0;
@@ -608,6 +871,9 @@
         bottom: max(18px, env(safe-area-inset-bottom));
         left: 50%;
         transform: translateX(-50%);
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
         background: var(--ink);
         color: #fff;
         padding: 7px 14px;
@@ -615,6 +881,68 @@
         font-size: 12.5px;
         z-index: 60;
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+        max-width: calc(100vw - 24px);
+      }
+      .toast-act {
+        border: none;
+        background: rgba(255, 255, 255, 0.16);
+        color: #fff;
+        padding: 2px 8px;
+        border-radius: 5px;
+        font-size: 12px;
+        font-weight: 500;
+        flex-shrink: 0;
+      }
+      .toast-act:hover { background: rgba(255, 255, 255, 0.28); }
+
+      /* Mobile drawer embedded header */
+      .m-drawer-head {
+        padding: 8px 10px 10px;
+        margin-bottom: 6px;
+        border-bottom: 1px solid var(--hairline);
+      }
+      .m-drawer-title {
+        font-size: 13.5px;
+        font-weight: 600;
+        color: var(--ink);
+        line-height: 1.35;
+        margin-bottom: 4px;
+        overflow-wrap: break-word;
+      }
+      .m-drawer-meta {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--sub);
+      }
+      .m-commits {
+        margin-top: 8px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--hover);
+      }
+      .m-commits > summary {
+        list-style: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 9px;
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--ink);
+        cursor: pointer;
+        user-select: none;
+      }
+      .m-commits > summary::-webkit-details-marker { display: none; }
+      .m-commits-list {
+        border-top: 1px solid var(--hairline);
+        padding: 4px;
+        max-height: 190px;
+        overflow: auto;
+        background: var(--surface);
+        border-radius: 0 0 8px 8px;
       }
 
       /* Mobile & Landscape unified compact breakpoint */
@@ -623,6 +951,14 @@
         .topbar { height: 44px; gap: 6px; }
         .inbox-btn .lbl { display: none; }
         .hero.hide-on-mobile-files { display: none; }
+        .scope-pop {
+          position: fixed;
+          left: 12px;
+          right: 12px;
+          top: 92px;
+          width: auto;
+          max-width: none;
+        }
         .files-layout { display: block; }
         .sidebar { display: none; }
         .reader { border: none; border-radius: 0; box-shadow: none; margin: 0 -12px; }
@@ -633,7 +969,7 @@
           z-index: 20;
           display: flex;
           align-items: center;
-          gap: 6px;
+          gap: 5px;
           height: 42px;
           padding: 0 10px;
           background: rgba(255, 255, 255, 0.95);
@@ -659,6 +995,20 @@
         .m-pick:hover { background: var(--subtle); }
         .m-pick .mp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 560; }
         .m-pick .mp-pos { color: var(--faint); font-size: 11px; flex-shrink: 0; }
+        .m-scope-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 3px;
+          height: 24px;
+          padding: 0 7px;
+          border: 1px solid #c7d2fe;
+          border-radius: 999px;
+          background: var(--accent-soft);
+          color: var(--accent);
+          font: 11px/1 var(--mono);
+          font-weight: 550;
+          flex-shrink: 0;
+        }
         .m-ico {
           width: 30px;
           height: 30px;
@@ -699,9 +1049,18 @@
           z-index: 35;
         }
         .lno { width: 34px; padding: 0 5px 0 2px; font-size: 11px; }
+        .raw-line .rn, .raw-chunk-row .rn { width: 36px; padding-right: 6px; font-size: 11px; }
         .inline-thread, .composer { margin-left: 10px; margin-right: 10px; }
+        .diff-body .inline-thread, .diff-body .composer {
+          left: 10px;
+          margin-left: 10px;
+          margin-right: 10px;
+          width: min(680px, calc(100cqw - 20px));
+          max-width: calc(100vw - 20px);
+        }
         .md-body { padding: 16px 14px 28px; }
         .topic-card { padding: 14px 16px; border-radius: 10px; }
+        .stale-banner { margin: 8px 10px 4px; }
       }
       @media (max-width: 380px) {
         .crumb { max-width: 84px; }
@@ -719,6 +1078,9 @@
           <button type="button" data-view="files" aria-pressed="true">文件</button>
           <button type="button" data-view="outline" aria-pressed="false">概览</button>
         </div>
+        <button type="button" class="icon-btn" id="refreshBtn" aria-label="刷新状态" title="检查最新提交与回复">
+          <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        </button>
         <button type="button" class="inbox-btn" id="inboxBtn" aria-pressed="false" aria-label="批注">
           <svg viewBox="0 0 24 24"><path d="M21 11a8.5 8.5 0 0 1-9 8.5c-1.4 0-2.8-.2-4-.8L3 20l1.4-4.5A8 8 0 0 1 3 11a8.5 8.5 0 0 1 18 0Z"/></svg>
           <span class="lbl">批注</span>
@@ -727,6 +1089,10 @@
       </div>
     </header>
     <div class="wrap">
+      <div class="sync-banner" id="syncBanner" hidden>
+        <span id="syncBannerText">发现新提交或批注更新（已保留当前草稿）</span>
+        <button type="button" id="syncApplyBtn">立即刷新</button>
+      </div>
       <div class="hero" id="hero" hidden>
         <h1 id="prTitle"></h1>
         <div class="hero-meta" id="heroMeta"></div>
@@ -737,7 +1103,7 @@
     <div id="toast" class="toast" hidden></div>
     <script>window.__bootState = fetch('./api/state').then(async (r) => ({ ok: r.ok, status: r.status, etag: r.headers.get('ETag') || '', json: await r.json().catch(() => ({})) })).catch(() => null)</script>
     <script type="module">
-      import { buildDiffFileTree, getVisualFileOrder, diffWordsWithSpace, isCommentSubmitKey, rangeForGutterClick } from '/review-tools.js'
+      import { buildDiffFileTree, getVisualFileOrder, diffWordsWithSpace, isCommentSubmitKey } from '/review-tools.js'
 
       const $ = (s, p = document) => p.querySelector(s)
       const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -758,15 +1124,21 @@
       let fullMode = ['full', 'preview', 'raw'].includes(urlParams.get('mode'))
       let inboxFilter = 'open'
       let orderedFiles = []
-      let activeComposer = null // { key, host, context }
+      let activeComposer = null // { key, el, context, openedAt }
       let jumpTarget = null
       let scopeOpen = false
       let toastTimer = null
       let draftTimer = null
       let currentReq = null
-      const cache = new Map() // reqPath -> Promise|value
+      let outlineScrollY = 0
+      let prDescExpanded = false
+      let pendingState = null
+      let pollInFlight = false
+      let ptrDown = null
+      const cache = new Map()
       const drafts = new Map()
       const closedFolders = new Set()
+      let topicGroups = []
       let mdMod = null
 
       // Setup back link
@@ -785,12 +1157,37 @@
         backLink.querySelector('svg').style.display = 'none'
       }
 
-      function toast(msg) {
+      function toast(msg, { actionLabel = '', onAction = null, duration = 2200 } = {}) {
         const el = $('#toast')
-        el.textContent = msg
+        el.innerHTML = ''
+        const span = document.createElement('span')
+        span.textContent = msg
+        el.append(span)
+        if (actionLabel && onAction) {
+          const btn = document.createElement('button')
+          btn.type = 'button'
+          btn.className = 'toast-act'
+          btn.textContent = actionLabel
+          btn.onclick = async () => {
+            btn.disabled = true
+            clearTimeout(toastTimer)
+            el.hidden = true
+            try { await onAction() } catch (err) { toast(err.message) }
+          }
+          el.append(btn)
+        }
         el.hidden = false
         clearTimeout(toastTimer)
-        toastTimer = setTimeout(() => { el.hidden = true }, 2200)
+        toastTimer = setTimeout(() => { el.hidden = true }, duration)
+      }
+
+      function hasLiveComposer() {
+        if (activeComposer && !activeComposer.el?.isConnected) activeComposer = null
+        return Boolean(activeComposer)
+      }
+
+      function isEditingInput() {
+        return Boolean(document.activeElement?.closest?.('input,textarea,select,[contenteditable]'))
       }
 
       function draftStorageKey() {
@@ -801,26 +1198,80 @@
           for (const [k, v] of JSON.parse(sessionStorage.getItem(draftStorageKey()) || '[]')) drafts.set(k, v)
         } catch {}
       }
+      function flushDrafts() {
+        clearTimeout(draftTimer)
+        draftTimer = null
+        if (!data) return
+        try { sessionStorage.setItem(draftStorageKey(), JSON.stringify([...drafts])) } catch {}
+      }
       function saveDraft(key, text) {
         if (text.trim()) drafts.set(key, text)
         else drafts.delete(key)
         clearTimeout(draftTimer)
-        draftTimer = setTimeout(() => {
-          try { sessionStorage.setItem(draftStorageKey(), JSON.stringify([...drafts])) } catch {}
-        }, 200)
+        draftTimer = setTimeout(flushDrafts, 200)
+      }
+      window.addEventListener('pagehide', flushDrafts)
+
+      function hasTopics() {
+        return Boolean(data?.items?.some((i) => i.commits.some((s) => bySha.has(s))))
+      }
+      function hasPrBody() {
+        return typeof data?.pr_body === 'string' && data.pr_body.trim().length > 0
+      }
+      function canShowOutline() {
+        return hasTopics() || hasPrBody()
       }
 
-      function syncUrl() {
+      function isAgentWaiting(c) {
+        return !c.resolved && (c.last_author === 'agent' || c.replies.at(-1)?.author === 'agent')
+      }
+
+      function disambiguateLabels(paths) {
+        const list = [...new Set(paths)]
+        const depth = new Map(list.map((p) => [p, 1]))
+        const labelFor = (p, d) => {
+          const segs = p.split('/')
+          return segs.slice(Math.max(0, segs.length - d)).join('/')
+        }
+        for (let iter = 0; iter < 12; iter++) {
+          const buckets = new Map()
+          for (const p of list) {
+            const lbl = labelFor(p, depth.get(p))
+            const arr = buckets.get(lbl) || []
+            arr.push(p)
+            buckets.set(lbl, arr)
+          }
+          let collided = false
+          for (const arr of buckets.values()) {
+            if (arr.length <= 1) continue
+            for (const p of arr) {
+              const segCount = p.split('/').length
+              if (depth.get(p) < segCount) {
+                depth.set(p, depth.get(p) + 1)
+                collided = true
+              }
+            }
+          }
+          if (!collided) break
+        }
+        return new Map(list.map((p) => [p, labelFor(p, depth.get(p))]))
+      }
+
+      function syncUrl({ push = false } = {}) {
         const u = new URL(location.href)
         for (const k of ['view', 'by', 'file', 'mode', 'commit', 'panel', 'item', 'revision', 'unread', 'annotated', 'details']) u.searchParams.delete(k)
         if (view === 'outline') u.searchParams.set('view', 'outline')
         else if (view === 'inbox') u.searchParams.set('panel', 'comments')
         else {
           if (selectedFile) u.searchParams.set('file', selectedFile)
+          else if (canShowOutline()) u.searchParams.set('view', 'files')
           if (fullMode) u.searchParams.set('mode', 'full')
         }
         if (selectedCommit) u.searchParams.set('commit', selectedCommit)
-        history.replaceState(null, '', u)
+        const nextUrl = u.toString()
+        const st = { view, selectedFile, selectedCommit, fullMode }
+        if (push && nextUrl !== location.href) history.pushState(st, '', u)
+        else history.replaceState(st, '', u)
       }
 
       async function apiPost(path, body) {
@@ -830,7 +1281,11 @@
           body: JSON.stringify(body),
         })
         const json = await res.json().catch(() => ({}))
-        if (!res.ok) throw new Error(json.error || `请求失败 (${res.status})`)
+        if (!res.ok) {
+          const err = new Error(json.error || `请求失败 (${res.status})`)
+          err.status = res.status
+          throw err
+        }
         return json
       }
 
@@ -865,6 +1320,10 @@
         return 'range?' + new URLSearchParams({ base: data.base, head: data.head, file: path })
       }
 
+      function ensureMdMod() {
+        return mdMod ? Promise.resolve(mdMod) : import('/markdown.js').then((m) => (mdMod = m))
+      }
+
       function prefetchNeighbors() {
         if (!data || view !== 'files' || !orderedFiles.length) return
         const idx = orderedFiles.indexOf(selectedFile)
@@ -879,7 +1338,7 @@
             const p = fileReqPath(f, false)
             if (!cache.has(p)) fetchCached(p).catch(() => {})
           }
-          if (!mdMod && orderedFiles.some(isMd)) import('/markdown.js').then((m) => { mdMod = m }).catch(() => {})
+          if (!mdMod && (orderedFiles.some(isMd) || hasPrBody())) ensureMdMod().catch(() => {})
         }
         if ('requestIdleCallback' in window) requestIdleCallback(run, { timeout: 300 })
         else setTimeout(run, 40)
@@ -919,12 +1378,24 @@
         return data.comments.filter((c) => {
           if (c.resolved || c.file !== path || !c.line) return false
           if (selectedCommit) return !c.base && c.commit === selectedCommit
-          return (c.base === data.base && c.head === data.head) || (!c.base && c.commit === data.versions.files[path])
+          return !c.outdated || c.commit === data.versions.files[path]
         })
       }
 
-      function fileHasNotes(path) {
-        return commentsForFile(path).length > 0
+      function openFileComments(path) {
+        return data.comments.filter((c) => {
+          if (c.resolved || c.file !== path) return false
+          if (selectedCommit) return !c.base && c.commit === selectedCommit
+          return true
+        })
+      }
+
+      function fileNoteStatus(path) {
+        const list = openFileComments(path)
+        return {
+          count: list.length,
+          agentReplied: list.some(isAgentWaiting),
+        }
       }
 
       function compactTree(nodes) {
@@ -939,19 +1410,31 @@
         })
       }
 
-      function renderTreeHtml(paths) {
+      function computeOrderedFiles(paths) {
         const nodes = compactTree(buildDiffFileTree(paths.map((path) => ({ path }))))
         const order = getVisualFileOrder(nodes)
         const seen = new Set(order)
-        orderedFiles = [...order.map((i) => paths[i]), ...paths.filter((_, i) => !seen.has(i))]
+        const ordered = [...order.map((i) => paths[i]), ...paths.filter((_, i) => !seen.has(i))]
+        return { nodes, seen, ordered }
+      }
+
+      function renderTreeHtml(paths) {
+        const { nodes, seen, ordered } = computeOrderedFiles(paths)
+        orderedFiles = ordered
         if (!orderedFiles.includes(selectedFile)) selectedFile = orderedFiles[0] || ''
+
+        const flatDisambig = nodes.every((n) => n.type === 'file') ? disambiguateLabels(paths) : null
 
         const leaf = (path, label) => {
           const read = !selectedCommit && isFileRead(path)
-          const noted = fileHasNotes(path)
+          const st = fileNoteStatus(path)
+          const shownLabel = flatDisambig ? flatDisambig.get(path) || label : label
+          const dot = st.count
+            ? `<span class="ndot${st.agentReplied ? ' is-agent' : ''}" title="${st.agentReplied ? 'Agent 已回复，待复核' : '有未解决批注'}"></span>`
+            : ''
           return `<button type="button" class="tree-file${read ? ' is-read' : ''}" data-open-file="${esc(path)}" aria-current="${path === selectedFile}" title="${esc(path)}">
-            <span class="fn">${esc(label)}</span>
-            ${noted ? '<span class="ndot" title="有未解决批注"></span>' : ''}
+            <span class="fn">${esc(shownLabel)}</span>
+            ${dot}
             ${countHtml(fileStat(path))}
             <span class="chk">${read ? '✓' : ''}</span>
           </button>`
@@ -961,6 +1444,43 @@
             ? leaf(n.path, n.name)
             : `<details class="folder" data-folder="${esc(n.path)}" ${closedFolders.has(n.path) ? '' : 'open'}><summary>${esc(n.name)}</summary><div class="folder-body">${n.children.map(walk).join('')}</div></details>`
         return nodes.map(walk).join('') + paths.filter((_, i) => !seen.has(i)).map((p) => leaf(p, p)).join('')
+      }
+
+      function renderCommitOptsHtml() {
+        return [
+          `<button type="button" class="scope-opt" data-pick-commit="" aria-selected="${!selectedCommit}"><span class="subj">全部净改动</span><span class="fc">${Object.keys(data.stats).length} 文件</span></button>`,
+          ...[...data.commits]
+            .reverse()
+            .map(
+              (c) => `<button type="button" class="scope-opt" data-pick-commit="${c.sha}" aria-selected="${selectedCommit === c.sha}"><span class="sha">${short(c.sha)}</span><span class="subj">${esc(c.subject)}</span><span class="fc">${c.files.length}</span></button>`,
+            ),
+        ].join('')
+      }
+
+      function renderMobileDrawer(treeHtml) {
+        const files = activeFiles()
+        const readCount = files.filter(isFileRead).length
+        const readText = !selectedCommit && files.length ? `<span class="read-stat">${readCount}/${files.length} 已阅</span>` : ''
+        let commitPicker = ''
+        if (data.commits.length > 1 || selectedCommit) {
+          const activeC = selectedCommit ? bySha.get(selectedCommit) : null
+          const lbl = activeC ? `提交：${short(activeC.sha)} · ${activeC.subject}` : `提交范围：全部净改动 (${data.commits.length})`
+          commitPicker = `<details class="m-commits">
+            <summary><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(lbl)}</span><span style="color:var(--faint);flex-shrink:0;margin-left:6px">切换 ▾</span></summary>
+            <div class="m-commits-list">${renderCommitOptsHtml()}</div>
+          </details>`
+        }
+        $('#mDrawer').innerHTML = `
+          <div class="m-drawer-head">
+            <div class="m-drawer-title">${esc(data.title)}</div>
+            <div class="m-drawer-meta">
+              <span>${files.length} 个文件</span>
+              ${totalCounts()}
+              ${readText}
+            </div>
+            ${commitPicker}
+          </div>
+          ${treeHtml}`
       }
 
       function highlightPair(oldL, newL) {
@@ -1035,7 +1555,7 @@
             `<div class="dline${isDel ? ' del' : isAdd ? ' add' : ''}" data-line="${i + 1}" data-side="${isDel ? 'deletions' : 'additions'}" data-num="${num}"><button type="button" class="lno" data-line-btn="${i + 1}" aria-label="批注第 ${num} 行" title="点击添加行批注">${num}</button><span class="code">${body || ' '}</span></div>`,
           )
         }
-        return out.length ? out.join('') : '<div class="empty">此文件无文本差异</div>'
+        return out.length ? `<div class="diff-inner">${out.join('')}</div>` : '<div class="empty">此文件无文本差异</div>'
       }
 
       function renderRawHtml(res) {
@@ -1044,18 +1564,24 @@
         }
         if (!res.content) return '<div class="empty">空文件</div>'
         const lines = res.content.replaceAll('\r\n', '\n').replace(/\n$/, '').split('\n')
-        if (lines.length > 1500) {
+        if (lines.length > 3000) {
           const chunks = []
           for (let i = 0; i < lines.length; i += 250) {
-            chunks.push(`<span class="raw-chunk">${esc(lines.slice(i, i + 250).join('\n'))}</span>`)
+            const slice = lines.slice(i, i + 250)
+            const nums = slice.map((_, k) => i + k + 1).join('\n')
+            chunks.push(`<div class="raw-chunk-row"><span class="rn">${nums}</span><span class="rc">${esc(slice.join('\n'))}</span></div>`)
           }
-          return chunks.join('')
+          return `<div class="raw-inner">${chunks.join('')}</div>`
         }
-        return lines.map((l, i) => `<div class="raw-line"><span class="rn">${i + 1}</span><span class="rc">${esc(l) || ' '}</span></div>`).join('')
+        return `<div class="raw-inner">${lines.map((l, i) => `<div class="raw-line"><span class="rn">${i + 1}</span><span class="rc">${esc(l) || ' '}</span></div>`).join('')}</div>`
       }
 
-      function renderThreadCard(c, { compact = false } = {}) {
-        const agentReplied = !c.resolved && c.replies.at(-1)?.author === 'agent'
+      function renderThreadCard(c, { showOutdatedTag = false } = {}) {
+        const agentReplied = isAgentWaiting(c)
+        const outdatedTag =
+          showOutdatedTag && c.outdated
+            ? `<span class="c-outdated-tag" title="${esc(c.outdated_reason || '')}">${c.file ? '代码已更新' : '说明已更新'}</span>`
+            : ''
         const replies = c.replies
           .map(
             (r) => `<div class="c-item${r.author === 'agent' ? ' is-agent' : ''}">
@@ -1069,6 +1595,7 @@
             <div class="c-head">
               <strong>你</strong><span>${clock(c.created)}</span>
               ${agentReplied ? '<span class="c-agent-tag">Agent 已回复</span>' : ''}
+              ${outdatedTag}
             </div>
             <p class="c-body">${esc(c.body)}</p>
           </div>
@@ -1083,17 +1610,19 @@
 
       function closeComposer() {
         if (!activeComposer) return
-        activeComposer.el.remove()
+        activeComposer.el?.remove()
         activeComposer = null
       }
 
       function openComposer(anchorEl, context, { bare = false, placeholder = '写下批注或反馈…' } = {}) {
         const key = JSON.stringify([context.reply || '', context.item || '', context.file || '', context.line || ''])
-        if (activeComposer && activeComposer.key === key) {
+        if (hasLiveComposer() && activeComposer.key === key) {
           closeComposer()
           return
         }
         closeComposer()
+        const scroller = anchorEl.closest('.diff-body')
+        const prevScrollLeft = scroller ? scroller.scrollLeft : 0
         const el = document.createElement('form')
         el.className = 'composer' + (bare ? ' bare' : '')
         el.innerHTML = `<textarea required maxlength="8000" placeholder="${esc(placeholder)}" aria-label="批注内容"></textarea>
@@ -1106,8 +1635,8 @@
         ta.value = drafts.get(key) || ''
         ta.addEventListener('input', () => saveDraft(key, ta.value))
         ta.addEventListener('keydown', (e) => {
-          if (isCommentSubmitKey(e, false)) { e.preventDefault(); el.requestSubmit() }
-          else if (e.key === 'Escape') { e.preventDefault(); closeComposer() }
+          if (isCommentSubmitKey(e, false)) { e.preventDefault(); e.stopPropagation(); el.requestSubmit() }
+          else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeComposer() }
         })
         $('[data-cancel-compose]', el).onclick = closeComposer
         el.onsubmit = async (e) => {
@@ -1116,25 +1645,59 @@
           if (!body) return
           const btn = $('.btn-primary', el)
           btn.disabled = ta.disabled = true
+          const submitOnce = (ctx) =>
+            ctx.reply ? apiPost(`comments/${ctx.reply}`, { reply: body }) : apiPost('comments', { ...ctx, body })
           try {
-            const saved = context.reply
-              ? await apiPost(`comments/${context.reply}`, { reply: body })
-              : await apiPost('comments', { ...context, body })
+            let saved
+            try {
+              saved = await submitOnce(context)
+            } catch (err) {
+              if (err.status === 400 && !context.reply) {
+                const refreshed = await fetchState(true, { keepComposer: true })
+                let retried = false
+                if (refreshed && data) {
+                  if (context.base && context.file && data.versions.files[context.file] === context.commit) {
+                    context = { ...context, base: data.base, head: data.head }
+                    saved = await submitOnce(context)
+                    retried = true
+                  } else if (context.item && !context.file) {
+                    const latestVer = data.versions.items[context.item]
+                    const latestItem = data.items.find((i) => i.id === context.item)
+                    if (latestVer && latestItem && latestVer !== context.expected_item_version) {
+                      const sha = selectedCommit || latestItem.commits.filter((s) => bySha.has(s)).at(-1) || data.head
+                      context = { ...context, commit: sha, expected_item_version: latestVer }
+                      saved = await submitOnce(context)
+                      retried = true
+                    }
+                  }
+                }
+                if (!retried) throw err
+              } else {
+                throw err
+              }
+            }
             mergeComment(saved)
             saveDraft(key, '')
+            flushDrafts()
             closeComposer()
             refreshAfterComment(context)
             toast(context.reply ? '回复已保存' : '批注已保存')
           } catch (err) {
             $('.composer-err', el).textContent = err.message
             btn.disabled = ta.disabled = false
-            ta.focus()
+            ta.focus({ preventScroll: true })
           }
         }
         anchorEl.after(el)
-        activeComposer = { key, el, context }
-        ta.focus()
-        el.scrollIntoView({ block: 'nearest' })
+        activeComposer = { key, el, context, openedAt: Date.now() }
+        ta.focus({ preventScroll: true })
+        if (scroller) scroller.scrollLeft = prevScrollLeft
+        const rect = el.getBoundingClientRect()
+        if (rect.bottom > window.innerHeight - 16) {
+          window.scrollBy({ top: rect.bottom - window.innerHeight + 24, behavior: 'smooth' })
+        } else if (rect.top < 96) {
+          window.scrollBy({ top: rect.top - 104, behavior: 'smooth' })
+        }
       }
 
       function mergeComment(saved) {
@@ -1149,22 +1712,33 @@
       }
 
       function refreshAfterComment(context) {
-        if (view === 'inbox') renderInbox()
-        else if (view === 'outline') renderOutline()
-        else if (view === 'files') {
+        hasLiveComposer()
+        if (view === 'inbox') {
+          const y = window.scrollY
+          renderInbox()
+          window.scrollTo(0, y)
+        } else if (view === 'outline') {
+          const y = window.scrollY
+          renderOutline()
+          window.scrollTo(0, y)
+        } else if (view === 'files') {
           mountFileComments()
           updateSidebarBadges()
         }
       }
 
       function updateHeaderControls() {
-        const hasTopics = data.items.some((i) => i.commits.some((s) => bySha.has(s)))
-        $('#viewSwitch').hidden = !hasTopics
+        $('#viewSwitch').hidden = !canShowOutline()
         document.querySelectorAll('#viewSwitch button').forEach((b) => b.setAttribute('aria-pressed', String(view === b.dataset.view)))
-        const openCount = data.comments.filter((c) => !c.resolved).length
+        const openComments = data.comments.filter((c) => !c.resolved)
+        const openCount = openComments.length
+        const hasAgent = openComments.some(isAgentWaiting)
         $('#inboxBtn').setAttribute('aria-pressed', String(view === 'inbox'))
-        $('#inboxBadge').textContent = String(openCount)
-        $('#inboxBadge').hidden = openCount === 0
+        const badge = $('#inboxBadge')
+        badge.textContent = String(openCount)
+        badge.hidden = openCount === 0
+        badge.classList.toggle('has-agent', hasAgent)
+        badge.title = hasAgent ? '有 Agent 已回复的批注待复核' : ''
       }
 
       function renderHero() {
@@ -1180,38 +1754,53 @@
         if (data.commits.length > 1 || selectedCommit) {
           const activeC = selectedCommit ? bySha.get(selectedCommit) : null
           const label = activeC ? `${short(activeC.sha)} · 单次提交` : `${data.commits.length} 次提交`
-          const opts = [
-            `<button type="button" class="scope-opt" data-pick-commit="" aria-selected="${!selectedCommit}"><span class="subj">全部净改动</span><span class="fc">${Object.keys(data.stats).length} 文件</span></button>`,
-            ...[...data.commits]
-              .reverse()
-              .map(
-                (c) => `<button type="button" class="scope-opt" data-pick-commit="${c.sha}" aria-selected="${selectedCommit === c.sha}"><span class="sha">${short(c.sha)}</span><span class="subj">${esc(c.subject)}</span><span class="fc">${c.files.length}</span></button>`,
-              ),
-          ].join('')
           scopeHtml = `<span class="scope-wrap">
             <button type="button" class="scope-btn${selectedCommit ? ' active' : ''}" id="scopeToggle" aria-expanded="${scopeOpen}">${esc(label)}</button>
             ${selectedCommit ? '<button type="button" class="scope-clear" id="scopeClear" title="返回全部净改动" aria-label="返回全部净改动">✕</button>' : ''}
-            <div class="scope-pop" id="scopePop" ${scopeOpen ? '' : 'hidden'}>${opts}</div>
+            <div class="scope-pop" id="scopePop" ${scopeOpen ? '' : 'hidden'}>${renderCommitOptsHtml()}</div>
           </span>`
         }
         $('#heroMeta').innerHTML = `<span>${files.length} 个文件</span>${totalCounts()}${readMeta}${scopeHtml}`
+      }
+
+      function revealSidebarFile(path) {
+        const sb = $('#sidebar')
+        if (!sb || !path) return
+        const btn = [...sb.querySelectorAll('.tree-file[data-open-file]')].find((n) => n.dataset.openFile === path)
+        if (!btn) return
+        let parent = btn.parentElement
+        while (parent && parent !== sb) {
+          if (parent.matches?.('details.folder') && !parent.open) {
+            parent.open = true
+            if (parent.dataset.folder) closedFolders.delete(parent.dataset.folder)
+          }
+          parent = parent.parentElement
+        }
+        btn.scrollIntoView({ block: 'nearest' })
       }
 
       function updateSidebarBadges() {
         document.querySelectorAll('.tree-file[data-open-file]').forEach((btn) => {
           const path = btn.dataset.openFile
           const read = !selectedCommit && isFileRead(path)
-          const noted = fileHasNotes(path)
+          const st = fileNoteStatus(path)
           btn.setAttribute('aria-current', String(path === selectedFile))
           btn.classList.toggle('is-read', read)
           const chk = $('.chk', btn)
           if (chk) chk.textContent = read ? '✓' : ''
           let dot = $('.ndot', btn)
-          if (noted && !dot) {
+          if (st.count && !dot) {
             dot = document.createElement('span')
             dot.className = 'ndot'
             $('.fn', btn).after(dot)
-          } else if (!noted && dot) dot.remove()
+          } else if (!st.count && dot) {
+            dot.remove()
+            dot = null
+          }
+          if (dot) {
+            dot.classList.toggle('is-agent', st.agentReplied)
+            dot.title = st.agentReplied ? 'Agent 已回复，待复核' : '有未解决批注'
+          }
         })
         renderHero()
         updateReaderChrome()
@@ -1220,7 +1809,8 @@
       function updateReaderChrome() {
         const path = selectedFile
         const idx = orderedFiles.indexOf(path)
-        const baseName = path.split('/').at(-1) || ''
+        const labels = disambiguateLabels(orderedFiles)
+        const shownName = labels.get(path) || path.split('/').at(-1) || ''
         const read = isFileRead(path)
         const canMark = !selectedCommit && !!data.versions.files[path]
 
@@ -1236,11 +1826,15 @@
         }
         document.querySelectorAll('#modeSeg button').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.mode === 'full') === fullMode)))
 
-        // Mobile compact bar
         const mp = $('#mpName')
-        if (mp) mp.textContent = baseName
+        if (mp) { mp.textContent = shownName; mp.title = path }
         const mpos = $('#mpPos')
         if (mpos) mpos.textContent = orderedFiles.length ? `${idx + 1}/${orderedFiles.length}` : ''
+        const mScope = $('#mScopeClear')
+        if (mScope) {
+          mScope.hidden = !selectedCommit
+          if (selectedCommit) mScope.textContent = `${short(selectedCommit)} ✕`
+        }
         const mprev = $('#mPrev'), mnext = $('#mNext')
         if (mprev) mprev.disabled = idx <= 0
         if (mnext) mnext.disabled = idx < 0 || idx >= orderedFiles.length - 1
@@ -1257,17 +1851,51 @@
       }
 
       function mountFileComments() {
+        const container = $('#readerContent')
         const body = $('#diffBody')
-        if (!body || fullMode) return
+        if (!container || !body || fullMode) return
+        const prevStaleOpen = $('#staleBanner')?.open ?? false
+        $('#staleBanner')?.remove()
         body.querySelectorAll('.inline-thread').forEach((n) => n.remove())
         body.querySelectorAll('[data-noted]').forEach((n) => n.removeAttribute('data-noted'))
-        for (const c of commentsForFile(selectedFile)) {
+
+        const inlineEligible = commentsForFile(selectedFile)
+        const mountedIds = new Set()
+        for (const c of inlineEligible) {
           const line = c.end_line || c.line
           const row = body.querySelector(`.dline[data-line="${line}"]`)
           if (row) {
             $('.lno', row)?.setAttribute('data-noted', '')
-            row.insertAdjacentHTML('afterend', renderThreadCard(c))
+            row.insertAdjacentHTML('afterend', renderThreadCard(c, { showOutdatedTag: true }))
+            mountedIds.add(c.id)
           }
+        }
+
+        const stale = openFileComments(selectedFile).filter((c) => !mountedIds.has(c.id))
+        if (stale.length) {
+          const hasJumpInStale = Boolean(jumpTarget && jumpTarget.file === selectedFile && stale.some((c) => c.id === jumpTarget.cid))
+          const openAttr = prevStaleOpen || hasJumpInStale ? ' open' : ''
+          const hasAgent = stale.some(isAgentWaiting)
+          const itemsHtml = stale
+            .map((c) => {
+              const loc = c.source_line ? `原第 ${c.source_line} 行` : c.line ? `原差异第 ${c.line} 行` : '文件批注'
+              return `<div class="stale-entry" data-stale-cid="${c.id}">
+                <div class="stale-entry-meta"><span>${esc(loc)}</span><span class="c-outdated-tag">代码已更新</span></div>
+                ${c.quote ? `<div class="inbox-quote">${esc(c.quote)}</div>` : ''}
+                ${renderThreadCard(c)}
+              </div>`
+            })
+            .join('')
+          body.insertAdjacentHTML(
+            'beforebegin',
+            `<details class="stale-banner" id="staleBanner"${openAttr}>
+              <summary>
+                <span>代码已更新 · 待确认批注 (${stale.length})</span>
+                ${hasAgent ? '<span class="c-agent-tag">Agent 已回复</span>' : ''}
+              </summary>
+              <div class="stale-body">${itemsHtml}</div>
+            </details>`,
+          )
         }
       }
 
@@ -1288,7 +1916,7 @@
         try {
           const [res, md] = await Promise.all([
             fetchCached(reqPath, { signal: ac.signal }),
-            fullMode && isMd(path) ? (mdMod ? Promise.resolve(mdMod) : import('/markdown.js').then((m) => (mdMod = m))) : null,
+            fullMode && isMd(path) ? ensureMdMod() : null,
           ])
           if (ac.signal.aborted || path !== selectedFile) return
           if (fullMode && isMd(path) && res.content) {
@@ -1300,12 +1928,22 @@
             container.innerHTML = `<div class="diff-body${isDoc(path) ? ' wrap-doc' : ''}" id="diffBody">${renderDiffHtml(res.diff)}</div>`
             mountFileComments()
             if (jumpTarget && jumpTarget.file === path) {
-              const row = container.querySelector(`.dline[data-line="${jumpTarget.line}"]`)
+              const target = jumpTarget
               jumpTarget = null
-              if (row) {
-                row.classList.add('hit')
-                row.scrollIntoView({ block: 'center' })
-                setTimeout(() => row.classList.remove('hit'), 1600)
+              const staleEntry = target.cid ? container.querySelector(`.stale-entry[data-stale-cid="${target.cid}"]`) : null
+              if (staleEntry) {
+                const banner = $('#staleBanner')
+                if (banner) banner.open = true
+                staleEntry.classList.add('hit')
+                staleEntry.scrollIntoView({ block: 'center' })
+                setTimeout(() => staleEntry.classList.remove('hit'), 1600)
+              } else {
+                const row = container.querySelector(`.dline[data-line="${target.line}"]`)
+                if (row) {
+                  row.classList.add('hit')
+                  row.scrollIntoView({ block: 'center' })
+                  setTimeout(() => row.classList.remove('hit'), 1600)
+                }
               }
             }
           }
@@ -1320,17 +1958,19 @@
         const paths = activeFiles()
         if (!paths.length) {
           orderedFiles = []
+          $('#mDrawer').innerHTML = ''
           $('#root').innerHTML = '<div class="empty">当前范围没有改动文件</div>'
           return
         }
         const treeHtml = renderTreeHtml(paths)
-        $('#mDrawer').innerHTML = treeHtml
+        renderMobileDrawer(treeHtml)
         $('#root').innerHTML = `
           <div class="m-bar">
             <button type="button" class="m-pick" id="mPick" aria-expanded="false">
               <span class="mp-name" id="mpName"></span>
               <span class="mp-pos" id="mpPos"></span>
             </button>
+            <button type="button" class="m-scope-pill" id="mScopeClear" hidden title="返回全部净改动"></button>
             <button type="button" class="m-ico" id="mPrev" aria-label="上一个文件"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
             <button type="button" class="m-ico" id="mNext" aria-label="下一个文件"><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
             <button type="button" class="m-mode" id="mMode" aria-pressed="false">全文</button>
@@ -1354,20 +1994,85 @@
         loadCurrentFile()
       }
 
+      function renderPrDescCardHtml() {
+        if (!hasPrBody()) return ''
+        const meta = data.pr_meta || {}
+        const isDraft = Boolean(meta.isDraft ?? meta.draft)
+        const rawState = String(meta.state || '').toUpperCase()
+        const stateLabel = isDraft ? 'DRAFT' : rawState || (data.pr ? 'OPEN' : '')
+        const stateClass = stateLabel ? stateLabel.toLowerCase() : ''
+        const authorName = typeof meta.author === 'string' ? meta.author : meta.author?.login || ''
+        const ghUrl = typeof meta.url === 'string' && /^https?:\/\//i.test(meta.url) ? meta.url : ''
+        return `<section class="pr-desc-card" id="prDescCard">
+          <div class="pr-desc-head">
+            <div class="pr-desc-meta">
+              ${stateLabel ? `<span class="pr-state-pill ${esc(stateClass)}">${esc(stateLabel)}</span>` : ''}
+              <span>PR 描述</span>
+              ${authorName ? `<span class="pr-desc-author">@${esc(authorName)}</span>` : ''}
+            </div>
+            ${ghUrl ? `<a class="pr-gh-link" href="${esc(ghUrl)}" target="_blank" rel="noreferrer noopener">GitHub ↗</a>` : ''}
+          </div>
+          <div class="pr-desc-clip${prDescExpanded ? '' : ' is-collapsed'}" id="prDescClip">
+            <div class="pr-desc-body md-body" id="prDescBody"></div>
+          </div>
+          <div class="pr-desc-foot" id="prDescFoot" hidden>
+            <button type="button" class="pr-desc-toggle" id="prDescToggle">${prDescExpanded ? '收起' : '展开完整描述'}</button>
+          </div>
+        </section>`
+      }
+
+      function hydratePrDescBody() {
+        const bodyEl = $('#prDescBody')
+        const clipEl = $('#prDescClip')
+        const footEl = $('#prDescFoot')
+        if (!bodyEl || !clipEl || !hasPrBody()) return
+        const source = data.pr_body
+        const syncOverflow = () => {
+          if (!bodyEl.isConnected) return
+          const needsCollapse = bodyEl.scrollHeight > 224
+          clipEl.classList.toggle('is-collapsed', needsCollapse && !prDescExpanded)
+          if (footEl) footEl.hidden = !needsCollapse
+          const btn = $('#prDescToggle')
+          if (btn) btn.textContent = prDescExpanded ? '收起' : '展开完整描述'
+        }
+        ensureMdMod()
+          .then((md) => {
+            if (!bodyEl.isConnected) return
+            md.render(bodyEl, source, '')
+            syncOverflow()
+          })
+          .catch(() => {
+            if (!bodyEl.isConnected) return
+            bodyEl.textContent = source
+            syncOverflow()
+          })
+      }
+
       function renderOutline() {
-        const activeSet = new Set(activeFiles())
+        const active = activeFiles()
+        const activeSet = new Set(active)
+        const labels = disambiguateLabels(active)
         const items = data.items.filter((i) =>
           selectedCommit ? i.commits.includes(selectedCommit) : i.commits.some((s) => bySha.has(s)),
         )
-        if (!items.length) {
+        const prCardHtml = renderPrDescCardHtml()
+        topicGroups = []
+        if (!items.length && !prCardHtml) {
           $('#root').innerHTML = '<div class="empty">当前范围暂无中文概览</div>'
           return
         }
         const groups = [...new Set(items.map((i) => i.group))]
         const html = groups
-          .map((g) => {
+          .map((g, gIdx) => {
             const rows = items.filter((i) => i.group === g)
             const files = [...new Set(rows.flatMap((i) => i.files))].filter((f) => activeSet.has(f))
+            const markable = files.filter((f) => data.versions.files[f])
+            topicGroups[gIdx] = markable
+            const allRead = !selectedCommit && markable.length > 0 && markable.every(isFileRead)
+            const readBtnHtml =
+              !selectedCommit && markable.length > 0
+                ? `<button type="button" class="topic-read-btn" data-topic-read="${gIdx}" aria-pressed="${allRead}">${allRead ? '✓ 已阅' : '全已阅'}</button>`
+                : ''
             const listHtml = rows
               .map((item) => {
                 const notes = data.comments.filter((c) => !c.resolved && c.item === item.id && !c.file)
@@ -1375,17 +2080,53 @@
                   <div class="item-row" role="button" tabindex="0" data-comment-item="${esc(item.id)}" aria-label="点击批注：${esc(item.text)}" title="点击添加批注">
                     <div class="item-text">${prose(item.text)}</div>
                   </div>
-                  ${notes.map((c) => renderThreadCard(c)).join('')}
+                  ${notes.map((c) => renderThreadCard(c, { showOutdatedTag: true })).join('')}
                 </li>`
               })
               .join('')
             const chips = files.length
-              ? `<div class="topic-files">${files.map((f) => `<button type="button" class="file-chip" data-jump-file="${esc(f)}">${esc(f.split('/').at(-1))}${countHtml(fileStat(f))}</button>`).join('')}</div>`
+              ? `<div class="topic-files">${files
+                  .map((f) => {
+                    const read = !selectedCommit && isFileRead(f)
+                    const label = labels.get(f) || f.split('/').at(-1)
+                    return `<button type="button" class="file-chip${read ? ' is-read' : ''}" data-jump-file="${esc(f)}" title="${esc(f)}"><span class="fc-name">${esc(label)}</span>${countHtml(fileStat(f))}${read ? '<span class="chk">✓</span>' : ''}</button>`
+                  })
+                  .join('')}</div>`
               : ''
-            return `<section class="topic-card"><h2>${prose(g)}</h2><ul class="topic-items">${listHtml}</ul>${chips}</section>`
+            return `<section class="topic-card${allRead ? ' is-read' : ''}" data-topic-idx="${gIdx}"><div class="topic-head"><h2>${prose(g)}</h2>${readBtnHtml}</div><ul class="topic-items">${listHtml}</ul>${chips}</section>`
           })
           .join('')
-        $('#root').innerHTML = `<div class="narrow">${html}</div>`
+        $('#root').innerHTML = `<div class="narrow">${prCardHtml}${html}</div>`
+        hydratePrDescBody()
+      }
+
+      function updateOutlineReadVisuals() {
+        document.querySelectorAll('.topic-card[data-topic-idx]').forEach((card) => {
+          const idx = Number(card.dataset.topicIdx)
+          const markable = topicGroups[idx] || []
+          const allRead = !selectedCommit && markable.length > 0 && markable.every(isFileRead)
+          card.classList.toggle('is-read', allRead)
+          const btn = $('[data-topic-read]', card)
+          if (btn) {
+            btn.setAttribute('aria-pressed', String(allRead))
+            btn.textContent = allRead ? '✓ 已阅' : '全已阅'
+          }
+          card.querySelectorAll('.file-chip[data-jump-file]').forEach((chip) => {
+            const f = chip.dataset.jumpFile
+            const read = !selectedCommit && isFileRead(f)
+            chip.classList.toggle('is-read', read)
+            let chk = $('.chk', chip)
+            if (read && !chk) {
+              chk = document.createElement('span')
+              chk.className = 'chk'
+              chk.textContent = '✓'
+              chip.append(chk)
+            } else if (!read && chk) {
+              chk.remove()
+            }
+          })
+        })
+        renderHero()
       }
 
       function renderInbox() {
@@ -1393,11 +2134,7 @@
           .filter((c) => (inboxFilter === 'resolved' ? c.resolved : !c.resolved))
           .slice()
           .reverse()
-          .sort((a, b) => {
-            const af = !a.resolved && a.replies.at(-1)?.author === 'agent'
-            const bf = !b.resolved && b.replies.at(-1)?.author === 'agent'
-            return Number(bf) - Number(af)
-          })
+          .sort((a, b) => Number(isAgentWaiting(b)) - Number(isAgentWaiting(a)))
         const openN = data.comments.filter((c) => !c.resolved).length
         const resN = data.comments.filter((c) => c.resolved).length
         const cards = list
@@ -1407,8 +2144,13 @@
               ? `${c.file}${c.source_line ? ` : 第 ${c.source_line} 行` : c.line ? ` : 差异第 ${c.line} 行` : ''}`
               : item
                 ? item.text.slice(0, 48)
-                : bySha.get(c.commit)?.subject || '批注'
-            const agentReplied = !c.resolved && c.replies.at(-1)?.author === 'agent'
+                : c.item_text
+                  ? c.item_text.slice(0, 48)
+                  : bySha.get(c.commit)?.subject || '批注'
+            const agentReplied = isAgentWaiting(c)
+            const outdatedTag = c.outdated
+              ? `<span class="c-outdated-tag" title="${esc(c.outdated_reason || '')}">${c.file ? '代码已更新' : '说明已更新'}</span>`
+              : ''
             const replies = c.replies
               .map(
                 (r) => `<div class="c-item${r.author === 'agent' ? ' is-agent' : ''}">
@@ -1418,13 +2160,13 @@
               )
               .join('')
             return `<article class="inbox-card" data-cid="${c.id}">
-              <button type="button" class="inbox-loc" data-jump-cid="${c.id}">
-                <span>${esc(loc)}</span>
-                <span>↗</span>
+              <button type="button" class="inbox-loc" data-jump-cid="${c.id}" title="${esc(loc)}">
+                <span class="loc-text">${esc(loc)}</span>
+                <span class="loc-arrow">↗</span>
               </button>
               ${c.quote ? `<div class="inbox-quote">${esc(c.quote)}</div>` : ''}
               <div class="c-item">
-                <div class="c-head"><strong>你</strong><span>${clock(c.created)}</span>${agentReplied ? '<span class="c-agent-tag">Agent 已回复</span>' : ''}</div>
+                <div class="c-head"><strong>你</strong><span>${clock(c.created)}</span>${agentReplied ? '<span class="c-agent-tag">Agent 已回复</span>' : ''}${outdatedTag}</div>
                 <p class="c-body">${esc(c.body)}</p>
               </div>
               ${replies}
@@ -1448,53 +2190,183 @@
         </div>`
       }
 
-      function renderView() {
+      function renderView({ push = false, skipHistory = false, restoreOutlineScroll = false } = {}) {
         if (!data) return
         closeComposer()
         $('#mDrawer').hidden = true
+        $('#mPick')?.setAttribute('aria-expanded', 'false')
+        if (view === 'files') {
+          const paths = activeFiles()
+          if (paths.length) {
+            const { ordered } = computeOrderedFiles(paths)
+            orderedFiles = ordered
+            if (!orderedFiles.includes(selectedFile)) selectedFile = orderedFiles[0] || ''
+          }
+        }
         updateHeaderControls()
         renderHero()
-        syncUrl()
+        if (!skipHistory) syncUrl({ push })
         if (view === 'inbox') renderInbox()
-        else if (view === 'outline') renderOutline()
-        else renderFilesView()
+        else if (view === 'outline') {
+          renderOutline()
+          if (restoreOutlineScroll) requestAnimationFrame(() => window.scrollTo(0, outlineScrollY))
+        } else {
+          renderFilesView()
+        }
       }
 
-      function selectFile(path) {
+      function selectFile(path, { push = true } = {}) {
         if (!path || path === selectedFile) {
           $('#mDrawer').hidden = true
+          $('#mPick')?.setAttribute('aria-expanded', 'false')
           return
         }
         closeComposer()
         selectedFile = path
         $('#mDrawer').hidden = true
-        syncUrl()
+        $('#mPick')?.setAttribute('aria-expanded', 'false')
+        syncUrl({ push })
         updateSidebarBadges()
+        revealSidebarFile(path)
         loadCurrentFile()
-        if (matchMedia('(max-width:780px), (max-height:500px)').matches) window.scrollTo(0, 0)
+        if (!jumpTarget) window.scrollTo(0, 0)
+      }
+
+      async function setFilesRead(paths, next) {
+        if (selectedCommit || !paths.length) return false
+        const filesPayload = {}
+        const expectedFiles = {}
+        for (const p of paths) {
+          const token = data.versions.files[p]
+          if (!token) continue
+          filesPayload[p] = next ? token : null
+          if (!next) expectedFiles[p] = token
+          if (next) data.reviewed.files[p] = token
+          else delete data.reviewed.files[p]
+        }
+        if (!Object.keys(filesPayload).length) return false
+        if (view === 'outline') updateOutlineReadVisuals()
+        else updateSidebarBadges()
+        try {
+          const payload = { items: {}, files: filesPayload }
+          if (!next) payload.expected = { items: {}, files: expectedFiles }
+          data.reviewed = await apiPost('reviewed', payload)
+          if (view === 'outline') updateOutlineReadVisuals()
+          else updateSidebarBadges()
+          return true
+        } catch (err) {
+          toast('保存已阅失败：' + err.message)
+          fetchState(true)
+          return false
+        }
       }
 
       async function toggleFileRead() {
         if (selectedCommit || !selectedFile) return
-        const path = selectedFile
-        const next = !isFileRead(path)
-        const token = data.versions.files[path]
-        if (!token) return
-        if (next) data.reviewed.files[path] = token
-        else delete data.reviewed.files[path]
-        updateSidebarBadges()
-        try {
-          const payload = { items: {}, files: { [path]: next ? token : null } }
-          if (!next) payload.expected = { items: {}, files: { [path]: token } }
-          data.reviewed = await apiPost('reviewed', payload)
-          updateSidebarBadges()
-        } catch (err) {
-          toast('保存已阅失败：' + err.message)
-          fetchState(true)
-        }
+        await setFilesRead([selectedFile], !isFileRead(selectedFile))
       }
 
-      async function fetchState(force = false) {
+      async function markReadAndNext() {
+        if (selectedCommit || !selectedFile || !orderedFiles.length) return
+        const cur = selectedFile
+        if (!isFileRead(cur)) {
+          await setFilesRead([cur], true)
+        }
+        const idx = orderedFiles.indexOf(cur)
+        let nextUnread = ''
+        for (let i = idx + 1; i < orderedFiles.length; i++) {
+          if (!isFileRead(orderedFiles[i])) { nextUnread = orderedFiles[i]; break }
+        }
+        if (!nextUnread) {
+          for (let i = 0; i < idx; i++) {
+            if (!isFileRead(orderedFiles[i])) { nextUnread = orderedFiles[i]; break }
+          }
+        }
+        if (nextUnread) selectFile(nextUnread)
+        else toast('已全部已阅')
+      }
+
+      async function toggleTopicRead(idx) {
+        if (selectedCommit) return
+        const markable = topicGroups[idx] || []
+        if (!markable.length) return
+        const allRead = markable.every(isFileRead)
+        const ok = await setFilesRead(markable, !allRead)
+        if (ok) toast(!allRead ? '该主题文件已全部标为已阅' : '已取消该主题已阅')
+      }
+
+      function applyIncomingState(json, etag, { keepComposer = false } = {}) {
+        const first = !data
+        const prevHead = data?.head
+        const prevBase = data?.base
+        const prevStatsKeys = data ? Object.keys(data.stats).join('\0') : ''
+
+        stateEtag = etag
+        data = json
+        bySha = new Map(data.commits.map((c) => [c.sha, c]))
+        if (selectedCommit && !bySha.has(selectedCommit)) selectedCommit = ''
+        if (!location.pathname.startsWith('/r/')) $('#crumb').textContent = data.review
+        $('#syncBanner').hidden = true
+        pendingState = null
+
+        if (first) {
+          loadDrafts()
+          if (
+            !urlParams.has('view') &&
+            !urlParams.has('panel') &&
+            !urlParams.has('file') &&
+            !urlParams.has('mode') &&
+            !location.pathname.includes('/pr/') &&
+            !data.pr &&
+            hasTopics()
+          ) {
+            view = 'outline'
+          }
+          if (view === 'outline' && !canShowOutline()) view = 'files'
+          prevView = view === 'inbox' ? (canShowOutline() && !data.pr ? 'outline' : 'files') : view
+          renderView()
+          return
+        }
+
+        const headChanged = prevHead !== data.head || prevBase !== data.base
+        const filesChanged = prevStatsKeys !== Object.keys(data.stats).join('\0')
+        if (headChanged) cache.clear()
+
+        if (keepComposer) {
+          updateHeaderControls()
+          renderHero()
+          return
+        }
+
+        if (!headChanged && !filesChanged) {
+          updateHeaderControls()
+          if (view === 'files') {
+            mountFileComments()
+            updateSidebarBadges()
+            renderMobileDrawer(renderTreeHtml(activeFiles()))
+          } else if (view === 'outline') {
+            const y = window.scrollY
+            renderHero()
+            renderOutline()
+            window.scrollTo(0, y)
+          } else if (view === 'inbox') {
+            const y = window.scrollY
+            renderInbox()
+            window.scrollTo(0, y)
+          }
+          return
+        }
+
+        const y = window.scrollY
+        renderView({ skipHistory: true })
+        if (view !== 'files') window.scrollTo(0, y)
+      }
+
+      async function fetchState(force = false, { keepComposer = false, manual = false } = {}) {
+        if (pollInFlight && !force && !manual) return false
+        pollInFlight = true
+        const rbtn = $('#refreshBtn')
+        if (manual && rbtn) rbtn.classList.add('is-spinning')
         try {
           let json, etag
           if (!force && !data && window.__bootState) {
@@ -1508,60 +2380,139 @@
           if (!json) {
             const headers = !force && stateEtag ? { 'If-None-Match': stateEtag } : {}
             const res = await fetch('./api/state' + (force ? '?refresh=1' : ''), { headers })
-            if (res.status === 304) return
+            if (res.status === 304) {
+              if (manual) toast('已是最新状态')
+              return false
+            }
             json = await res.json().catch(() => ({}))
             if (!res.ok) throw new Error(json.error || `加载失败 (${res.status})`)
             etag = res.headers.get('ETag') || ''
           }
-          stateEtag = etag
-          const first = !data
-          data = json
-          bySha = new Map(data.commits.map((c) => [c.sha, c]))
-          if (selectedCommit && !bySha.has(selectedCommit)) selectedCommit = ''
-          if (!location.pathname.startsWith('/r/')) $('#crumb').textContent = data.review
-          if (first) {
-            loadDrafts()
-            const hasTopics = data.items.some((i) => i.commits.some((s) => bySha.has(s)))
-            if (!urlParams.has('view') && !urlParams.has('panel') && !location.pathname.includes('/pr/') && !data.pr && hasTopics) {
-              view = 'outline'
+          if (data && hasLiveComposer() && !keepComposer) {
+            const headChanged = data.head !== json.head || data.base !== json.base
+            if (headChanged) {
+              pendingState = { json, etag }
+              $('#syncBanner').hidden = false
+              return true
             }
-            if (view === 'outline' && !hasTopics) view = 'files'
+            applyIncomingState(json, etag, { keepComposer: true })
+            return true
           }
-          renderView()
+          applyIncomingState(json, etag, { keepComposer })
+          if (manual) toast('已同步最新状态')
+          return true
         } catch (err) {
           if (!data) $('#root').innerHTML = `<div class="empty">无法读取审阅：${esc(err.message)}</div>`
-          else toast(err.message)
+          else if (manual || force) toast(err.message)
+          return false
+        } finally {
+          pollInFlight = false
+          if (manual && rbtn) rbtn.classList.remove('is-spinning')
         }
+      }
+
+      function openOutlineItemComposer(itemEl) {
+        const id = itemEl.dataset.commentItem
+        const item = data.items.find((i) => i.id === id)
+        if (!item) return
+        const sha = selectedCommit || item.commits.filter((s) => bySha.has(s)).at(-1) || data.head
+        const li = itemEl.closest('.topic-item')
+        openComposer($('.item-row', li), { item: id, commit: sha, expected_item_version: data.versions.items[id] }, { bare: true, placeholder: '针对这条说明写下反馈…' })
+      }
+
+      // Pointer tracking to prevent accidental composer open on drag/selection/double-click
+      document.addEventListener(
+        'pointerdown',
+        (e) => {
+          ptrDown = {
+            x: e.clientX,
+            y: e.clientY,
+            hadSel: Boolean(getSelection()?.toString()),
+          }
+        },
+        true,
+      )
+      document.addEventListener('pointercancel', () => { ptrDown = null }, true)
+
+      function isCleanSingleTap(e) {
+        if (e.detail > 1) return false
+        if (ptrDown) {
+          if (ptrDown.hadSel) return false
+          if (Math.hypot(e.clientX - ptrDown.x, e.clientY - ptrDown.y) > 6) return false
+        }
+        if (getSelection()?.toString()) return false
+        return true
+      }
+
+      // Close freshly auto-opened empty composer if user is double/triple-clicking to select text
+      function dismissAccidentalComposer() {
+        if (!hasLiveComposer()) return
+        if (Date.now() - activeComposer.openedAt > 450) return
+        const ta = $('textarea', activeComposer.el)
+        if (ta && !ta.value.trim()) closeComposer()
       }
 
       // Event delegation
       document.addEventListener('click', async (e) => {
         const t = e.target
+        if (e.detail >= 2 && !t.closest('button,a,summary,input,textarea')) {
+          dismissAccidentalComposer()
+        }
 
-        // Close popovers on outside click
+        // Close popovers/drawers on outside click AND stop click penetration immediately
         if (!t.closest('.scope-wrap') && scopeOpen) {
           scopeOpen = false
           const pop = $('#scopePop')
           if (pop) pop.hidden = true
           $('#scopeToggle')?.setAttribute('aria-expanded', 'false')
+          return
         }
         if (!t.closest('#mDrawer') && !t.closest('#mPick') && !$('#mDrawer').hidden) {
           $('#mDrawer').hidden = true
           $('#mPick')?.setAttribute('aria-expanded', 'false')
+          return
+        }
+
+        if (t.closest('#syncApplyBtn')) {
+          if (pendingState) applyIncomingState(pendingState.json, pendingState.etag)
+          else fetchState(true)
+          return
+        }
+
+        if (t.closest('#refreshBtn')) {
+          fetchState(true, { manual: true })
+          return
+        }
+
+        if (t.closest('#prDescToggle')) {
+          prDescExpanded = !prDescExpanded
+          const clipEl = $('#prDescClip')
+          if (clipEl) clipEl.classList.toggle('is-collapsed', !prDescExpanded)
+          const btn = $('#prDescToggle')
+          if (btn) btn.textContent = prDescExpanded ? '收起' : '展开完整描述'
+          return
         }
 
         const viewBtn = t.closest('#viewSwitch button[data-view]')
         if (viewBtn && view !== viewBtn.dataset.view) {
+          if (view === 'outline') outlineScrollY = window.scrollY
+          const goingOutline = viewBtn.dataset.view === 'outline'
           view = viewBtn.dataset.view
           prevView = view
-          renderView()
+          renderView({ push: true, restoreOutlineScroll: goingOutline })
           return
         }
 
         if (t.closest('#inboxBtn')) {
-          if (view === 'inbox') view = prevView
-          else { prevView = view; view = 'inbox' }
-          renderView()
+          if (view === 'outline') outlineScrollY = window.scrollY
+          if (view === 'inbox') {
+            view = prevView
+            renderView({ push: true, restoreOutlineScroll: view === 'outline' })
+          } else {
+            prevView = view
+            view = 'inbox'
+            renderView({ push: true })
+          }
           return
         }
 
@@ -1573,10 +2524,10 @@
           return
         }
 
-        if (t.closest('#scopeClear')) {
+        if (t.closest('#scopeClear') || t.closest('#mScopeClear')) {
           selectedCommit = ''
           scopeOpen = false
-          renderView()
+          renderView({ push: true })
           return
         }
 
@@ -1585,37 +2536,46 @@
           selectedCommit = commitOpt.dataset.pickCommit
           scopeOpen = false
           fullMode = false
-          renderView()
+          renderView({ push: true })
           return
         }
 
         const openFile = t.closest('[data-open-file]')
         if (openFile) {
-          selectFile(openFile.dataset.openFile)
+          selectFile(openFile.dataset.openFile, { push: true })
           return
         }
 
         const jumpFile = t.closest('[data-jump-file]')
         if (jumpFile) {
+          if (view === 'outline') outlineScrollY = window.scrollY
           selectedFile = jumpFile.dataset.jumpFile
           fullMode = false
           view = 'files'
           prevView = 'files'
-          renderView()
+          renderView({ push: true })
           window.scrollTo(0, 0)
+          return
+        }
+
+        const topicReadBtn = t.closest('[data-topic-read]')
+        if (topicReadBtn) {
+          topicReadBtn.disabled = true
+          await toggleTopicRead(Number(topicReadBtn.dataset.topicRead))
+          topicReadBtn.disabled = false
           return
         }
 
         const modeBtn = t.closest('#modeSeg button[data-mode]')
         if (modeBtn) {
           const next = modeBtn.dataset.mode === 'full'
-          if (next !== fullMode) { fullMode = next; syncUrl(); loadCurrentFile() }
+          if (next !== fullMode) { fullMode = next; syncUrl({ push: true }); loadCurrentFile() }
           return
         }
 
         if (t.closest('#mMode')) {
           fullMode = !fullMode
-          syncUrl()
+          syncUrl({ push: true })
           loadCurrentFile()
           return
         }
@@ -1634,12 +2594,12 @@
 
         if (t.closest('#mPrev')) {
           const i = orderedFiles.indexOf(selectedFile)
-          if (i > 0) selectFile(orderedFiles[i - 1])
+          if (i > 0) selectFile(orderedFiles[i - 1], { push: true })
           return
         }
         if (t.closest('#mNext')) {
           const i = orderedFiles.indexOf(selectedFile)
-          if (i >= 0 && i < orderedFiles.length - 1) selectFile(orderedFiles[i + 1])
+          if (i >= 0 && i < orderedFiles.length - 1) selectFile(orderedFiles[i + 1], { push: true })
           return
         }
 
@@ -1650,10 +2610,11 @@
           return
         }
 
-        // Line comment click (click line number or the diff line itself when not selecting text)
-        const drow = t.closest('[data-line-btn]')
+        // Line comment click (gutter button or clean single tap on diff line)
+        const isLineBtn = Boolean(t.closest('[data-line-btn]'))
+        const drow = isLineBtn
           ? t.closest('.dline')
-          : !t.closest('button,a,.inline-thread,.composer') && (!getSelection()?.toString())
+          : !t.closest('button,a,.inline-thread,.composer,.stale-banner') && isCleanSingleTap(e)
             ? t.closest('.dline[data-line]')
             : null
         if (drow) {
@@ -1673,15 +2634,10 @@
           return
         }
 
-        // Outline item comment click (click text block directly when not dragging selection)
-        const itemBtn = !getSelection()?.toString() ? t.closest('[data-comment-item]') : null
+        // Outline item comment click (clean single tap on text block)
+        const itemBtn = isCleanSingleTap(e) ? t.closest('[data-comment-item]') : null
         if (itemBtn) {
-          const id = itemBtn.dataset.commentItem
-          const item = data.items.find((i) => i.id === id)
-          if (!item) return
-          const sha = selectedCommit || item.commits.filter((s) => bySha.has(s)).at(-1) || data.head
-          const li = itemBtn.closest('.topic-item')
-          openComposer($('.item-row', li), { item: id, commit: sha, expected_item_version: data.versions.items[id] }, { bare: true, placeholder: '针对这条说明写下反馈…' })
+          openOutlineItemComposer(itemBtn)
           return
         }
 
@@ -1703,7 +2659,20 @@
             const saved = await apiPost(`comments/${cid}`, { resolved: next })
             mergeComment(saved)
             refreshAfterComment({})
-            toast(next ? '已标记解决' : '已重新打开')
+            if (next) {
+              toast('已标记解决', {
+                duration: 4000,
+                actionLabel: '撤销',
+                onAction: async () => {
+                  const undone = await apiPost(`comments/${cid}`, { resolved: false })
+                  mergeComment(undone)
+                  refreshAfterComment({})
+                  toast('已撤销解决')
+                },
+              })
+            } else {
+              toast('已重新打开')
+            }
           } catch (err) {
             toast(err.message)
             resBtn.disabled = false
@@ -1732,22 +2701,48 @@
           const c = data.comments.find((x) => x.id === Number(jumpBtn.dataset.jumpCid))
           if (!c) return
           if (c.file) {
-            selectedCommit = c.base ? '' : (bySha.has(c.commit) ? c.commit : '')
+            let nextCommit = c.base ? '' : selectedCommit
+            if (nextCommit && (!bySha.get(nextCommit)?.files?.includes(c.file) || nextCommit !== c.commit)) {
+              nextCommit = ''
+            }
+            if (!nextCommit && !data.stats[c.file]) {
+              if (!c.base && bySha.has(c.commit) && bySha.get(c.commit).files.includes(c.file)) {
+                nextCommit = c.commit
+              } else {
+                toast('该文件已不在当前变更范围内')
+                return
+              }
+            }
+            selectedCommit = nextCommit
             selectedFile = c.file
             fullMode = false
-            jumpTarget = { file: c.file, line: c.end_line || c.line }
+            jumpTarget = { file: c.file, line: c.end_line || c.line, cid: c.id }
             view = 'files'
             prevView = 'files'
-            renderView()
+            renderView({ push: true })
           } else if (c.item) {
+            const item = data.items.find((i) => i.id === c.item)
+            if (!item || !item.commits.some((s) => bySha.has(s))) {
+              toast('该概览条目已失效或已被移除')
+              return
+            }
+            if (selectedCommit && !item.commits.includes(selectedCommit)) selectedCommit = ''
             view = 'outline'
             prevView = 'outline'
-            renderView()
-            const el = $(`[data-item-id="${c.item}"]`)
-            el?.scrollIntoView({ block: 'center' })
+            renderView({ push: true })
+            const el = $(`[data-item-id="${CSS.escape(c.item)}"]`)
+            if (el) {
+              el.classList.add('hit')
+              el.scrollIntoView({ block: 'center' })
+              setTimeout(() => el.classList.remove('hit'), 1600)
+            }
           }
           return
         }
+      })
+
+      document.addEventListener('dblclick', () => {
+        dismissAccidentalComposer()
       })
 
       document.addEventListener('toggle', (e) => {
@@ -1759,22 +2754,66 @@
       document.addEventListener('keydown', (e) => {
         if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return
         if (e.key === 'Escape') {
-          if (activeComposer) { closeComposer(); return }
-          if (scopeOpen) { scopeOpen = false; const p = $('#scopePop'); if (p) p.hidden = true; return }
-          if (!$('#mDrawer').hidden) { $('#mDrawer').hidden = true; return }
-          if (view === 'inbox') { view = prevView; renderView(); return }
+          if (hasLiveComposer()) { closeComposer(); return }
+          if (scopeOpen) {
+            scopeOpen = false
+            const p = $('#scopePop')
+            if (p) p.hidden = true
+            $('#scopeToggle')?.setAttribute('aria-expanded', 'false')
+            return
+          }
+          if (!$('#mDrawer').hidden) {
+            $('#mDrawer').hidden = true
+            $('#mPick')?.setAttribute('aria-expanded', 'false')
+            return
+          }
+          if (view === 'inbox') {
+            view = prevView
+            renderView({ push: true, restoreOutlineScroll: view === 'outline' })
+            return
+          }
         }
         if (e.target.closest('input,textarea,select,[contenteditable]')) return
+        if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-comment-item]')) {
+          e.preventDefault()
+          openOutlineItemComposer(e.target)
+          return
+        }
         if (view === 'files' && (e.key === 'j' || e.key === 'k')) {
           const i = orderedFiles.indexOf(selectedFile)
           const next = e.key === 'j' ? orderedFiles[i + 1] : orderedFiles[i - 1]
-          if (next) { e.preventDefault(); selectFile(next) }
+          if (next) { e.preventDefault(); selectFile(next, { push: true }) }
+          return
+        }
+        if (view === 'files' && e.key === 'r') {
+          e.preventDefault()
+          markReadAndNext()
         }
       })
 
-      document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && !activeComposer) fetchState(false)
+      window.addEventListener('popstate', () => {
+        if (!data) return
+        const p = new URLSearchParams(location.search)
+        const nextView = p.get('view') === 'outline' ? 'outline' : p.get('panel') === 'comments' ? 'inbox' : 'files'
+        selectedCommit = p.get('commit') || ''
+        if (selectedCommit && !bySha.has(selectedCommit)) selectedCommit = ''
+        selectedFile = p.get('file') || ''
+        fullMode = ['full', 'preview', 'raw'].includes(p.get('mode'))
+        const goingOutline = nextView === 'outline' && view !== 'outline'
+        view = nextView === 'outline' && !canShowOutline() ? 'files' : nextView
+        if (view !== 'inbox') prevView = view
+        renderView({ skipHistory: true, restoreOutlineScroll: goingOutline })
       })
+
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && !hasLiveComposer()) fetchState(false)
+      })
+      window.addEventListener('focus', () => {
+        if (!document.hidden && !hasLiveComposer()) fetchState(false)
+      })
+      setInterval(() => {
+        if (data && !document.hidden && !hasLiveComposer() && !isEditingInput()) fetchState(false)
+      }, 4000)
 
       fetchState(false)
     </script>
