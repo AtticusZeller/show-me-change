@@ -264,7 +264,9 @@ else:sys.exit(1)
                 expect(desktop.locator(".topic-card")).to_have_count(1)
                 expect(desktop.locator(".topic-card")).to_contain_text("首页增加一段例子。")
 
-                # Browser go_back MUST reflect 1 批注 and ✓ 已阅 immediately!
+                # First go_back returns from outline -> files (in-PR pushState), second returns to Hub!
+                desktop.go_back()
+                expect(desktop.locator("#diffBody")).to_contain_text("alpha 改后的全文")
                 desktop.go_back()
                 alpha_row = desktop.locator('#list .row[href="/r/demo/alpha/pr/12/"]')
                 expect(alpha_row).to_contain_text("1 批注")
