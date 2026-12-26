@@ -79,12 +79,24 @@
       .back:hover { color: var(--ink); background: #eceef2; }
       .back svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
       .crumb {
+        display: inline-flex;
+        align-items: baseline;
+        min-width: 0;
         overflow: hidden;
-        text-overflow: ellipsis;
         white-space: nowrap;
         font-family: var(--mono);
         font-size: 12.5px;
         color: var(--ink);
+      }
+      .crumb-repo {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        min-width: 0;
+        flex: 0 1 auto;
+      }
+      .crumb-id {
+        flex-shrink: 0;
+        white-space: pre;
       }
       .seg {
         display: inline-flex;
@@ -251,6 +263,7 @@
       .pr-state-pill.merged { background: #f3e8ff; color: #7e22ce; border: 1px solid #e9d5ff; }
       .pr-state-pill.closed { background: var(--del-bg); color: var(--del); border: 1px solid #fecaca; }
       .pr-state-pill.archived { background: var(--subtle); color: #4b5563; border: 1px solid #d1d5db; }
+      .pr-state-pill.readonly { background: var(--subtle); color: var(--sub); border: 1px solid var(--border); font-weight: 550; }
       #heroStateBadge { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
       .pr-decision {
         display: inline-flex;
@@ -394,6 +407,7 @@
         outline: none;
       }
       .pr-pop textarea:focus { border-color: var(--accent); background: var(--surface); }
+      #prReviewPop { width: min(380px, calc(100vw - 24px)); }
       .pr-pop-foot {
         display: flex;
         align-items: center;
@@ -401,7 +415,19 @@
         gap: 8px;
         margin-top: 10px;
       }
-      .pr-pop-err { margin-right: auto; font-size: 12px; color: var(--del); }
+      .pr-pop-foot button { flex-shrink: 0; white-space: nowrap; }
+      .pr-pop-err {
+        margin-top: 8px;
+        padding: 6px 9px;
+        border-radius: 6px;
+        border: 1px solid #fecaca;
+        background: var(--del-bg);
+        font-size: 12px;
+        line-height: 1.45;
+        color: var(--del);
+        word-break: break-word;
+      }
+      .pr-pop-err:empty { display: none; }
       .pr-method-list { display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px; }
       .pr-method-opt {
         display: flex;
@@ -607,6 +633,7 @@
         min-width: 0;
       }
       .file-card {
+        position: relative;
         background: var(--surface);
         border: 1px solid var(--border);
         border-radius: 10px;
@@ -614,13 +641,30 @@
         box-shadow: 0 1px 2px rgba(16, 24, 40, 0.03);
         min-width: 0;
         scroll-margin-top: 56px;
-        transition: border-color 0.15s, background 0.15s;
+        transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+      }
+      .file-card.is-active {
+        border-color: #c7d2fe;
+        box-shadow: 0 1px 4px rgba(79, 70, 229, 0.08);
+      }
+      .file-card.is-active::before {
+        content: '';
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 3px;
+        background: var(--accent);
+        opacity: 0.72;
+        z-index: 16;
+        pointer-events: none;
       }
       .file-card:not(.is-collapsed) {
         content-visibility: auto;
         contain-intrinsic-size: auto 280px;
       }
       .file-card.is-collapsed { box-shadow: none; }
+      .file-card.is-active.is-collapsed { box-shadow: 0 1px 3px rgba(79, 70, 229, 0.06); }
       .file-card.is-read.is-collapsed { background: #fbfcfd; }
       .file-head {
         display: flex;
@@ -635,7 +679,7 @@
       }
       .file-card:not(.is-collapsed) > .file-head {
         position: sticky;
-        top: 48px;
+        top: 49px;
         z-index: 15;
       }
       .file-card.is-collapsed > .file-head {
@@ -743,6 +787,10 @@
       .file-card.is-collapsed .file-body-wrap { grid-template-rows: 0fr; opacity: 0; }
       .file-body { min-height: 0; overflow: hidden; }
       .file-card.is-collapsed .file-body { visibility: hidden; transition: visibility 0s linear 0.16s; }
+      .file-card.no-anim,
+      .file-card.no-anim .file-body-wrap,
+      .file-card.no-anim .file-body,
+      .file-card.no-anim .file-toggle svg { transition: none !important; }
       .file-loading { padding: 28px 16px; text-align: center; color: var(--faint); font-size: 12.5px; }
 
       .stale-banner {
@@ -818,12 +866,25 @@
         border-bottom: 1px solid var(--hairline);
       }
       .dline.meta { color: var(--faint); padding: 2px 12px; font-size: 11.5px; }
+      .hunk-sticky {
+        position: sticky;
+        left: 12px;
+        display: inline-block;
+        max-width: calc(100cqw - 24px);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
       .dline.hit { outline: 2px solid var(--accent); outline-offset: -2px; }
       .lno {
+        display: flex;
+        justify-content: flex-end;
+        align-items: flex-start;
         flex-shrink: 0;
         width: 52px;
         padding: 0 8px 0 4px;
         border: none;
+        border-right: 1px solid var(--hairline);
         background: inherit;
         text-align: right;
         color: var(--faint);
@@ -838,7 +899,7 @@
       .dline.del .lno { background: var(--del-bg); }
       .lno:hover { color: var(--accent); font-weight: 600; }
       .lno[data-noted] { color: var(--accent); font-weight: 700; }
-      .code { flex: 1; padding: 0 14px 0 6px; white-space: pre; }
+      .code { flex: 1; padding: 0 14px 0 8px; white-space: pre; }
       .dline.add mark { background: var(--add-mark); color: inherit; border-radius: 2px; }
       .dline.del mark { background: var(--del-mark); color: inherit; border-radius: 2px; }
       .raw-line { display: flex; padding: 0 14px 0 0; }
@@ -856,9 +917,16 @@
         z-index: 1;
       }
       .raw-line .rc { white-space: pre; }
-      .raw-chunk-row { display: flex; padding: 0 14px 0 0; }
-      .raw-chunk-row .rn { white-space: pre; line-height: 1.62; }
-      .raw-chunk-row .rc { white-space: pre; line-height: 1.62; }
+      .raw-chunk-row { display: flex; align-items: flex-start; padding: 0 14px 0 0; }
+      .raw-chunk-row .rn,
+      .raw-chunk-row .rc {
+        white-space: pre;
+        line-height: 20px;
+        padding-top: 0;
+        padding-bottom: 0;
+        margin-top: 0;
+        margin-bottom: 0;
+      }
 
       .md-body {
         max-width: 74ch;
@@ -872,10 +940,12 @@
       .md-body h1, .md-body h2, .md-body h3, .md-body h4, .md-body h5, .md-body h6 {
         scroll-margin-top: 112px;
       }
-      .md-body h1, .md-body h2, .md-body h3 { margin: 1.3em 0 0.5em; line-height: 1.3; letter-spacing: -0.015em; }
-      .md-body h1 { font-size: 1.45em; margin-top: 0; }
-      .md-body h2 { font-size: 1.2em; padding-bottom: 6px; border-bottom: 1px solid var(--hairline); }
-      .md-body h3 { font-size: 1.05em; }
+      .md-body > :first-child { margin-top: 0; }
+      .md-body h1, .md-body h2, .md-body h3, .md-body h4 { margin: 1.3em 0 0.5em; line-height: 1.35; letter-spacing: -0.015em; font-weight: 650; }
+      .md-body h1 { font-size: 1.45em; }
+      .md-body h2 { font-size: 1.22em; padding-bottom: 6px; border-bottom: 1px solid var(--hairline); }
+      .md-body h3 { font-size: 1.08em; }
+      .md-body h4 { font-size: 0.96em; color: var(--sub); }
       .md-body p, .md-body ul, .md-body ol { margin: 0.7em 0; }
       .md-body ul, .md-body ol { padding-left: 1.4em; }
       .md-body li.task { list-style: none; margin-left: -1.1em; }
@@ -895,15 +965,14 @@
         text-align: left;
         vertical-align: top;
         word-break: normal;
-        overflow-wrap: break-word;
-        min-width: 72px;
+        overflow-wrap: normal;
+        min-width: 96px;
       }
       .md-body th { background: var(--hover); font-weight: 600; }
-      .md-body td code { white-space: normal; word-break: break-word; overflow-wrap: break-word; }
-      .md-body td:first-child code { white-space: nowrap; word-break: normal; overflow-wrap: normal; }
+      .md-body td code { white-space: normal; word-break: normal; overflow-wrap: normal; }
       .frontmatter { margin-bottom: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--hover); }
       .frontmatter summary { padding: 7px 12px; font-size: 12px; color: var(--sub); cursor: pointer; }
-      .frontmatter pre { margin: 0; border-top: 1px solid var(--hairline); border-radius: 0 0 8px 8px; }
+      .frontmatter pre { margin: 0; border-top: 1px solid var(--hairline); border-radius: 0 0 8px 8px; white-space: pre-wrap; word-break: break-word; }
 
       .inline-thread {
         margin: 6px 14px 10px 52px;
@@ -917,7 +986,7 @@
         box-shadow: 0 1px 3px rgba(16, 24, 40, 0.04);
       }
       .diff-body .inline-thread,
-      .diff-body .composer {
+      .diff-body .composer:not(.bare) {
         position: sticky;
         left: 12px;
         margin: 6px 12px 10px 12px;
@@ -932,6 +1001,8 @@
       .c-head strong { color: var(--ink); font-weight: 600; }
       .c-agent-tag { font-size: 11px; color: var(--accent); background: var(--accent-soft); padding: 1px 6px; border-radius: 999px; font-weight: 500; }
       .c-outdated-tag { font-size: 11px; color: var(--warn); background: var(--warn-bg); border: 1px solid var(--warn-border); padding: 0 6px; border-radius: 999px; font-weight: 500; }
+      .c-commit-tag { font: 11px/1.4 var(--mono); color: var(--accent); background: var(--accent-soft); border: 1px solid #c7d2fe; padding: 0 6px; border-radius: 999px; font-weight: 550; }
+      .c-resolved-tag { font-size: 11px; color: var(--add); background: var(--add-bg); border: 1px solid #bbf7d0; padding: 0 6px; border-radius: 999px; font-weight: 500; }
       .c-body { margin: 0; white-space: pre-wrap; word-break: break-word; color: var(--ink); }
       .c-actions { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--hover); border-top: 1px solid var(--hairline); }
       .btn-ghost {
@@ -966,6 +1037,7 @@
         font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'PingFang SC', sans-serif;
       }
       .composer.bare { margin: 8px 0 0; position: static; width: auto; max-width: none; }
+      .inline-thread .composer.bare { margin: 8px 10px 10px; }
       .composer textarea {
         width: 100%;
         min-height: 62px;
@@ -1259,9 +1331,22 @@
         .inbox-btn .lbl { display: none; }
         .hero.hide-on-mobile-files { display: none; }
         .hero.mobile-pr-compact { padding: 8px 0; gap: 6px; }
-        .hero.mobile-pr-compact .hero-main { display: none; }
+        .hero.mobile-pr-compact:not(.has-compact-status) .hero-main { display: none; }
+        .hero.mobile-pr-compact.has-compact-status .hero-main {
+          display: flex;
+          flex-direction: row;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 6px;
+          flex: 1 1 100%;
+        }
+        .hero.mobile-pr-compact .hero-title-row { display: contents; }
+        .hero.mobile-pr-compact #prTitle { display: none; }
+        .hero.mobile-pr-compact #heroStateBadge .pr-state-pill.open { display: none; }
+        .hero.mobile-pr-compact .hero-meta { display: contents; }
+        .hero.mobile-pr-compact .hero-meta > :not(.pr-conflict) { display: none; }
         .hero.mobile-pr-compact .pr-actions { width: 100%; }
-        .pr-pop {
+        .pr-pop, #prReviewPop {
           position: fixed;
           left: 12px;
           right: 12px;
@@ -1287,9 +1372,11 @@
           border-right: none;
           border-radius: 0;
           box-shadow: none;
-          scroll-margin-top: 94px;
+          scroll-margin-top: 90px;
         }
-        .file-card:not(.is-collapsed) > .file-head { top: 86px; z-index: 14; }
+        .file-card:not(.is-collapsed) > .file-head { position: static; top: auto; z-index: auto; }
+        .file-head .file-mode { display: none; }
+        .file-head .fp-dir { display: none; }
         .file-head { padding: 6px 10px 6px 8px; gap: 6px; }
         .file-head-actions { gap: 5px; }
         .file-mode button { padding: 3px 7px; font-size: 11.5px; }
@@ -1380,10 +1467,10 @@
           padding: 6px;
           z-index: 35;
         }
-        .lno { width: 34px; padding: 0 5px 0 2px; font-size: 11px; }
-        .raw-line .rn, .raw-chunk-row .rn { width: 36px; padding-right: 6px; font-size: 11px; }
-        .inline-thread, .composer { margin-left: 10px; margin-right: 10px; }
-        .diff-body .inline-thread, .diff-body .composer {
+        .lno { width: 40px; padding: 0 6px 0 2px; font-size: 11px; }
+        .raw-line .rn, .raw-chunk-row .rn { width: 42px; padding-right: 6px; font-size: 11px; }
+        .inline-thread, .composer:not(.bare) { margin-left: 10px; margin-right: 10px; }
+        .diff-body .inline-thread, .diff-body .composer:not(.bare) {
           left: 10px;
           margin-left: 10px;
           margin-right: 10px;
@@ -1392,13 +1479,15 @@
         }
         .md-body { padding: 16px 14px 28px; }
         .md-body h1, .md-body h2, .md-body h3, .md-body h4, .md-body h5, .md-body h6 {
-          scroll-margin-top: 144px;
+          scroll-margin-top: 96px;
         }
         .topic-card { padding: 14px 16px; border-radius: 10px; }
         .stale-banner { margin: 8px 10px 4px; }
       }
       @media (max-width: 380px) {
-        .crumb { max-width: 84px; }
+        .topbar { gap: 4px; }
+        .back { gap: 4px; padding: 4px 4px 4px 0; }
+        .seg button { padding: 4px 8px; font-size: 12px; }
       }
     </style>
   </head>
@@ -1496,6 +1585,9 @@
       let renderEpoch = 0
       let lazyObserver = null
       let spyObserver = null
+      let streamResizeObserver = null
+      let pinAlignRaf = 0
+      let lastStreamHeight = 0
       let scrollSpyLockUntil = 0
       const visibleCards = new Set()
       const cardByPath = new Map()
@@ -1519,6 +1611,12 @@
       let prMergeMethod = 'squash'
       let prDeleteBranch = false
       let prActionBusy = false
+      let itemClickTimer = null
+      let markReadNextBusy = false
+      let pageHistoryPos = 0
+      let backUsesHistory = false
+      let scrollSpyRaf = 0
+      let wasAtBottom = false
 
       if (initialDeepFile) {
         userExpandedFiles.add(initialDeepFile)
@@ -1528,11 +1626,14 @@
       const backLink = $('#backLink')
       if (location.pathname.startsWith('/r/')) {
         const parts = location.pathname.split('/')
-        $('#crumb').textContent = `${parts[3]} / ${parts[4] === 'pr' ? '#' : ''}${parts[5]}`
+        const repo = parts[3] || ''
+        const refId = `${parts[4] === 'pr' ? '#' : ''}${parts[5] || ''}`
+        $('#crumb').innerHTML = `<span class="crumb-repo">${esc(repo)}</span><span class="crumb-id"> / ${esc(refId)}</span>`
         try {
           const ref = document.referrer && new URL(document.referrer)
-          if (ref && ref.origin === location.origin && ref.pathname === '/' && ref.search) {
-            backLink.href = '/' + ref.search
+          if (ref && ref.origin === location.origin && ref.pathname === '/') {
+            if (ref.search) backLink.href = '/' + ref.search
+            backUsesHistory = true
           }
         } catch {}
       } else {
@@ -1578,7 +1679,14 @@
       }
 
       function stickyOffset() {
-        return isMobileViewport() ? 92 : 54
+        return isMobileViewport() ? 86 : 50
+      }
+
+      function cancelPendingItemClick() {
+        if (itemClickTimer) {
+          clearTimeout(itemClickTimer)
+          itemClickTimer = null
+        }
       }
 
       function draftStorageKey() {
@@ -1704,9 +1812,12 @@
         }
         if (selectedCommit) u.searchParams.set('commit', selectedCommit)
         const nextUrl = u.toString()
-        const st = { view, selectedFile, selectedCommit }
-        if (push && nextUrl !== location.href) history.pushState(st, '', u)
-        else history.replaceState(st, '', u)
+        if (push && nextUrl !== location.href) {
+          pageHistoryPos++
+          history.pushState({ view, selectedFile, selectedCommit, _pos: pageHistoryPos }, '', u)
+        } else {
+          history.replaceState({ view, selectedFile, selectedCommit, _pos: pageHistoryPos }, '', u)
+        }
       }
 
       async function apiPost(path, body) {
@@ -1875,10 +1986,12 @@
       }
 
       function staleCommentsForFile(path, mountedIds) {
+        const jumpedCid = jumpTarget?.file === path ? jumpTarget.cid : activeJumpPin?.file === path ? activeJumpPin.cid : null
         return data.comments.filter((c) => {
-          if (c.resolved || c.file !== path || mountedIds.has(c.id)) return false
+          if (c.file !== path || mountedIds.has(c.id)) return false
+          if (c.resolved && c.id !== jumpedCid) return false
           if (selectedCommit) return !c.base && c.commit === selectedCommit
-          return Boolean(c.base)
+          return true
         })
       }
 
@@ -2011,7 +2124,7 @@
           if (n > 0 && n <= 48) {
             for (let k = 0; k < n && budget > 0; k++) {
               const a = lines[s + k], b = lines[p + k]
-              if (a.length <= 320 && b.length <= 320) {
+              if (a.length <= 800 && b.length <= 800) {
                 const pair = highlightPair(a, b)
                 hl.set(s + k, pair[0])
                 hl.set(p + k, pair[1])
@@ -2033,17 +2146,17 @@
               inHunk = true
               oldN = Number(m[1])
               newN = Number(m[2])
-              out.push(`<div class="dline hunk">${esc(line)}</div>`)
+              out.push(`<div class="dline hunk"><span class="hunk-sticky">${esc(line)}</span></div>`)
               continue
             }
           }
           if (!inHunk) {
             if (/^(diff --git |index |--- |\+\+\+ )/.test(line) || !line) continue
-            out.push(`<div class="dline meta">${esc(line)}</div>`)
+            out.push(`<div class="dline meta"><span class="hunk-sticky">${esc(line)}</span></div>`)
             continue
           }
           if (c !== 32 && c !== 43 && c !== 45) {
-            if (line) out.push(`<div class="dline meta">${esc(line)}</div>`)
+            if (line) out.push(`<div class="dline meta"><span class="hunk-sticky">${esc(line)}</span></div>`)
             continue
           }
           const isDel = c === 45, isAdd = c === 43
@@ -2069,7 +2182,8 @@
           for (let i = 0; i < lines.length; i += 250) {
             const slice = lines.slice(i, i + 250)
             const nums = slice.map((_, k) => i + k + 1).join('\n')
-            chunks.push(`<div class="raw-chunk-row"><span class="rn">${nums}</span><span class="rc">${esc(slice.join('\n'))}</span></div>`)
+            const code = esc(slice.join('\n')) + (slice.at(-1) === '' ? ' ' : '')
+            chunks.push(`<div class="raw-chunk-row"><span class="rn">${nums}</span><span class="rc">${code}</span></div>`)
           }
           return `<div class="raw-inner">${chunks.join('')}</div>`
         }
@@ -2173,6 +2287,7 @@
         ta.value = drafts.get(key) || ''
         ta.addEventListener('input', () => saveDraft(key, ta.value))
         ta.addEventListener('keydown', (e) => {
+          if (e.isComposing || e.keyCode === 229) return
           if (isCommentSubmitKey(e, false)) { e.preventDefault(); e.stopPropagation(); el.requestSubmit() }
           else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeComposer() }
         })
@@ -2317,8 +2432,8 @@
               <button type="button" data-review-act="comment" aria-pressed="${prReviewAction === 'comment'}">Comment</button>
             </div>
             <textarea id="prReviewBody" maxlength="8000" placeholder="${needBody ? 'Add review comment (required)...' : 'Add review comment (optional)...'}">${esc(prReviewDraft)}</textarea>
+            <div class="pr-pop-err" id="prReviewErr" role="alert"></div>
             <div class="pr-pop-foot">
-              <span class="pr-pop-err" id="prReviewErr" role="alert"></span>
               <button type="button" class="btn-ghost" data-close-pr-pop>Cancel</button>
               <button type="button" class="btn-primary" id="prReviewSubmit" ${prActionBusy ? 'disabled' : ''}>${esc(REVIEW_LABELS[prReviewAction])}</button>
             </div>
@@ -2375,8 +2490,8 @@
               <input type="checkbox" data-delete-branch ${prDeleteBranch ? 'checked' : ''} />
               <span>Delete remote branch after merge</span>
             </label>
+            <div class="pr-pop-err" id="prMergeErr" role="alert"></div>
             <div class="pr-pop-foot">
-              <span class="pr-pop-err" id="prMergeErr" role="alert"></span>
               <button type="button" class="btn-ghost" data-close-pr-pop>Cancel</button>
               <button type="button" class="btn-primary" id="prMergeConfirmBtn" ${prActionBusy || st.raw !== 'OPEN' ? 'disabled' : ''}>Confirm merge</button>
             </div>
@@ -2387,8 +2502,8 @@
           return `<div class="pr-pop" id="prCloseConfirmPop" role="dialog" aria-label="Confirm close PR">
             <div class="pr-pop-title">Close PR</div>
             <p class="pr-pop-sub">Closing this PR marks it as Closed. You can reopen it anytime.</p>
+            <div class="pr-pop-err" id="prMergeErr" role="alert"></div>
             <div class="pr-pop-foot">
-              <span class="pr-pop-err" id="prMergeErr" role="alert"></span>
               <button type="button" class="btn-ghost" data-close-pr-pop>Cancel</button>
               <button type="button" class="btn-danger" id="prCloseConfirmBtn" ${prActionBusy ? 'disabled' : ''}>Confirm close PR</button>
             </div>
@@ -2416,9 +2531,7 @@
         const approved = meta.reviewDecision === 'APPROVED'
 
         let controls = ''
-        if (archived) {
-          controls += '<span class="pr-state-pill archived" id="prArchivedBadge" title="Repository is archived (read-only)">Archived</span>'
-        } else if (isOpen) {
+        if (!archived && isOpen) {
           controls += `<span class="pr-btn-wrap">
             <button type="button" class="pr-btn pr-review-btn${approved ? ' is-approved' : ''}" id="prReviewBtn" aria-expanded="${prPop === 'review'}">
               <span>Approve</span><span class="caret">▾</span>
@@ -2434,7 +2547,7 @@
               ${prPop === 'merge-menu' || prPop === 'merge-confirm' || prPop === 'close-confirm' ? renderPrPopHtml() : ''}
             </span>`
           }
-        } else if (isClosed && writable) {
+        } else if (!archived && isClosed && writable) {
           controls += `<button type="button" class="pr-btn" id="prReopenBtn" ${prActionBusy ? 'disabled' : ''}>Reopen PR</button>`
         }
         if (ghUrl) {
@@ -2458,9 +2571,17 @@
         const meta = data.pr_meta
         const st = prStateInfo(meta)
         const archived = isRepoArchived(meta)
+        const writable = canWritePrState(meta)
+        const readOnlyPerm = isPr && !archived && !writable
+        const hasConflict = Boolean(isPr && (meta.mergeable === 'CONFLICTING' || meta.mergeStateStatus === 'DIRTY'))
+        const hasCompactStatus =
+          isPr &&
+          (archived || readOnlyPerm || hasConflict || st.key === 'draft' || st.key === 'closed' || st.key === 'merged')
+        hero.classList.toggle('has-compact-status', hasCompactStatus)
         stateEl.innerHTML =
           (st.label ? `<span class="pr-state-pill ${esc(st.key)}" id="heroStatePill">${esc(st.label)}</span>` : '') +
-          (archived ? '<span class="pr-state-pill archived" id="heroArchivedPill" title="Repository is archived (read-only)">Archived</span>' : '')
+          (archived ? '<span class="pr-state-pill archived" id="heroArchivedPill" title="Repository is archived (read-only)">Archived</span>' : '') +
+          (readOnlyPerm ? '<span class="pr-state-pill readonly" id="heroReadonlyPill" title="Read-only repository permission (merge/close unavailable)">Read-only</span>' : '')
 
         const files = activeFiles()
         const readCount = files.filter(isFileRead).length
@@ -2526,6 +2647,9 @@
         document.querySelectorAll('.tree-file[data-open-file]').forEach((btn) => {
           btn.setAttribute('aria-current', String(btn.dataset.openFile === selectedFile))
         })
+        for (const [path, card] of cardByPath.entries()) {
+          card.classList.toggle('is-active', path === selectedFile)
+        }
         updateMobileChrome()
       }
 
@@ -2627,7 +2751,7 @@
         for (const path of cardByPath.keys()) syncCardHeaderState(path)
       }
 
-      function setCardCollapsed(path, collapsed, { preserveTop = false } = {}) {
+      function setCardCollapsed(path, collapsed, { preserveTop = false, instant = false } = {}) {
         const card = cardByPath.get(path)
         if (!card) return
         const wasCollapsed = card.classList.contains('is-collapsed')
@@ -2642,7 +2766,12 @@
           }
         }
 
+        if (instant) card.classList.add('no-anim')
         card.classList.toggle('is-collapsed', collapsed)
+        if (instant) {
+          void card.offsetHeight
+          requestAnimationFrame(() => card.classList.remove('no-anim'))
+        }
         const toggle = $('.file-toggle', card)
         if (toggle) {
           toggle.setAttribute('aria-expanded', String(!collapsed))
@@ -2682,24 +2811,46 @@
 
         const stale = staleCommentsForFile(path, mountedIds)
         if (stale.length) {
-          const hasJumpInStale = Boolean(jumpTarget && jumpTarget.file === path && stale.some((c) => c.id === jumpTarget.cid))
+          const jumpedCid = jumpTarget?.file === path ? jumpTarget.cid : activeJumpPin?.file === path ? activeJumpPin.cid : null
+          const hasJumpInStale = Boolean(jumpedCid && stale.some((c) => c.id === jumpedCid))
           const openAttr = prevStaleOpen || hasJumpInStale ? ' open' : ''
           const hasAgent = stale.some(isAgentWaiting)
+          let outdatedCount = 0
+          let commitCount = 0
+          let resolvedCount = 0
           const itemsHtml = stale
             .map((c) => {
-              const loc = c.source_line ? `Line ${c.source_line} (old)` : c.line ? `Diff line ${c.line} (old)` : 'File comment'
+              const isCommitOnly = !selectedCommit && !c.base
+              if (c.resolved) resolvedCount++
+              else if (isCommitOnly) commitCount++
+              else outdatedCount++
+              const loc = c.source_line
+                ? `Line ${c.source_line}${c.outdated ? ' (old)' : ''}`
+                : c.line
+                  ? `Diff line ${c.line}${c.outdated ? ' (old)' : ''}`
+                  : 'File comment'
+              const badges = [
+                isCommitOnly && c.commit ? `<span class="c-commit-tag">Commit ${esc(short(c.commit))}</span>` : '',
+                c.resolved ? '<span class="c-resolved-tag">Resolved</span>' : '',
+                c.outdated || (!isCommitOnly && !c.resolved) ? '<span class="c-outdated-tag">Outdated</span>' : '',
+              ].filter(Boolean).join('')
               return `<div class="stale-entry" data-stale-cid="${c.id}">
-                <div class="stale-entry-meta"><span>${esc(loc)}</span><span class="c-outdated-tag">Outdated</span></div>
+                <div class="stale-entry-meta"><span>${esc(loc)}</span>${badges}</div>
                 ${c.quote ? `<div class="inbox-quote">${esc(c.quote)}</div>` : ''}
                 ${renderThreadCard(c)}
               </div>`
             })
             .join('')
+          const summaryParts = []
+          if (outdatedCount) summaryParts.push(`Outdated comments (${outdatedCount})`)
+          if (commitCount) summaryParts.push(`Commit comments (${commitCount})`)
+          if (resolvedCount) summaryParts.push(`Resolved comments (${resolvedCount})`)
+          const summaryLabel = summaryParts.join(' · ') || `Comments (${stale.length})`
           body.insertAdjacentHTML(
             'beforebegin',
             `<details class="stale-banner"${openAttr}>
               <summary>
-                <span>Outdated comments (${stale.length})</span>
+                <span>${esc(summaryLabel)}</span>
                 ${hasAgent ? '<span class="c-agent-tag">Agent replied</span>' : ''}
               </summary>
               <div class="stale-body">${itemsHtml}</div>
@@ -2724,6 +2875,12 @@
           staleEntry.scrollIntoView({ block: 'center', behavior: 'instant' })
           return
         }
+        if (target.outdated || target.resolved) {
+          const banner = $('.stale-banner', card)
+          if (banner) banner.open = true
+          card.scrollIntoView({ block: 'start', behavior: 'instant' })
+          return
+        }
         if (target.line) {
           const row = card.querySelector(`.dline[data-line="${target.line}"]`)
           if (row) {
@@ -2738,47 +2895,63 @@
         card.scrollIntoView({ block: 'start', behavior: 'instant' })
       }
 
+      function schedulePinRealign() {
+        if (pinAlignRaf) return
+        pinAlignRaf = requestAnimationFrame(() => {
+          pinAlignRaf = 0
+          const now = Date.now()
+          if (activeAnchorPin && now < activeAnchorPin.until) {
+            const api = cardMdApi.get(activeAnchorPin.file)
+            if (api) {
+              scrollSpyLockUntil = Math.max(scrollSpyLockUntil, now + 500)
+              api.scrollToHash(activeAnchorPin.hash, { behavior: 'instant' })
+            }
+          }
+          if (activeJumpPin && now < activeJumpPin.until) {
+            const targetCard = cardByPath.get(activeJumpPin.file)
+            if (targetCard && targetCard.isConnected) {
+              if (!activeJumpPin.line && !activeJumpPin.cid) {
+                const wantTop = isMobileViewport() ? 90 : 56
+                const curTop = targetCard.getBoundingClientRect().top
+                const atMaxScroll =
+                  window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2
+                if (Math.abs(curTop - wantTop) <= 2 || (atMaxScroll && curTop > wantTop)) return
+              }
+              scrollSpyLockUntil = Math.max(scrollSpyLockUntil, now + 500)
+              scrollToJumpTarget(targetCard, activeJumpPin, { highlight: false })
+            }
+          }
+        })
+      }
+
       function applyJumpWithinCard(path, card) {
         if (pendingMdHash && pendingMdHash.file === path) {
           const { hash } = pendingMdHash
           const api = cardMdApi.get(path)
           if (api) {
             pendingMdHash = null
-            activeAnchorPin = { file: path, hash, until: Date.now() + 900 }
-            scrollSpyLockUntil = Math.max(scrollSpyLockUntil, Date.now() + 900)
+            activeAnchorPin = { file: path, hash, until: Date.now() + 1200 }
+            scrollSpyLockUntil = Math.max(scrollSpyLockUntil, Date.now() + 1200)
             requestAnimationFrame(() => api.scrollToHash(hash, { behavior: 'instant' }))
           }
         } else if (activeAnchorPin && Date.now() < activeAnchorPin.until && activeAnchorPin.file !== path) {
           const targetIdx = orderedFiles.indexOf(activeAnchorPin.file)
           const curIdx = orderedFiles.indexOf(path)
-          if (curIdx >= 0 && curIdx < targetIdx) {
-            const api = cardMdApi.get(activeAnchorPin.file)
-            if (api) {
-              scrollSpyLockUntil = Math.max(scrollSpyLockUntil, Date.now() + 500)
-              requestAnimationFrame(() => api.scrollToHash(activeAnchorPin.hash, { behavior: 'instant' }))
-            }
-          }
+          if (curIdx >= 0 && curIdx < targetIdx) schedulePinRealign()
         }
         if (jumpTarget && jumpTarget.file === path) {
           const target = jumpTarget
           jumpTarget = null
-          activeJumpPin = { ...target, until: Date.now() + 900 }
-          scrollSpyLockUntil = Math.max(scrollSpyLockUntil, Date.now() + 900)
+          activeJumpPin = { ...target, until: Date.now() + 1200 }
+          scrollSpyLockUntil = Math.max(scrollSpyLockUntil, Date.now() + 1200)
           requestAnimationFrame(() => {
             scrollToJumpTarget(card, target, { highlight: true })
             revealSidebarFile(path)
           })
-        } else if (activeJumpPin && Date.now() < activeJumpPin.until && activeJumpPin.file !== path) {
+        } else if (activeJumpPin && Date.now() < activeJumpPin.until) {
           const targetIdx = orderedFiles.indexOf(activeJumpPin.file)
           const curIdx = orderedFiles.indexOf(path)
-          if (curIdx >= 0 && curIdx < targetIdx) {
-            const targetCard = cardByPath.get(activeJumpPin.file)
-            if (targetCard) {
-              const pin = activeJumpPin
-              scrollSpyLockUntil = Math.max(scrollSpyLockUntil, Date.now() + 500)
-              requestAnimationFrame(() => scrollToJumpTarget(targetCard, pin, { highlight: false }))
-            }
-          }
+          if (curIdx >= 0 && curIdx <= targetIdx) schedulePinRealign()
         }
       }
 
@@ -2813,14 +2986,15 @@
         updateActiveFileChrome()
         revealSidebarFile(targetPath)
         syncUrl({ push: true })
-        scrollSpyLockUntil = Date.now() + 600
+        if (!hash) activeJumpPin = { file: targetPath, until: Date.now() + 1200 }
+        scrollSpyLockUntil = Math.max(scrollSpyLockUntil, Date.now() + 1200)
         loadFileCard(targetPath).then(() => {
           const card = cardByPath.get(targetPath)
           if (!card) return
           if (pendingMdHash && pendingMdHash.file === targetPath) {
             applyJumpWithinCard(targetPath, card)
           } else if (!hash) {
-            card.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            card.scrollIntoView({ behavior: 'instant', block: 'start' })
           }
         })
       }
@@ -2833,7 +3007,9 @@
         const full = isFileFull(path)
         const reqPath = fileReqPath(path, full)
         if (!force && card.dataset.loadedKey === reqPath) {
-          applyJumpWithinCard(path, card)
+          if (jumpTarget?.file === path || pendingMdHash?.file === path) {
+            applyJumpWithinCard(path, card)
+          }
           return
         }
         if (card.dataset.loadingKey === reqPath && !force) return
@@ -2878,8 +3054,14 @@
       function teardownFileObservers() {
         lazyObserver?.disconnect()
         spyObserver?.disconnect()
+        streamResizeObserver?.disconnect()
         lazyObserver = null
         spyObserver = null
+        streamResizeObserver = null
+        if (pinAlignRaf) {
+          cancelAnimationFrame(pinAlignRaf)
+          pinAlignRaf = 0
+        }
         activeAnchorPin = null
         activeJumpPin = null
         visibleCards.clear()
@@ -2896,7 +3078,7 @@
         const dot = st.count
           ? `<span class="file-note-dot${st.agentReplied ? ' is-agent' : ''}" title="${st.agentReplied ? 'Agent replied — needs review' : 'Unresolved comments'}"></span>`
           : ''
-        return `<section class="file-card${collapsed ? ' is-collapsed' : ''}${read ? ' is-read' : ''}" data-file="${esc(path)}">
+        return `<section class="file-card${collapsed ? ' is-collapsed' : ''}${read ? ' is-read' : ''}${path === selectedFile ? ' is-active' : ''}" data-file="${esc(path)}">
           <div class="file-head">
             <button type="button" class="file-toggle" data-toggle-card="${esc(path)}" aria-expanded="${!collapsed}" aria-label="${collapsed ? 'Expand file' : 'Collapse file'}">
               <svg viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
@@ -2920,6 +3102,11 @@
 
       function pickActiveSpyFile() {
         if (!visibleCards.size) return ''
+        for (const p of orderedFiles) {
+          if (!visibleCards.has(p)) continue
+          const card = cardByPath.get(p)
+          if (card && !card.classList.contains('is-collapsed')) return p
+        }
         for (const p of orderedFiles) {
           if (visibleCards.has(p)) return p
         }
@@ -2967,6 +3154,19 @@
         const stream = $('#fileStream')
         for (const card of stream.querySelectorAll('.file-card[data-file]')) {
           cardByPath.set(card.dataset.file, card)
+        }
+        lastStreamHeight = stream.getBoundingClientRect().height
+        if (typeof ResizeObserver !== 'undefined') {
+          streamResizeObserver = new ResizeObserver((entries) => {
+            const h = entries[0]?.contentRect?.height ?? stream.getBoundingClientRect().height
+            if (Math.abs(h - lastStreamHeight) < 1) return
+            lastStreamHeight = h
+            const now = Date.now()
+            if ((activeJumpPin && now < activeJumpPin.until) || (activeAnchorPin && now < activeAnchorPin.until)) {
+              schedulePinRealign()
+            }
+          })
+          streamResizeObserver.observe(stream)
         }
 
         lazyObserver = new IntersectionObserver(
@@ -3044,9 +3244,13 @@
           const targetCard = cardByPath.get(selectedFile)
           initialDeepFile = ''
           if (targetCard && !pendingMdHash) {
-            scrollSpyLockUntil = Math.max(scrollSpyLockUntil, Date.now() + 550)
+            const pin = { file: selectedFile, until: Date.now() + 1200 }
+            activeJumpPin = pin
+            scrollSpyLockUntil = Math.max(scrollSpyLockUntil, Date.now() + 1200)
             requestAnimationFrame(() => {
-              targetCard.scrollIntoView({ behavior: 'instant', block: 'start' })
+              if (activeJumpPin === pin && targetCard.isConnected) {
+                targetCard.scrollIntoView({ behavior: 'instant', block: 'start' })
+              }
               revealSidebarFile(selectedFile)
             })
           }
@@ -3056,19 +3260,13 @@
       function renderPrDescCardHtml() {
         if (!hasPrBody()) return ''
         const meta = data.pr_meta || {}
-        const st = prStateInfo(meta)
-        const archived = isRepoArchived(meta)
         const authorName = typeof meta.author === 'string' ? meta.author : meta.author?.login || ''
-        const ghUrl = typeof meta.url === 'string' && /^https?:\/\//i.test(meta.url) ? meta.url : ''
         return `<section class="pr-desc-card" id="prDescCard">
           <div class="pr-desc-head">
             <div class="pr-desc-meta">
-              ${st.label ? `<span class="pr-state-pill ${esc(st.key)}">${esc(st.label)}</span>` : ''}
-              ${archived ? '<span class="pr-state-pill archived" title="Repository is archived (read-only)">Archived</span>' : ''}
               <span>PR Description</span>
               ${authorName ? `<span class="pr-desc-author">@${esc(authorName)}</span>` : ''}
             </div>
-            ${ghUrl ? `<a class="pr-gh-link" href="${esc(ghUrl)}" target="_blank" rel="noreferrer noopener">GitHub ↗</a>` : ''}
           </div>
           <div class="pr-desc-clip${prDescExpanded ? '' : ' is-collapsed'}" id="prDescClip">
             <div class="pr-desc-body md-body" id="prDescBody"></div>
@@ -3083,7 +3281,7 @@
         const bodyEl = $('#prDescBody')
         const clipEl = $('#prDescClip')
         const footEl = $('#prDescFoot')
-        if (!bodyEl || !clipEl || !hasPrBody()) return
+        if (!bodyEl || !clipEl || !hasPrBody()) return Promise.resolve()
         const source = data.pr_body
         const syncOverflow = () => {
           if (!bodyEl.isConnected) return
@@ -3093,15 +3291,20 @@
           const btn = $('#prDescToggle')
           if (btn) btn.textContent = prDescExpanded ? 'Collapse' : 'Show more'
         }
-        ensureMdMod()
-          .then((md) => {
-            if (!bodyEl.isConnected) return
-            md.render(bodyEl, source, '', {
-              canNavigate: canNavigateRepoFile,
-              onNavigate: handleMarkdownNavigate,
-            })
-            syncOverflow()
+        const renderWith = (md) => {
+          if (!bodyEl.isConnected) return
+          md.render(bodyEl, source, '', {
+            canNavigate: canNavigateRepoFile,
+            onNavigate: handleMarkdownNavigate,
           })
+          syncOverflow()
+        }
+        if (mdMod) {
+          renderWith(mdMod)
+          return Promise.resolve()
+        }
+        return ensureMdMod()
+          .then(renderWith)
           .catch(() => {
             if (!bodyEl.isConnected) return
             bodyEl.textContent = source
@@ -3159,7 +3362,7 @@
           })
           .join('')
         $('#root').innerHTML = `<div class="narrow">${prCardHtml}${html}</div>`
-        hydratePrDescBody()
+        return hydratePrDescBody()
       }
 
       function updateOutlineReadVisuals() {
@@ -3255,6 +3458,7 @@
 
       function renderView({ push = false, skipHistory = false, restoreOutlineScroll = false, scrollToSelected = false } = {}) {
         if (!data) return
+        cancelPendingItemClick()
         closeComposer({ skipFlush: true })
         $('#mDrawer').hidden = true
         $('#mPick')?.setAttribute('aria-expanded', 'false')
@@ -3269,10 +3473,16 @@
         updateHeaderControls()
         renderHero()
         if (!skipHistory) syncUrl({ push })
-        if (view === 'inbox') renderInbox()
-        else if (view === 'outline') {
-          renderOutline()
-          if (restoreOutlineScroll) requestAnimationFrame(() => window.scrollTo(0, outlineScrollY))
+        if (view === 'inbox') {
+          renderInbox()
+          window.scrollTo(0, 0)
+        } else if (view === 'outline') {
+          const ready = renderOutline()
+          if (restoreOutlineScroll) {
+            const restore = () => requestAnimationFrame(() => { if (view === 'outline') window.scrollTo(0, outlineScrollY) })
+            if (mdMod) restore()
+            else Promise.resolve(ready).then(restore)
+          }
         } else {
           renderFilesView({ scrollToSelected })
         }
@@ -3286,22 +3496,23 @@
         if (expand) {
           userExpandedFiles.add(path)
           userCollapsedFiles.delete(path)
-          setCardCollapsed(path, false)
+          setCardCollapsed(path, false, { instant: true })
         }
         syncUrl({ push })
         updateActiveFileChrome()
         revealSidebarFile(path)
         const card = cardByPath.get(path)
         if (card) {
-          if (!card.classList.contains('is-collapsed')) loadFileCard(path)
           if (scroll && !jumpTarget) {
-            scrollSpyLockUntil = Date.now() + 600
-            card.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            activeJumpPin = { file: path, until: Date.now() + 1200 }
+            scrollSpyLockUntil = Math.max(scrollSpyLockUntil, Date.now() + 1200)
+            card.scrollIntoView({ behavior: 'instant', block: 'start' })
           }
+          if (!card.classList.contains('is-collapsed')) loadFileCard(path)
         }
       }
 
-      async function setFilesRead(paths, next) {
+      async function setFilesRead(paths, next, { instantCollapse = false } = {}) {
         if (selectedCommit || !paths.length) return false
         const filesPayload = {}
         const expectedFiles = {}
@@ -3332,12 +3543,13 @@
             }
             updateOutlineReadVisuals()
           } else {
+            scrollSpyLockUntil = Math.max(scrollSpyLockUntil, Date.now() + 900)
             for (const p of Object.keys(filesPayload)) {
               syncCardHeaderState(p)
               if (next) {
                 userExpandedFiles.delete(p)
                 userCollapsedFiles.delete(p)
-                setCardCollapsed(p, true, { preserveTop: true })
+                setCardCollapsed(p, true, { preserveTop: !instantCollapse, instant: instantCollapse })
               } else {
                 userCollapsedFiles.delete(p)
                 userExpandedFiles.add(p)
@@ -3355,6 +3567,8 @@
                 syncUrl({ push: false })
               }
             }
+            updateActiveFileChrome()
+            revealSidebarFile(selectedFile)
             updateSidebarBadges()
           }
           return true
@@ -3380,24 +3594,33 @@
       }
 
       async function markReadAndNext() {
-        if (selectedCommit || !selectedFile || !orderedFiles.length) return
-        const cur = selectedFile
-        if (!isFileRead(cur)) {
-          const ok = await setFilesRead([cur], true)
-          if (!ok) return
-        }
-        const idx = orderedFiles.indexOf(cur)
-        let nextUnread = ''
-        for (let i = idx + 1; i < orderedFiles.length; i++) {
-          if (!isFileRead(orderedFiles[i])) { nextUnread = orderedFiles[i]; break }
-        }
-        if (!nextUnread) {
-          for (let i = 0; i < idx; i++) {
+        if (markReadNextBusy || selectedCommit || !selectedFile || !orderedFiles.length) return
+        markReadNextBusy = true
+        try {
+          const cur = selectedFile
+          scrollSpyLockUntil = Math.max(scrollSpyLockUntil, Date.now() + 1200)
+          if (!isFileRead(cur)) {
+            const ok = await setFilesRead([cur], true, { instantCollapse: true })
+            if (!ok) return
+          } else {
+            userExpandedFiles.delete(cur)
+            setCardCollapsed(cur, true, { preserveTop: false, instant: true })
+          }
+          const idx = orderedFiles.indexOf(cur)
+          let nextUnread = ''
+          for (let i = idx + 1; i < orderedFiles.length; i++) {
             if (!isFileRead(orderedFiles[i])) { nextUnread = orderedFiles[i]; break }
           }
+          if (!nextUnread) {
+            for (let i = 0; i < idx; i++) {
+              if (!isFileRead(orderedFiles[i])) { nextUnread = orderedFiles[i]; break }
+            }
+          }
+          if (nextUnread) selectFile(nextUnread, { push: true, expand: true, scroll: true })
+          else toast('All files reviewed')
+        } finally {
+          markReadNextBusy = false
         }
-        if (nextUnread) selectFile(nextUnread, { push: true, expand: true, scroll: true })
-        else toast('All files reviewed')
       }
 
       async function toggleTopicRead(idx) {
@@ -3576,6 +3799,8 @@
       document.addEventListener(
         'pointerdown',
         (e) => {
+          activeAnchorPin = null
+          activeJumpPin = null
           ptrDown = {
             x: e.clientX,
             y: e.clientY,
@@ -3614,12 +3839,21 @@
 
       document.addEventListener('click', async (e) => {
         const t = e.target
-        if (e.detail >= 2 && !t.closest('button,a,summary,input,textarea')) {
-          dismissAccidentalComposer()
+        if (e.detail >= 2) {
+          cancelPendingItemClick()
+          if (!t.closest('button,a,summary,input,textarea')) dismissAccidentalComposer()
         }
 
         if (!t.closest('.pr-actions') && prPop) {
+          e.preventDefault()
+          e.stopPropagation()
           closePrPop()
+          return
+        }
+
+        if (t.closest('#backLink') && backUsesHistory && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+          e.preventDefault()
+          history.go(-(pageHistoryPos + 1))
           return
         }
         if (!t.closest('.scope-wrap') && scopeOpen) {
@@ -3982,7 +4216,13 @@
 
         const itemBtn = isCleanSingleTap(e) ? t.closest('[data-comment-item]') : null
         if (itemBtn) {
-          openOutlineItemComposer(itemBtn)
+          cancelPendingItemClick()
+          itemClickTimer = setTimeout(() => {
+            itemClickTimer = null
+            if (!itemBtn.isConnected || view !== 'outline') return
+            if (getSelection()?.toString()) return
+            openOutlineItemComposer(itemBtn)
+          }, 190)
           return
         }
 
@@ -4062,8 +4302,14 @@
             userExpandedFiles.add(c.file)
             userCollapsedFiles.delete(c.file)
             fileModes.set(c.file, 'diff')
-            jumpTarget = { file: c.file, line: c.end_line || c.line, cid: c.id }
-            scrollSpyLockUntil = Date.now() + 900
+            jumpTarget = {
+              file: c.file,
+              line: c.outdated || c.resolved ? 0 : c.end_line || c.line,
+              cid: c.id,
+              outdated: Boolean(c.outdated),
+              resolved: Boolean(c.resolved),
+            }
+            scrollSpyLockUntil = Date.now() + 1200
             view = 'files'
             prevView = 'files'
             renderView({ push: true })
@@ -4094,8 +4340,50 @@
       }
       window.addEventListener('wheel', clearPinsOnUserScroll, { passive: true })
       window.addEventListener('touchmove', clearPinsOnUserScroll, { passive: true })
+      window.addEventListener(
+        'scroll',
+        () => {
+          if (view !== 'files' || !orderedFiles.length || scrollSpyRaf) return
+          scrollSpyRaf = requestAnimationFrame(() => {
+            scrollSpyRaf = 0
+            if (view !== 'files' || !orderedFiles.length || Date.now() < scrollSpyLockUntil) return
+            const atBottom =
+              window.scrollY > 0 &&
+              window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4
+            if (atBottom) {
+              wasAtBottom = true
+              let lastVisible = ''
+              for (let i = orderedFiles.length - 1; i >= 0; i--) {
+                const f = orderedFiles[i]
+                const card = cardByPath.get(f)
+                if (card && card.isConnected && card.getBoundingClientRect().height > 0) {
+                  lastVisible = f
+                  break
+                }
+              }
+              if (lastVisible && lastVisible !== selectedFile) {
+                selectedFile = lastVisible
+                updateActiveFileChrome()
+                revealSidebarFile(lastVisible)
+                syncUrl({ push: false })
+              }
+            } else if (wasAtBottom) {
+              wasAtBottom = false
+              const active = pickActiveSpyFile()
+              if (active && active !== selectedFile) {
+                selectedFile = active
+                updateActiveFileChrome()
+                revealSidebarFile(active)
+                syncUrl({ push: false })
+              }
+            }
+          })
+        },
+        { passive: true },
+      )
 
       document.addEventListener('dblclick', () => {
+        cancelPendingItemClick()
         dismissAccidentalComposer()
       })
 
@@ -4106,7 +4394,19 @@
       }, true)
 
       document.addEventListener('keydown', (e) => {
-        if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return
+        if (e.target?.id === 'prReviewBody' && !e.isComposing && e.keyCode !== 229 && isCommentSubmitKey(e, false)) {
+          e.preventDefault()
+          e.stopPropagation()
+          $('#prReviewSubmit')?.click()
+          return
+        }
+        if (e.isComposing || e.keyCode === 229 || e.metaKey || e.ctrlKey || e.altKey) return
+        if (
+          !e.target.closest('input,textarea,select,[contenteditable]') &&
+          ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)
+        ) {
+          clearPinsOnUserScroll()
+        }
         if (e.key === 'Escape') {
           if (prPop) { closePrPop(); return }
           if (hasLiveComposer()) { closeComposer(); return }
@@ -4146,7 +4446,8 @@
         }
       })
 
-      window.addEventListener('popstate', () => {
+      window.addEventListener('popstate', (e) => {
+        if (typeof e.state?._pos === 'number') pageHistoryPos = e.state._pos
         if (!data) return
         const p = new URLSearchParams(location.search)
         const nextView = p.get('view') === 'outline' ? 'outline' : p.get('panel') === 'comments' ? 'inbox' : 'files'

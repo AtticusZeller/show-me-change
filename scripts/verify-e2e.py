@@ -686,7 +686,60 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
         f"Sidebar highlight incorrect after file #9 jump: {jump_check}"
     )
 
+    # Cold sidebar jump to 9th file (f09) in 10-file PR -> precise landing (0 <= cardTop <= 180) & highlight stays locked
+    cold_jump_ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+    cj_page = cold_jump_ctx.new_page()
+    cj_page.set_default_timeout(8000)
+    attach_monitors(cj_page, errors)
+    cj_page.goto(f"{url}/r/demo/webapp/pr/101/?view=files")
+    expect(card_loc(cj_page, "src/f01_auth.py").locator(".diff-body .dline").first).to_be_visible()
+    cj_page.locator('#sidebar .tree-file[data-open-file="src/f09_worker.py"]').click()
+    expect(card_loc(cj_page, "src/f09_worker.py").locator(".diff-body .dline").first).to_be_visible()
+    expect(card_loc(cj_page, "src/f08_queue.py").locator(".diff-body .dline").first).to_be_visible()
+    cj_page.wait_for_timeout(1250)
+    sidebar_jump = cj_page.evaluate(
+        """() => {
+          const card = document.querySelector('#fileStream .file-card[data-file="src/f09_worker.py"]')
+          const active = document.querySelector('#sidebar .tree-file[aria-current="true"]')
+          return {
+            cardTop: card ? card.getBoundingClientRect().top : -9999,
+            activeFile: active ? active.dataset.openFile : '',
+          }
+        }"""
+    )
+    assert 0 <= sidebar_jump["cardTop"] <= 180, f"Sidebar jump to f09 drifted: {sidebar_jump}"
+    assert sidebar_jump["activeFile"] == "src/f09_worker.py", f"Sidebar highlight bounced: {sidebar_jump}"
+
+    # Overview file chip jump to 9th file (f09) -> precise landing (0 <= cardTop <= 180) & highlight stays locked
+    cj_page.locator('#viewSwitch button[data-view="outline"]').click()
+    expect(cj_page.locator('.file-chip[data-jump-file="src/f09_worker.py"]')).to_be_visible()
+    cj_page.locator('.file-chip[data-jump-file="src/f09_worker.py"]').click()
+    expect(card_loc(cj_page, "src/f09_worker.py").locator(".diff-body .dline").first).to_be_visible()
+    cj_page.wait_for_timeout(1250)
+    chip_jump = cj_page.evaluate(
+        """() => {
+          const card = document.querySelector('#fileStream .file-card[data-file="src/f09_worker.py"]')
+          const active = document.querySelector('#sidebar .tree-file[aria-current="true"]')
+          return {
+            cardTop: card ? card.getBoundingClientRect().top : -9999,
+            activeFile: active ? active.dataset.openFile : '',
+          }
+        }"""
+    )
+    assert 0 <= chip_jump["cardTop"] <= 180, f"Overview chip jump to f09 drifted: {chip_jump}"
+    assert chip_jump["activeFile"] == "src/f09_worker.py", f"Overview chip jump highlight bounced: {chip_jump}"
+
+    # Scroll to bottom -> scroll-spy selects last file (src/f10_guide.md)
+    cj_page.evaluate("() => window.scrollTo(0, document.documentElement.scrollHeight)")
+    cj_page.wait_for_timeout(150)
+    expect(cj_page.locator('#sidebar .tree-file[aria-current="true"]')).to_have_attribute(
+        "data-open-file", "src/f10_guide.md"
+    )
+    cj_page.close()
+    cold_jump_ctx.close()
+
     cold_page.locator("#inboxBtn").click()
+    assert cold_page.evaluate("() => window.scrollY") == 0, "Expected scrollY === 0 when switching to Comments"
     for remaining in (4, 3, 2, 1):
         expect(cold_page.locator(".inbox-card")).to_have_count(remaining)
         cold_page.locator(".inbox-card [data-resolve]").first.click()
@@ -738,6 +791,15 @@ def run_scenario_2_pr_actions_hub_sync(browser, url, gh_log: Path, errors: dict)
     page.locator('#list .row[href="/r/demo/webapp/pr/102/"]').click()
     expect(page.locator("#prActions")).to_be_visible()
     expect(page.locator("#heroStatePill")).to_have_text("Open")
+
+    page.locator("#prReviewBtn").click()
+    expect(page.locator("#prReviewPop")).to_be_visible()
+    # Outside click on #backLink while popover is open must close popover without navigating away
+    pr_102_url = page.url
+    page.locator("#backLink").click()
+    expect(page.locator("#prReviewPop")).to_have_count(0)
+    page.wait_for_timeout(150)
+    assert page.url == pr_102_url, f"Outside click leaked through to #backLink navigation: {page.url}"
 
     page.locator("#prReviewBtn").click()
     expect(page.locator("#prReviewPop")).to_be_visible()
@@ -824,8 +886,13 @@ def run_scenario_3_archived_readonly(browser, url, out: Path, errors: dict) -> d
 
     arch_row.click()
     expect(page.locator("#prActions")).to_be_visible()
-    expect(page.locator("#prArchivedBadge")).to_have_text("Archived")
+    expect(page.locator("#prArchivedBadge")).to_have_count(0)
+    expect(page.locator("#heroArchivedPill")).to_be_visible()
     expect(page.locator("#heroArchivedPill")).to_have_text("Archived")
+    archived_pills = page.evaluate(
+        "() => [...document.querySelectorAll('.pr-state-pill.archived')].filter(el => el.getBoundingClientRect().width > 0).length"
+    )
+    assert archived_pills == 1, f"Expected exactly 1 Archived badge on archived PR page, got {archived_pills}"
     expect(page.locator("#prReviewBtn")).to_have_count(0)
     expect(page.locator("#prMergeTrigger")).to_have_count(0)
     expect(page.locator("#prMergeMenuBtn")).to_have_count(0)

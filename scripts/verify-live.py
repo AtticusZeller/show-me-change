@@ -426,11 +426,16 @@ def select_candidate_prs(base_url: str, max_prs: int) -> tuple[list[dict], dict]
 def assert_archived_controls(page, errors: list[str], label: str) -> dict:
     hero_pill = page.locator("#heroArchivedPill")
     pr_pill = page.locator("#prArchivedBadge")
-    has_pill = (hero_pill.count() > 0 and hero_pill.first.is_visible()) or (
-        pr_pill.count() > 0 and pr_pill.first.is_visible()
-    )
+    if pr_pill.count() > 0:
+        errors.append(f"{label}: duplicate #prArchivedBadge should not be rendered")
+    has_pill = hero_pill.count() > 0 and hero_pill.first.is_visible()
     if not has_pill:
         return {"is_archived": False, "write_buttons_found": []}
+    visible_archived = page.evaluate(
+        "() => [...document.querySelectorAll('.pr-state-pill.archived')].filter(el => el.getBoundingClientRect().width > 0).length"
+    )
+    if visible_archived != 1:
+        errors.append(f"{label}: expected exactly 1 visible Archived badge, got {visible_archived}")
     found_writes = [sel for sel in ARCHIVED_WRITE_SELECTORS if page.locator(sel).count() > 0]
     if found_writes:
         errors.append(f"{label}: archived PR exposes write buttons: {found_writes}")
