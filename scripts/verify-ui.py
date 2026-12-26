@@ -169,12 +169,14 @@ def scoped_progress(page, url, cli, git, root, folder):
         toggle(mark)
         expect(mark).to_have_attribute("aria-pressed", "true")
         page.locator("#reset").click()
+        page.locator("#more > summary").click()
         page.locator("#unread").click()
         expect(topic).to_be_visible()
         expect(mark).to_have_attribute("aria-pressed", "mixed")
         page.screenshot(path=folder / f"unread-{first[:7]}.png")
         reviewed = cli("status")["reviewed"]
         assert item["id"] not in reviewed["items"] and path not in reviewed["files"]
+        page.locator("#more > summary").click()
         page.locator("#unread").click()
         open_file()
         toggle(file_button)
@@ -206,6 +208,7 @@ def scoped_progress(page, url, cli, git, root, folder):
     git("branch", "-f", "main", base)
     page.reload()
     expect(page.locator("#revision")).to_contain_text(base[:7])
+    page.locator("#more > summary").click()
     page.locator("#unread").click()
     expect(topic).to_be_visible()
     assert path not in cli("status")["reviewed"]["files"]
@@ -229,6 +232,8 @@ def review_by_file(page, url, cli, folder):
     expect(page.locator("#meta .counts")).to_have_text("+123")
     expect(page.get_by_role("checkbox", name="第 1 条已读")).to_have_count(0)
     page.get_by_role("link", name="按文件").click()
+    expect(page.get_by_role("searchbox")).to_have_count(0)
+    expect(page.locator("#toolbar")).to_be_hidden()
     reader = page.locator(".tree-reader [role=region]")
     tree = page.locator(".tree-node")
     example = tree.filter(has_text="example.txt")
@@ -501,7 +506,10 @@ def revisions(browser, phone, url, cli, git, root, folder, traffic):
     desktop.screenshot(path=folder / "revised.png")
     desktop.locator("#more > summary").click()
     desktop.get_by_role("link", name="源码对照").click()
-    desktop.get_by_role("searchbox", name="搜索").fill("example.txt")
+    expect(desktop.get_by_role("searchbox")).to_have_count(0)
+    files = desktop.get_by_label("选择提交与文件")
+    option = files.locator("option").filter(has_text="example.txt")
+    files.select_option(value=option.get_attribute("value"))
     expect(desktop.get_by_label("源码差异")).to_contain_text("示例内容")
     desktop.get_by_role("button", name="收起源码").click()
     desktop.get_by_role("button", name="源码 · 2").click()
@@ -511,7 +519,6 @@ def revisions(browser, phone, url, cli, git, root, folder, traffic):
     desktop.keyboard.press("Control+Enter")
     expect(desktop.locator("#compose")).to_be_hidden()
     assert cli()[-1]["source_line"] == 2 and cli()[-1]["quote"] == "+第二行"
-    desktop.get_by_role("button", name="重置筛选").click()
     desktop.locator("#more > summary").click()
     desktop.get_by_role("link", name="提交时间线").click()
     text = desktop.locator(f"#c{first} .entry .text").first

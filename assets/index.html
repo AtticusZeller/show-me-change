@@ -55,7 +55,6 @@
       }
       button,
       select,
-      input[type='search'],
       textarea {
         background: transparent;
         border: 1px solid transparent;
@@ -130,8 +129,7 @@
         color: var(--sub);
       }
       code,
-      .num,
-      kbd {
+      .num {
         font: 12px/1.5 var(--mono);
         font-variant-numeric: tabular-nums;
       }
@@ -338,33 +336,6 @@
       }
       summary::-webkit-details-marker {
         display: none;
-      }
-      .search {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        padding: 0 9px;
-        background: var(--wash);
-        border-radius: 6px;
-        color: var(--faint);
-        margin-inline: 6px;
-        width: clamp(175px, 21vw, 275px);
-      }
-      .search:focus-within {
-        box-shadow: 0 0 0 1px var(--accent);
-        background: var(--paper);
-      }
-      #q {
-        width: 100%;
-        font-size: 13px;
-        line-height: 20px;
-        outline: none;
-        padding: 5px 0;
-        color: var(--ink);
-        border: none;
-      }
-      #q::placeholder {
-        color: var(--faint);
       }
       #more {
         position: relative;
@@ -1372,19 +1343,11 @@
           padding: 6px 0;
           gap: 3px;
         }
-        .search {
-          flex: 1;
-          min-width: 140px;
-        }
         .picker summary {
           font-size: 12px;
         }
-        #q,
         textarea {
           font-size: 16px;
-        }
-        #q::placeholder {
-          font-size: 12px;
         }
         .layout,
         .split {
@@ -1478,14 +1441,6 @@
         .timeline .card:before {
           left: -18px;
         }
-      }
-      .search kbd {
-        color: var(--sub);
-        font-size: 11px;
-      }
-      .search:has(input:not(:placeholder-shown)) kbd,
-      .search:focus-within kbd {
-        visibility: hidden;
       }
       #panel[data-layout='inbox'] main {
         width: min(900px, 100%);
@@ -1888,9 +1843,6 @@
       .views a {
         min-height: 38px;
       }
-      #toolbar .search {
-        max-width: 200px;
-      }
       @media (max-width: 780px) {
         :root {
           --gutter: 12px;
@@ -1912,8 +1864,7 @@
         }
         .brand .home-link b,
         .brand #inbox span,
-        .hero .meta code,
-        .search kbd {
+        .hero .meta code {
           display: none;
         }
         .brand .views {
@@ -1971,12 +1922,6 @@
         #toolbar {
           padding: 3px 0;
           gap: 2px;
-        }
-        #toolbar .search {
-          min-width: 70px;
-          flex: 1;
-          max-width: none;
-          padding-inline: 6px;
         }
         #toolbar button,
         #toolbar summary {
@@ -3309,12 +3254,6 @@
         #panel.filtering #foldAll {
           display: none;
         }
-        #toolbar .search {
-          min-width: 56px;
-        }
-        #toolbar .search:focus-within {
-          min-width: 56px;
-        }
         #panel.filtering #selection {
           max-width: 88px;
           overflow: hidden;
@@ -3350,9 +3289,6 @@
         .tree-reader .patch-tools select {
           flex-basis: 100%;
         }
-      }
-      #toolbar .search {
-        margin-left: 0;
       }
       .file-modes button[aria-pressed='true'] {
         font-weight: 500;
@@ -3418,9 +3354,6 @@
         #panel.reading .hero {
           display: none;
         }
-        #toolbar .search {
-          margin-right: 0;
-        }
         #toolbar #scopeChip {
           white-space: nowrap;
         }
@@ -3481,14 +3414,15 @@
         }
         .file-view .tree-reader.stacked {
           overflow: auto;
-          max-height: calc(100dvh - 146px);
+          max-height: calc(100dvh - 146px + var(--extra-space, 0px));
         }
         .brand #reviewKey {
           font-size: 11px;
         }
         .file-view .tree-reader .patch .reader-body {
           max-height: calc(
-            100dvh - 222px - var(--related-height, 0px) - env(safe-area-inset-bottom) - env(safe-area-inset-top)
+            100dvh - 222px + var(--extra-space, 0px) - var(--related-height, 0px) -
+              env(safe-area-inset-bottom) - env(safe-area-inset-top)
           );
         }
       }
@@ -3537,9 +3471,6 @@
         -webkit-tap-highlight-color: transparent;
       }
       @media (pointer: coarse) {
-        kbd {
-          display: none;
-        }
         .patch-tools .file-modes button,
         .tree-reader .patch-tools .file-state {
           min-height: 40px;
@@ -3553,9 +3484,26 @@
           display: none;
         }
       }
-      @media (pointer: coarse) {
-        #toolbar .search kbd {
-          display: none;
+      #toolbar:not(:has(button:not([hidden]), #sync:not(:empty))) {
+        display: none;
+      }
+      #panel.reading:not(.filtering) {
+        --extra-space: 44px;
+      }
+      @media (min-width: 781px) {
+        #panel.reading:not(.filtering) .file-view > :is(div:first-child, article) {
+          max-height: calc(100dvh - 160px);
+        }
+        #panel.reading:not(.filtering) .tree-reader:not(.stacked) .patch .reader-body {
+          max-height: calc(100dvh - 222px);
+        }
+      }
+      @media (min-width: 781px) and (max-height: 500px) {
+        #panel.reading:not(.filtering) .file-view > :is(div:first-child, article) {
+          max-height: calc(100dvh - 70px);
+        }
+        #panel.reading:not(.filtering) .tree-reader:not(.stacked) .patch .reader-body {
+          max-height: calc(100dvh - 126px);
         }
       }
     </style>
@@ -3596,6 +3544,7 @@
             <a href="?view=history" aria-label="提交时间线" data-view="history">提交记录</a>
             <a href="?view=split" aria-label="源码对照" data-view="split">源码对照</a>
             <button id="treeWrap" data-action="wrap">自动换行</button>
+            <button id="unread">未读</button>
             <button id="annotated">有批注</button>
             <button id="refresh">刷新</button>
             <small id="revision"></small>
@@ -3619,15 +3568,6 @@
           </div>
         </div>
         <div id="toolbar" class="row">
-          <label class="search"
-            ><svg viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="10" cy="10" r="6.8" />
-              <path d="m15 15 6 6" /></svg
-            ><input type="search" id="q" placeholder="搜索" aria-label="搜索" aria-keyshortcuts="/" /><kbd
-              >/</kbd
-            ></label
-          >
-          <button id="unread">未读</button>
           <button id="scopeChip" data-action="edit-scope" hidden></button>
           <button id="reset" aria-label="重置筛选" class="quiet">重置</button>
           <button class="quiet push" id="foldAll">展开细节</button><span class="live muted" id="sync"></span>
@@ -3707,7 +3647,6 @@
         saving = new Set(),
         patches = new Map(),
         lastFile = new Map(),
-        manualFiles = new Set(),
         positions = new Map(),
         threads = new Set(),
         composing = new Set(),
@@ -4043,7 +3982,7 @@
         url.searchParams.delete('commit')
         selected.forEach((sha) => url.searchParams.append('commit', sha))
         const topics = [...expandedTopics]
-        history.replaceState({ ...history.state, topics, query: $('#q').value, head: data.head }, '', url)
+        history.replaceState({ ...history.state, topics, head: data.head }, '', url)
       }
       function beginNavigation() {
         history.pushState(history.state, '', location.href)
@@ -4067,7 +4006,6 @@
         for (const sha of p.getAll('commit')) selected.add(sha)
         expandedTopics.clear()
         for (const title of history.state?.topics || []) expandedTopics.add(title)
-        $('#q').value = history.state?.query || ''
         refreshFilter()
         window.scrollTo(0, 0)
       })
@@ -4138,7 +4076,7 @@
         const hasTopics = data.items.some(inReview)
         $('[data-view=outline]').hidden = $('[data-view=split]').hidden = !hasTopics
         $('#panel').classList.toggle('reading', !showNotes && view === 'split' && treeMode)
-        $('#panel').classList.toggle('filtering', !!($('#q').value || selected.size || annotated || unread))
+        $('#panel').classList.toggle('filtering', !!(selected.size || annotated || unread))
         $('#foldAll').hidden = view !== 'outline' || showNotes || !$('.intent')
         $('#foldAll').textContent = $('.intent .fold[aria-expanded=false]') ? '展开细节' : '收起细节'
         $('#unread').hidden = showNotes
@@ -4148,7 +4086,7 @@
         $('#inbox').innerHTML =
           bubble + '<span>批注</span>' + (openNotes ? `<strong>${openNotes}</strong>` : '')
         $('#inbox').setAttribute('aria-label', openNotes ? `批注收件箱 · ${openNotes} 条待处理` : '批注收件箱')
-        $('#reset').hidden = !($('#q').value || selected.size || unread || annotated)
+        $('#reset').hidden = !(selected.size || unread || annotated)
         document
           .querySelectorAll('[data-view]')
           .forEach((a) =>
@@ -4158,24 +4096,6 @@
             ),
           )
       }
-      const commentFields = (c) => [
-        c.body,
-        c.commit,
-        c.file || '',
-        c.quote || '',
-        ...c.replies.map((r) => r.body),
-      ]
-      function fields(item) {
-        return [
-          item.group,
-          item.section,
-          item.text,
-          ...item.files,
-          ...commitsOf(item).flatMap((sha) => [sha, bySha.get(sha).subject]),
-          ...commentsFor(item.id).flatMap(commentFields),
-        ]
-      }
-      const matches = (q, fields) => !q || fields.some((s) => s.toLowerCase().includes(q))
       function filePairs(shas, files) {
         return shas.flatMap((sha) =>
           bySha
@@ -4190,9 +4110,7 @@
       } catch {}
       function diffBox(key, pairs, { net = false, stacked = false, first = true } = {}) {
         if (!pairs.length || !patches.has(key) || patches.get(key) === false) return ''
-        const search = $('#q').value.trim().toLowerCase()
-        const matched = search && pairs.find(([, path]) => path.toLowerCase().includes(search))
-        const pair = (matched && !manualFiles.has(key) ? matched : patches.get(key)) || lastFile.get(key)
+        const pair = patches.get(key) || lastFile.get(key)
         const index = Math.max(
           0,
           pairs.findIndex(([sha, f]) => sha === pair?.[0] && f === pair?.[1]),
@@ -4833,20 +4751,6 @@
       }
       document.addEventListener('keydown', (event) => {
         if (
-          event.key === '/' &&
-          !event.repeat &&
-          !event.ctrlKey &&
-          !event.metaKey &&
-          !event.altKey &&
-          !event.isComposing &&
-          !event.target.closest('input,textarea,select,[contenteditable]') &&
-          data
-        ) {
-          event.preventDefault()
-          $('#q').focus()
-          return
-        }
-        if (
           event.key === 'Escape' &&
           !event.isComposing &&
           !event.target.closest('input,textarea,select,[contenteditable]') &&
@@ -4861,13 +4765,6 @@
           return
         }
         if (event.key === 'Escape' && !event.isComposing) {
-          if (event.target === $('#q')) {
-            event.preventDefault()
-            $('#q').value = ''
-            $('#q').oninput()
-            $('#q').blur()
-            return
-          }
           if ($('#more').open) {
             closeMenu()
             $('#more>summary').focus()
@@ -5113,7 +5010,6 @@
         return data.comments.filter((c) => !c.resolved && matchesPatch(c, path)).length
       }
       function treeView(items) {
-        const q = $('#q').value.trim().toLowerCase()
         const commits = data.commits.filter((c) => active(c.sha)).reverse()
         const paths = selected.size ? unique(commits.flatMap((c) => c.files)) : Object.keys(data.stats)
         if (
@@ -5129,20 +5025,15 @@
             bySha.has(note.commit) &&
             active(note.commit) &&
             !paths.includes(note.file) &&
-            (annotated || q)
+            annotated
           )
             paths.push(note.file)
-        const matchesPath = !!q && paths.some((f) => f.toLowerCase().includes(q))
         const candidates = paths.filter((path) => {
-          const linked = items.some((i) => i.files.includes(path))
-          const noted = data.comments.some((c) => matchesPatch(c, path))
           if (unread && marked('files', path)) return false
-          if (annotated && !linked && !noted) return false
-          if (!q) return true
-          if (matchesPath) return path.toLowerCase().includes(q)
           return (
-            linked ||
-            data.comments.some((c) => c.file === path && active(c.commit) && matches(q, commentFields(c)))
+            !annotated ||
+            items.some((i) => i.files.includes(path)) ||
+            data.comments.some((c) => matchesPatch(c, path))
           )
         })
         if (!candidates.length) return { rail: '', html: '<div class="empty">没有匹配的文件</div>' }
@@ -5157,7 +5048,7 @@
         }
         function node(n) {
           if (n.type === 'file') return leaf(n.path, n.name)
-          return `<details data-folder="${esc(n.path)}" ${q || !closedFolders.has(n.path) ? 'open' : ''}><summary>${esc(n.name)}</summary><div>${n.children.map(node).join('')}</div></details>`
+          return `<details data-folder="${esc(n.path)}" ${!closedFolders.has(n.path) ? 'open' : ''}><summary>${esc(n.name)}</summary><div>${n.children.map(node).join('')}</div></details>`
         }
         const indexes = new Set(order)
         const loosePaths = candidates.filter((f, i) => !indexes.has(i))
@@ -5268,10 +5159,8 @@
         }
         return { where: '未发送草稿', body: draft.body }
       }
-      function inbox(q) {
-        const scoped = data.comments
-          .filter((c) => active(c.commit) && (!onlyOpen || !c.resolved))
-          .filter((c) => matches(q, [...commentFields(c), data.items.find((i) => i.id === c.item)?.text || '']))
+      function inbox() {
+        const scoped = data.comments.filter((c) => active(c.commit) && (!onlyOpen || !c.resolved))
         const followupCount = scoped.filter(isAgentFollowup).length
         if (!followupCount) onlyFollowup = false
         const comments = (onlyFollowup ? scoped.filter(isAgentFollowup) : scoped).slice().reverse()
@@ -5303,19 +5192,10 @@
         )
       }
       function draw() {
-        clearTimeout(searchTimer)
         if (!data) return
-        const q = $('#q').value.trim().toLowerCase()
         const items = data.items.filter(
           (item) =>
-            commitsOf(item).length &&
-            (!unread || !isRead(item)) &&
-            (!annotated || commentsFor(item.id).length) &&
-            (/^#?\d+$/.test(q) &&
-            Number(q.replace('#', '')) > 0 &&
-            Number(q.replace('#', '')) <= data.items.length
-              ? itemIndex(item) === Number(q.replace('#', ''))
-              : matches(q, fields(item))),
+            commitsOf(item).length && (!unread || !isRead(item)) && (!annotated || commentsFor(item.id).length),
         )
         const commits = data.commits.filter((c) => active(c.sha))
         const covered = new Set(data.items.flatMap((i) => i.commits))
@@ -5324,7 +5204,7 @@
         let rail = '',
           html = ''
         if (showNotes) {
-          html = inbox(q)
+          html = inbox()
         } else {
           if (view === 'outline') ({ rail, html } = outline(items))
           if (view === 'split') ({ rail, html } = split(items))
@@ -5333,10 +5213,7 @@
             anchors = ''
           for (const c of timeline || (annotated && view === 'outline') ? [...commits].reverse() : []) {
             const commitNotes = commentsFor('', c.sha)
-            const annotatedCommit =
-              commitNotes.length &&
-              (annotated || q) &&
-              matches(q, [c.subject, c.sha, ...commitNotes.flatMap(commentFields)])
+            const annotatedCommit = annotated && commitNotes.length
             if (!timeline && !annotatedCommit) continue
             const linked = !timeline
               ? []
@@ -5346,14 +5223,7 @@
                     (!unread || !readIn(i, [c.sha])) &&
                     (!annotated || commentsFor(i.id, c.sha).length),
                 )
-            if (
-              !linked.length &&
-              !annotatedCommit &&
-              ((annotated && !commitNotes.length) ||
-                !matches(q, [c.subject, c.sha, ...c.files, ...commitNotes.flatMap(commentFields)]) ||
-                (unread && covered.has(c.sha)))
-            )
-              continue
+            if (!linked.length && !annotatedCommit && (annotated || (unread && covered.has(c.sha)))) continue
             cards += commitCard(c, linked)
             anchors += `<a href="#c${c.sha}"><span class="num">${short(c.sha)}</span><span>${esc(c.subject)}</span></a>`
           }
@@ -5442,7 +5312,12 @@
           a.classList.remove('current')
           if (
             !current ||
-            $(a.hash).getBoundingClientRect().top < $('#toolbar').getBoundingClientRect().bottom + 26
+            $(a.hash).getBoundingClientRect().top <
+              Math.max(
+                $('header').getBoundingClientRect().bottom,
+                $('#toolbar').getBoundingClientRect().bottom,
+              ) +
+                26
           )
             current = a
         }
@@ -5483,7 +5358,6 @@
             pinned = commit !== data.versions.files[path] ? commit : null
             treeMode = fullFile = true
             preferSource = treeOpen = unread = annotated = showNotes = false
-            $('#q').value = ''
             refreshFilter()
             window.scrollTo(0, 0)
             return
@@ -5628,7 +5502,6 @@
             else patches.set(key, null)
             break
           case 'file':
-            manualFiles.add(key)
             patches.set(key, JSON.parse(button.dataset.pair))
             filesOpen.delete(key)
             break
@@ -5683,7 +5556,6 @@
             selected.clear()
             if (src?.reply) {
               onlyOpen = onlyFollowup = false
-              $('#q').value = ''
               refreshFilter()
               const target = $(`[data-key="note-${src.reply}"] .thread-actions`)
               if (target) openEditor({ ...src }, target, key)
@@ -5706,7 +5578,6 @@
               destination = { ...src, draft: key }
               selectedPath = src.file
               showNotes = unread = annotated = false
-              $('#q').value = ''
               closedFolders.clear()
               refreshFilter()
               return
@@ -5717,7 +5588,6 @@
               const n = itemIndex(item)
               view = 'outline'
               showNotes = unread = annotated = false
-              $('#q').value = ''
               expandedTopics.add(item.group)
               refreshFilter()
               const target = $(`[data-key="i${n}-"] .bodyline`)
@@ -5730,7 +5600,6 @@
               if (!item) return
               view = key.endsWith('-') ? 'outline' : 'history'
               showNotes = unread = annotated = false
-              $('#q').value = ''
               expandedTopics.add(item.group)
               threads.add(key)
               composing.add(key)
@@ -5743,7 +5612,6 @@
             if (/^c[0-9a-f]{40,64}$/.test(key)) {
               view = 'history'
               showNotes = unread = annotated = false
-              $('#q').value = ''
               threads.add(key)
               composing.add(key)
               refreshFilter()
@@ -5810,7 +5678,6 @@
               treeOpen = false
               selectedPath = comment.file
               showNotes = unread = annotated = false
-              $('#q').value = ''
               closedFolders.clear()
               destination = comment
               refreshFilter()
@@ -5823,7 +5690,6 @@
               const targetKey = `i${n}-`
               view = 'outline'
               showNotes = unread = annotated = false
-              $('#q').value = ''
               expandedTopics.add(item.group)
               threads.add(targetKey)
               refreshFilter()
@@ -5837,7 +5703,6 @@
               const targetKey = `c${comment.commit}`
               view = 'history'
               showNotes = unread = annotated = false
-              $('#q').value = ''
               threads.add(targetKey)
               refreshFilter()
               const el = $(`#c${comment.commit}`)
@@ -5891,7 +5756,8 @@
           }
           lastReadClick = { timeStamp: event.timeStamp, x: event.clientX, y: event.clientY }
         }
-        if (!event.target.closest('#more') || event.target.closest('#more a,#refresh,#annotated')) closeMenu()
+        if (!event.target.closest('#more') || event.target.closest('#more a,#refresh,#annotated,#unread'))
+          closeMenu()
         const a = event.target.closest('[data-view]')
         if (a && !event.ctrlKey && !event.metaKey) {
           event.preventDefault()
@@ -5952,7 +5818,6 @@
         }
         if (t.dataset.pairs) {
           const key = t.closest('[data-key]').dataset.key
-          manualFiles.add(key)
           patches.set(key, JSON.parse(t.dataset.pairs)[Number(t.value)])
           redrawAt(t)
         }
@@ -6064,12 +5929,7 @@
       $('#reset').onclick = () => {
         unread = annotated = false
         selected.clear()
-        $('#q').value = ''
-        if (beforeSearch) {
-          expandedTopics.clear()
-          beforeSearch.forEach((title) => expandedTopics.add(title))
-        }
-        beforeSearch = pinned = null
+        pinned = null
         treeOpen = false
         refreshFilter()
       }
@@ -6078,24 +5938,6 @@
         expandedTopics.clear()
         if (expand) data.items.forEach((i) => expandedTopics.add(i.group))
         draw()
-      }
-      let searchTimer, beforeSearch
-      $('#q').oninput = () => {
-        clearTimeout(searchTimer)
-        manualFiles.clear()
-        if ($('#q').value.trim()) {
-          beforeSearch ??= [...expandedTopics]
-          data.items.forEach((i) => expandedTopics.add(i.group))
-        } else if (beforeSearch) {
-          expandedTopics.clear()
-          beforeSearch.forEach((title) => expandedTopics.add(title))
-          beforeSearch = null
-        }
-        if (view === 'split' && treeMode && matchMedia('(max-width:780px)').matches)
-          treeOpen = !!$('#q').value.trim()
-        if (view === 'split' && $('#q').value && $('.reader-body')?.childElementCount > 1000)
-          searchTimer = setTimeout(draw, 100)
-        else draw()
       }
       $('#refresh').onclick = () => load(true)
       window.addEventListener('scroll', highlight, { passive: true })
@@ -6200,7 +6042,6 @@
                 notify('无法恢复本次会话的批注草稿。')
               }
             }
-            if (!data && history.state?.head === result.head) $('#q').value = history.state.query || ''
             if (!data)
               result.items.forEach((i, n) => {
                 if (
