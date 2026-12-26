@@ -641,15 +641,9 @@ pr_file = Path("pr.json")
 pr = json.loads(pr_file.read_text())
 if args[:2] == ["pr", "view"]:
     print(json.dumps(pr))
-elif args[:2] == ["pr", "review"]:
-    if (Path.cwd() / "fail_gh").exists():
-        sys.stderr.write("GraphQL: review forbidden\\n")
-        sys.exit(1)
-    if "--approve" in args:
-        pr["reviewDecision"] = "APPROVED"
-    elif "--request-changes" in args:
-        pr["reviewDecision"] = "CHANGES_REQUESTED"
-    pr_file.write_text(json.dumps(pr))
+elif (Path.cwd() / "fail_gh").exists():
+    sys.stderr.write("GraphQL: action forbidden\\n")
+    sys.exit(1)
 elif args[:2] == ["pr", "merge"]:
     pr["state"] = "MERGED"
     pr_file.write_text(json.dumps(pr))
@@ -708,18 +702,20 @@ else:
                 pass
             gh_log.write_text("")
 
-            st = review.pr_action(rev, "review", {"action": "approve", "body": ""})
-            assert st["pr_meta"]["reviewDecision"] == "APPROVED"
-            calls = [json.loads(line) for line in gh_log.read_text().splitlines()]
-            assert calls[0] == ["pr", "review", "77", "-R", "demo/alpha", "--approve"]
-            assert calls[1][:4] == ["pr", "view", "77", "-R"]
+            assert not hasattr(review, "PR_REVIEW_FLAGS")
+            try:
+                review.pr_action(rev, "review", {"action": "approve", "body": ""})
+                raise AssertionError("expected ValueError for removed review action")
+            except ValueError as exc:
+                assert "不支持的 PR 操作" in str(exc)
+            assert gh_log.read_text() == ""
 
             (repo / "fail_gh").write_text("1")
             try:
-                review.pr_action(rev, "review", {"action": "approve"})
+                review.pr_action(rev, "close", {})
                 raise AssertionError("expected UpstreamError")
             except review.UpstreamError as exc:
-                assert "GraphQL: review forbidden" in str(exc)
+                assert "GraphQL: action forbidden" in str(exc)
             (repo / "fail_gh").unlink()
 
             gh_log.write_text("")
@@ -817,12 +813,19 @@ print(Path({str(resp_file)!r}).read_text())
             git(repo, "config", "user.name", "Test")
             git(repo, "config", "user.email", "t@example.invalid")
             git(repo, "commit", "--allow-empty", "-qm", "base")
+            assert "changedFiles" in hub.Hub._SLIM_KEYS
             h = hub.Hub({"demo/old": repo}, root / "cache", 180)
+            h.pages["demo/old"] = {"prs": [dict(prs[0], changedFiles=29)], "updated": 1}
+            slim_open = h.snapshot("open", slim=True)["repositories"][0]["prs"]
+            assert len(slim_open) == 1 and slim_open[0]["changedFiles"] == 29, slim_open
+            assert "headRefOid" not in slim_open[0] and "url" not in slim_open[0], slim_open[0]
+
             h.pages["demo/old"] = {"prs": prs2, "updated": 1}
             assert h.snapshot("open", slim=True)["repositories"][0]["prs"] == []
             assert h.snapshot("open", slim=True)["repositories"][0]["historyCount"] == 2
             slim_hist = h.snapshot("history", slim=True)["repositories"][0]["prs"]
             assert [p["repoArchived"] for p in slim_hist] == [True, True]
+            assert [p["changedFiles"] for p in slim_hist] == [1, 1]
         finally:
             os.environ["PATH"] = old_path
 
@@ -849,7 +852,7 @@ elif args[:2] == ["repo", "view"]:
         print(rv.read_text())
     else:
         sys.exit(1)
-elif args[:2] in (["pr", "review"], ["pr", "merge"], ["pr", "close"], ["pr", "reopen"]):
+elif args[:2] in (["pr", "merge"], ["pr", "close"], ["pr", "reopen"]):
     ef = Path({str(action_err_file)!r})
     if ef.exists():
         sys.stderr.write(ef.read_text())
@@ -912,7 +915,6 @@ else:
                 try:
                     gh_log.write_text("")
                     for endpoint, body in (
-                        ("/api/pr/review", {"action": "approve", "body": ""}),
                         ("/api/pr/merge", {"method": "squash", "delete_branch": False}),
                         ("/api/pr/close", {}),
                         ("/api/pr/reopen", {}),
@@ -2113,6 +2115,180 @@ else:
                         assert isinstance(c["date"], str) and c["date"]
                         parsed_dt = datetime.fromisoformat(c["date"])
                         assert parsed_dt.tzinfo is not None, c["date"]
+                finally:
+                    srv.shutdown()
+                    t.join(timeout=5)
+        finally:
+            os.environ["PATH"] = old_path
+
+
+def test_w9a_pr_review_404_and_range_file_content_boundaries():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        gh = root / "gh"
+        gh.write_text(
+            """#!/usr/bin/env python3
+import sys
+from pathlib import Path
+if sys.argv[1:3] == ["pr", "view"]:
+    print(Path("pr.json").read_text())
+else:
+    sys.exit(1)
+"""
+        )
+        gh.chmod(0o755)
+        old_path = os.environ["PATH"]
+        os.environ["PATH"] = f"{root}:{old_path}"
+        try:
+            repo = root / "alpha"
+            repo.mkdir()
+            git(repo, "init", "-qb", "main")
+            git(repo, "config", "user.name", "Test")
+            git(repo, "config", "user.email", "t@example.invalid")
+            git(repo, "remote", "add", "origin", "https://github.com/demo/alpha.git")
+            (repo / "only_c1.py").write_text("line1\nline2\nline3\n")
+            (repo / "deleted_c1.py").write_text("gone soon\n")
+            (repo / "untouched.py").write_text("secret untouched\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "base")
+            base = git(repo, "rev-parse", "HEAD")
+
+            git(repo, "switch", "-qc", "outside", base)
+            (repo / "only_c1.py").write_text("outside branch\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "outside commit")
+            outside_sha = git(repo, "rev-parse", "HEAD")
+
+            git(repo, "switch", "-qc", "topic", base)
+            (repo / "only_c1.py").write_text("line1\nline2 changed in c1\nline3\n")
+            (repo / "added_c1.py").write_text("brand new in c1\n")
+            (repo / "deleted_c1.py").unlink()
+            git(repo, "add", "-A")
+            git(repo, "commit", "-qm", "c1")
+            c1 = git(repo, "rev-parse", "HEAD")
+
+            (repo / "only_c2.py").write_text("c2 only\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "c2")
+            head = git(repo, "rev-parse", "HEAD")
+
+            pr_data = {
+                "number": 91,
+                "baseRefOid": base,
+                "headRefOid": head,
+                "title": "Multi-commit range context PR",
+                "url": "https://github.com/demo/alpha/pull/91",
+                "body": "",
+                "state": "OPEN",
+                "isDraft": False,
+                "author": {"login": "alice"},
+                "updatedAt": "2026-01-01T00:00:00Z",
+                "additions": 147,
+                "deletions": 124,
+                "changedFiles": 29,
+            }
+            (repo / "pr.json").write_text(json.dumps(pr_data))
+
+            h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+            h.pages["demo/alpha"] = {"prs": [dict(pr_data)], "updated": 1}
+            h.next_sync = 9999999999
+            h.refresh = lambda manual=False: None
+
+            with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
+                srv.hub = h
+                t = hub.Thread(target=srv.serve_forever, daemon=True)
+                t.start()
+                try:
+                    prefix = f"http://127.0.0.1:{srv.server_port}/r/demo/alpha/pr/91"
+
+                    # 1. /api/pr/review is completely removed -> HTTP 404
+                    req = urllib.request.Request(
+                        f"{prefix}/api/pr/review",
+                        data=json.dumps({"action": "approve", "body": ""}).encode(),
+                        headers={"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"},
+                        method="POST",
+                    )
+                    try:
+                        urllib.request.urlopen(req)
+                        raise AssertionError("expected 404 for /api/pr/review")
+                    except urllib.error.HTTPError as exc:
+                        assert exc.code == 404, exc.code
+                        exc.close()
+
+                    # 2. Range diff context expansion: file changed only in C1 can be fetched at head & base via file= and path=
+                    for param_key in ("file", "path"):
+                        q_head = urllib.parse.urlencode({"commit": head, param_key: "only_c1.py"})
+                        with urllib.request.urlopen(f"{prefix}/api/file?{q_head}") as resp:
+                            assert resp.status == 200
+                            assert json.loads(resp.read()) == {
+                                "content": "line1\nline2 changed in c1\nline3\n",
+                                "binary": False,
+                                "deleted": False,
+                            }
+
+                        q_base = urllib.parse.urlencode({"commit": base, param_key: "only_c1.py"})
+                        with urllib.request.urlopen(f"{prefix}/api/file?{q_base}") as resp:
+                            assert resp.status == 200
+                            assert json.loads(resp.read()) == {
+                                "content": "line1\nline2\nline3\n",
+                                "binary": False,
+                                "deleted": False,
+                            }
+
+                    q_add_base = urllib.parse.urlencode({"commit": base, "path": "added_c1.py"})
+                    with urllib.request.urlopen(f"{prefix}/api/file?{q_add_base}") as resp:
+                        assert json.loads(resp.read()) == {"content": None, "binary": False, "deleted": True}
+
+                    q_add_head = urllib.parse.urlencode({"commit": head, "path": "added_c1.py"})
+                    with urllib.request.urlopen(f"{prefix}/api/file?{q_add_head}") as resp:
+                        assert json.loads(resp.read()) == {
+                            "content": "brand new in c1\n",
+                            "binary": False,
+                            "deleted": False,
+                        }
+
+                    q_del_base = urllib.parse.urlencode({"commit": base, "path": "deleted_c1.py"})
+                    with urllib.request.urlopen(f"{prefix}/api/file?{q_del_base}") as resp:
+                        assert json.loads(resp.read()) == {
+                            "content": "gone soon\n",
+                            "binary": False,
+                            "deleted": False,
+                        }
+
+                    q_del_head = urllib.parse.urlencode({"commit": head, "path": "deleted_c1.py"})
+                    with urllib.request.urlopen(f"{prefix}/api/file?{q_del_head}") as resp:
+                        assert json.loads(resp.read()) == {"content": None, "binary": False, "deleted": True}
+
+                    q_c1 = urllib.parse.urlencode({"commit": c1, "file": "only_c1.py"})
+                    with urllib.request.urlopen(f"{prefix}/api/file?{q_c1}") as resp:
+                        assert json.loads(resp.read())["content"] == "line1\nline2 changed in c1\nline3\n"
+
+                    # 3. Security boundary: untouched file, traversal path, outside commit, and duplicate params -> 400
+                    for bad_url in (
+                        f"{prefix}/api/file?" + urllib.parse.urlencode({"commit": head, "file": "untouched.py"}),
+                        f"{prefix}/api/file?" + urllib.parse.urlencode({"commit": head, "path": "untouched.py"}),
+                        f"{prefix}/api/file?" + urllib.parse.urlencode({"commit": base, "file": "untouched.py"}),
+                        f"{prefix}/api/file?" + urllib.parse.urlencode({"commit": head, "path": "../pr.json"}),
+                        f"{prefix}/api/file?" + urllib.parse.urlencode({"commit": outside_sha, "path": "only_c1.py"}),
+                        f"{prefix}/api/file?"
+                        + urllib.parse.urlencode({"commit": head, "file": "only_c1.py", "path": "only_c1.py"}),
+                        f"{prefix}/api/diff?" + urllib.parse.urlencode({"commit": head, "file": "only_c1.py"}),
+                    ):
+                        try:
+                            urllib.request.urlopen(bad_url)
+                            raise AssertionError(f"expected 400 for {bad_url}")
+                        except urllib.error.HTTPError as exc:
+                            assert exc.code == 400, (bad_url, exc.code)
+                            exc.close()
+
+                    # 4. Hub /api/pulls?scope=open&slim=1 exposes changedFiles
+                    with urllib.request.urlopen(
+                        f"http://127.0.0.1:{srv.server_port}/api/pulls?scope=open&slim=1"
+                    ) as resp:
+                        pulls_data = json.loads(resp.read())
+                    pr_row = pulls_data["repositories"][0]["prs"][0]
+                    assert pr_row["changedFiles"] == 29, pr_row
+                    assert pr_row["additions"] == 147 and pr_row["deletions"] == 124
                 finally:
                     srv.shutdown()
                     t.join(timeout=5)

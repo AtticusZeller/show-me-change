@@ -219,6 +219,7 @@ class Hub:
         "updatedAt",
         "additions",
         "deletions",
+        "changedFiles",
         "author",
         "repoArchived",
     )
@@ -368,7 +369,6 @@ def cli_inbox(hub, *, base_url, awaiting=None, include_all=False):
             repo_archived = bool(
                 (page_pr.get("repoArchived") if page_pr else False)
                 or info.get("pr_archived")
-                or info.get("isArchived")
             )
             if not include_all and (repo_archived or (raw_state and raw_state != "OPEN")):
                 continue
@@ -420,7 +420,7 @@ def cli_list(hub, *, base_url):
             num = pr["number"]
             bound = by_pr.get(num)
             loc_slug, loc_info = bound if bound else (None, {})
-            if loc_info.get("pr_archived") or loc_info.get("isArchived"):
+            if loc_info.get("pr_archived"):
                 seen_prs.add(num)
                 continue
             seen_prs.add(num)
@@ -446,11 +446,7 @@ def cli_list(hub, *, base_url):
             if num in seen_prs:
                 continue
             page_pr = pages_by_num.get(num)
-            if (
-                (page_pr and page_pr.get("repoArchived"))
-                or loc_info.get("pr_archived")
-                or loc_info.get("isArchived")
-            ):
+            if (page_pr and page_pr.get("repoArchived")) or loc_info.get("pr_archived"):
                 continue
             pr_state = (page_pr.get("state") if page_pr else None) or loc_info.get("pr_state")
             if pr_state and pr_state != "OPEN":

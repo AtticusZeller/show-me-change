@@ -613,6 +613,15 @@ print(result)
             assert api(file_ep + urlencode(dict(commit=sc1, file=tab_path))) == {
                 'content': 't1\nt2\n', 'binary': False, 'deleted': False
             }
+            assert api(file_ep + urlencode(dict(commit=sc4, file=tab_path))) == {
+                'content': 't1\nt2\n', 'binary': False, 'deleted': False
+            }
+            assert api(file_ep + urlencode(dict(commit=sc4, path=tab_path))) == {
+                'content': 't1\nt2\n', 'binary': False, 'deleted': False
+            }
+            assert api(file_ep + urlencode(dict(commit=sbase, file='orig.txt'))) == {
+                'content': 'o1\no2\no3\n', 'binary': False, 'deleted': False
+            }
             assert api(file_ep + urlencode(dict(commit=sc1, file='net.txt'))) == {
                 'content': 'n1\nn2\n', 'binary': False, 'deleted': False
             }
@@ -1286,8 +1295,8 @@ print(result)
             list_w4 = {r['review']: r for r in json.loads(run(sys.executable, script, 'list'))}
             assert (list_w4['w4-local']['reviewed_files'], list_w4['w4-local']['total_files']) == (1, 1)
 
+            api('/api/pr/review', {'action': 'approve', 'body': ''}, code=404)
             for ep, payload in (
-                ('/api/pr/review', {'action': 'approve', 'body': ''}),
                 ('/api/pr/merge', {'method': 'squash', 'delete_branch': False}),
                 ('/api/pr/close', {}),
                 ('/api/pr/reopen', {}),
@@ -1319,12 +1328,6 @@ if args[:2] == ['pr', 'view']:
 elif fail_file.exists():
     sys.stderr.write(fail_file.read_text())
     sys.exit(1)
-elif args[:2] == ['pr', 'review']:
-    if '--approve' in args:
-        data['reviewDecision'] = 'APPROVED'
-    elif '--request-changes' in args:
-        data['reviewDecision'] = 'CHANGES_REQUESTED'
-    pr_file.write_text(json.dumps(data))
 elif args[:2] == ['pr', 'merge']:
     data['state'] = 'MERGED'
     data['mergeStateStatus'] = 'CLEAN'
@@ -1366,24 +1369,13 @@ else:
             server = urlsplit(process.stdout.readline().strip())
             gh_actions_log.write_text('')
 
-            # Validation 400 checks
-            api('/api/pr/review', {'action': 'invalid', 'body': 'x'}, code=400)
-            api('/api/pr/review', {'action': 'request_changes', 'body': '   '}, code=400)
-            api('/api/pr/review', {'action': 'comment', 'body': ''}, code=400)
-            api('/api/pr/review', {'action': 'approve', 'body': 123}, code=400)
+            # Removed /api/pr/review returns 404; remaining action validations return 400
+            api('/api/pr/review', {'action': 'approve', 'body': ''}, code=404)
             api('/api/pr/merge', {'method': 'fast-forward', 'delete_branch': False}, code=400)
             api('/api/pr/merge', {'method': 'squash', 'delete_branch': 'yes'}, code=400)
             api('/api/pr/close', {'extra': 1}, code=400)
             api('/api/pr/reopen', {'extra': 1}, code=400)
             assert gh_actions_log.read_text() == ''
-
-            # Valid review actions
-            r_app = api('/api/pr/review', {'action': 'approve', 'body': ''})
-            assert r_app['pr_meta']['reviewDecision'] == 'APPROVED'
-            r_req = api('/api/pr/review', {'action': 'request_changes', 'body': '请补充单测'})
-            assert r_req['pr_meta']['reviewDecision'] == 'CHANGES_REQUESTED'
-            r_cmt = api('/api/pr/review', {'action': 'comment', 'body': '整体不错'})
-            assert r_cmt['pr_meta']['state'] == 'OPEN'
 
             # Close & reopen (even after cached CLOSED state, reopen must refresh!)
             r_cls = api('/api/pr/close', {})
@@ -1404,9 +1396,6 @@ else:
             gh_fail_flag.unlink()
 
             logged = [json.loads(line) for line in gh_actions_log.read_text().splitlines()]
-            assert ['pr', 'review', '88', '-R', 'demo/repo', '--approve'] in logged, logged
-            assert ['pr', 'review', '88', '-R', 'demo/repo', '--request-changes', '--body', '请补充单测'] in logged, logged
-            assert ['pr', 'review', '88', '-R', 'demo/repo', '--comment', '--body', '整体不错'] in logged, logged
             assert ['pr', 'close', '88', '-R', 'demo/repo'] in logged, logged
             assert ['pr', 'reopen', '88', '-R', 'demo/repo'] in logged, logged
             assert ['pr', 'merge', '88', '-R', 'demo/repo', '--rebase'] in logged, logged

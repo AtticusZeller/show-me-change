@@ -800,9 +800,7 @@ class Review:
             common = str(common_dir)
             self.repo = str(toplevel)
         else:
-            common, self.repo = run(
-                repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"
-            ).splitlines()[:2]
+            common, self.repo = map(str, _repo_dirs(repo))
         self.path = Path(common) / "show-me-change" / f"{slug}.sqlite3"
 
     def _read_raw(self):
@@ -942,6 +940,14 @@ class Review:
         if path not in commit_files.get(sha, ()):
             raise ValueError("无效的提交或文件")
 
+    def validate_active_blob(self, sha, path):
+        base, head = self.active_range()
+        _, _, _, stats, commit_files, latest_files, _ = self.range_index(base, head, include_stats=False)
+        if sha not in (base, head) and sha not in commit_files:
+            raise ValueError("无效的提交或文件")
+        if path not in latest_files and (stats is None or path not in stats):
+            raise ValueError("无效的提交或文件")
+
     def _lru_get(self, cache, key):
         with self.cache_lock:
             val = cache.get(key)
@@ -1072,7 +1078,7 @@ class Review:
         return result
 
     def cached_blob(self, sha, path):
-        self.validate_active_file(sha, path)
+        self.validate_active_blob(sha, path)
         key = (sha, path)
         hit = self._lru_get(self._blob_cache, key)
         if hit is not None:
@@ -1510,7 +1516,6 @@ def edit_comment(state, number, data, author):
         note["replies"].append(
             {"author": author, "body": data["reply"], "created": datetime.now(timezone.utc).isoformat()}
         )
-        note["last_author"] = author
     elif set(data) == {"delete"} and data["delete"] is True:
         if not note["resolved"]:
             raise ValueError("只能删除已解决的批注")
@@ -1647,8 +1652,18 @@ def diffs_api(review, query):
     return {"commit": sha, "diffs": review.cached_commit_diffs(sha, files)}
 
 
+def file_content_params(query):
+    params = parse_qs(query, strict_parsing=True, max_num_fields=2)
+    keys = set(params)
+    if keys == {"commit", "file"}:
+        return params["commit"][0], params["file"][0]
+    if keys == {"commit", "path"}:
+        return params["commit"][0], params["path"][0]
+    raise ValueError("需要 commit 和 file")
+
+
 def file_content(review, query):
-    sha, path = file_params(query)
+    sha, path = file_content_params(query)
     return review.cached_blob(sha, path)
 
 
@@ -1678,12 +1693,6 @@ class UpstreamError(RuntimeError):
     pass
 
 
-PR_REVIEW_FLAGS = {
-    "approve": "--approve",
-    "request_changes": "--request-changes",
-    "comment": "--comment",
-}
-
 PR_MERGE_FLAGS = {
     "squash": "--squash",
     "merge": "--merge",
@@ -1710,9 +1719,9 @@ def _persist_pr_archived(review):
             return
         record = json.loads(row[0])
         raw_meta = record.get("pr_meta")
-        meta = {**DEFAULT_PR_META, **raw_meta} if isinstance(raw_meta, dict) else dict(DEFAULT_PR_META)
-        if meta.get("isArchived") is True and isinstance(raw_meta, dict) and raw_meta.get("isArchived") is True:
+        if isinstance(raw_meta, dict) and raw_meta.get("isArchived") is True:
             return
+        meta = {**DEFAULT_PR_META, **raw_meta} if isinstance(raw_meta, dict) else dict(DEFAULT_PR_META)
         meta["isArchived"] = True
         record["pr_meta"] = meta
         db.execute("UPDATE review SET data=? WHERE id=1", (json.dumps(record),))
@@ -1741,23 +1750,7 @@ def pr_action(review, action_type, data):
     cmd = ["gh", "pr", action_type, str(pr_num)]
     if github_slug:
         cmd.extend(["-R", github_slug])
-    if action_type == "review":
-        if data.keys() - {"action", "body"}:
-            raise ValueError("包含不支持的字段")
-        action = data.get("action")
-        if not isinstance(action, str) or action not in PR_REVIEW_FLAGS:
-            raise ValueError("无效的审阅操作，仅支持 approve、request_changes、comment")
-        body = data.get("body", "")
-        if body is None:
-            body = ""
-        if not isinstance(body, str):
-            raise ValueError("body 必须为字符串")
-        if action in ("request_changes", "comment") and not body.strip():
-            raise ValueError("request_changes 和 comment 操作需要填写审阅意见")
-        cmd.append(PR_REVIEW_FLAGS[action])
-        if body.strip():
-            cmd.extend(["--body", body])
-    elif action_type == "merge":
+    if action_type == "merge":
         if data.keys() - {"method", "delete_branch"}:
             raise ValueError("包含不支持的字段")
         method = data.get("method")
@@ -1960,7 +1953,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == "/api/comments":
             with review.state(write=True, include_stats=("base" in data or "head" in data)) as state:
                 result = add_comment(review.repo, state, data)
-        elif path in ("/api/pr/review", "/api/pr/merge", "/api/pr/close", "/api/pr/reopen"):
+        elif path in ("/api/pr/merge", "/api/pr/close", "/api/pr/reopen"):
             result = pr_action(review, path.rsplit("/", 1)[1], data)
         else:
             match = re.fullmatch(r"/api/comments/([1-9][0-9]*)", path)
