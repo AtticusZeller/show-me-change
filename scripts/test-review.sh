@@ -189,7 +189,7 @@ print(result)
             assert json.loads(run(*cli, 'status'))['head'] == second
             update(item, fail=True)
             run(*cli, 'init', '--pr', '8')
-            assert api('/api/state')['head'] == second
+            assert api('/api/state?refresh=1')['head'] == second
             assert (root / 'calls').read_text().splitlines() == ['7'] * 4 + ['8'] * 2
         finally:
             process.terminate()
@@ -240,7 +240,7 @@ print(result)
             hook = root / 'hook.json'
             command = [str(arg) for arg in cli]
             hook.write_text(json.dumps({'cli': command + ['reply', str(saved['id']), '--body', '同步期间回复']}))
-            polled = api('/api/state')
+            polled = api('/api/state?refresh=1')
             assert polled['head'] == newest
             assert polled['comments'][-1]['replies'][-1]['body'] == '同步期间回复'
             assert '+new PR revision' in api(diff + urlencode(dict(commit=newest, file=file)))['diff']
@@ -250,7 +250,7 @@ print(result)
             run(*cli, 'init', '--pr', '8')
             pr.write_text(json.dumps(dict(metadata, headRefOid=second)))
             hook.write_text(json.dumps({'cli': command + ['status'], 'advance': dict(metadata, headRefOid=newest)}))
-            assert api('/api/state')['head'] == newest
+            assert api('/api/state?refresh=1')['head'] == newest
             assert not hook.exists()
             assert json.loads(run(*cli, 'comments', '--outdated'))[-1] == polled['comments'][-1]
             pr.write_text(json.dumps(dict(metadata, headRefOid=second)))

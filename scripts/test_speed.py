@@ -1,4 +1,5 @@
 import gzip
+import http.client
 import json
 import os
 import shutil
@@ -6,9 +7,12 @@ import sqlite3
 import subprocess as sp
 import sys
 import tempfile
+import time
 import unittest
+import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -371,7 +375,9 @@ else:
             os.environ["PATH"] = old_path
 
 
-def test_hub_local_branch_cache_invalidates_on_commit_and_amend():
+def test_pure_pr_hub_excludes_local_reviews_and_returns_404():
+    assert not hasattr(hub, "_stored_git_key")
+    assert not hasattr(hub, "_current_git_key")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         repo = root / "alpha"
@@ -381,59 +387,75 @@ def test_hub_local_branch_cache_invalidates_on_commit_and_amend():
         git(repo, "config", "user.email", "t@example.invalid")
         git(repo, "remote", "add", "origin", "https://github.com/demo/alpha.git")
         git(repo, "commit", "--allow-empty", "-qm", "base")
+        base = git(repo, "rev-parse", "HEAD")
         git(repo, "switch", "-qc", "topic")
         (repo / "a.py").write_text("a = 1\n")
         git(repo, "add", ".")
         git(repo, "commit", "-qm", "add a")
         c1 = git(repo, "rev-parse", "HEAD")
 
-        rev = review.Review(str(repo), "local-topic")
-        source = {"repo": rev.repo, "base": "main", "head": "topic", "title": "Local Topic", "pr": None}
-        with rev.state(write=True, source=source, include_stats=True) as st:
+        rev_local = review.Review(str(repo), "local-topic")
+        src_local = {"repo": rev_local.repo, "base": "main", "head": "topic", "title": "Local Topic", "pr": None}
+        with rev_local.state(write=True, source=src_local, include_stats=True) as st:
             review.mark_reviewed(st, {"files": {"a.py": c1}})
+            review.add_comment(rev_local.repo, st, {"item": "", "commit": c1, "body": "local note"})
+
+        store = repo / ".git/show-me-change"
+        c = sqlite3.connect(store / "pr-15.sqlite3")
+        c.execute("CREATE TABLE review (id INTEGER PRIMARY KEY, data TEXT)")
+        rec = {
+            "source": {"repo": str(repo), "base": None, "head": None, "title": "PR 15", "pr": 15},
+            "last_pr": [base, c1, "PR 15"],
+            "pr_meta": {"state": "OPEN"},
+            "items": [],
+            "comments": [{"id": 1, "resolved": False, "replies": []}],
+            "reviewed": {"items": {}, "files": {"a.py": c1}},
+        }
+        c.execute("REPLACE INTO review VALUES (1, ?)", (json.dumps(rec),))
+        c.commit()
+        c.close()
 
         h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
-        orig_read = hub.read_local_review
-        read_calls = []
+        h.pages["demo/alpha"] = {"prs": [{"number": 15, "state": "OPEN", "title": "PR 15"}], "updated": 1}
+        h.next_sync = 9999999999
 
-        def counted_read(file):
-            read_calls.append(file.name)
-            return orig_read(file)
+        snap = h.snapshot()["repositories"][0]
+        assert list(snap["local"]) == ["pr-15"], snap["local"]
+        assert (snap["local"]["pr-15"]["reviewed_files"], snap["local"]["pr-15"]["total_files"]) == (1, 1)
 
-        hub.read_local_review = counted_read
+        inbox = hub.cli_inbox(h, base_url="http://127.0.0.1:42739")
+        assert len(inbox) == 1 and inbox[0]["pr"] == 15 and inbox[0]["kind"] == "pr", inbox
+
+        listed = hub.cli_list(h, base_url="http://127.0.0.1:42739")
+        assert "local" not in listed[0], listed[0]
+        assert [p["number"] for p in listed[0]["prs"]] == [15]
+
+        assert h.has_local_review("demo/alpha", "local", "local-topic") is False
         try:
-            s1 = h.snapshot()["repositories"][0]["local"]["local-topic"]
-            assert (s1["reviewed_files"], s1["total_files"]) == (1, 1), s1
-            assert read_calls == ["local-topic.sqlite3"]
+            h.open_review("demo/alpha", "local", "local-topic")
+            raise AssertionError("expected LookupError for local kind")
+        except LookupError:
+            pass
 
-            read_calls.clear()
-            s2 = h.snapshot()["repositories"][0]["local"]["local-topic"]
-            assert (s2["reviewed_files"], s2["total_files"]) == (1, 1), s2
-            assert read_calls == [], read_calls
-
-            (repo / "a.py").write_text("a = 2\n")
-            (repo / "b.py").write_text("b = 1\n")
-            git(repo, "add", ".")
-            git(repo, "commit", "-qm", "touch a and add b")
-
-            s3 = h.snapshot()["repositories"][0]["local"]["local-topic"]
-            assert (s3["reviewed_files"], s3["total_files"]) == (0, 2), s3
-            assert read_calls == ["local-topic.sqlite3"], read_calls
-
-            read_calls.clear()
-            s4 = h.snapshot()["repositories"][0]["local"]["local-topic"]
-            assert (s4["reviewed_files"], s4["total_files"]) == (0, 2), s4
-            assert read_calls == [], read_calls
-
-            (repo / "b.py").unlink()
-            git(repo, "add", "-A")
-            git(repo, "commit", "--amend", "-qm", "amend remove b")
-
-            s5 = h.snapshot()["repositories"][0]["local"]["local-topic"]
-            assert (s5["reviewed_files"], s5["total_files"]) == (0, 1), s5
-            assert read_calls == ["local-topic.sqlite3"], read_calls
-        finally:
-            hub.read_local_review = orig_read
+        with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
+            srv.hub = h
+            t = hub.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                for p in (
+                    "/r/demo/alpha/local/local-topic",
+                    "/r/demo/alpha/local/local-topic/",
+                    "/r/demo/alpha/local/local-topic/api/state",
+                ):
+                    try:
+                        urllib.request.urlopen(f"http://127.0.0.1:{srv.server_port}{p}")
+                        raise AssertionError(f"expected 404 for {p}")
+                    except urllib.error.HTTPError as exc:
+                        assert exc.code == 404, (p, exc.code)
+                        exc.close()
+            finally:
+                srv.shutdown()
+                t.join(timeout=5)
 
 
 def test_shared_truth_ephemeral_title_slug_cli_list_and_ssr_escape():
@@ -555,6 +577,7 @@ else:
 
             # 3. cli_list excludes MERGED (#10 in pages) & CLOSED (#11 only in sqlite pr_meta), keeps OPEN #42
             hub_list = hub.cli_list(h, base_url="http://127.0.0.1:42739")
+            assert "local" not in hub_list[0], hub_list[0]
             prs = hub_list[0]["prs"]
             assert [p["number"] for p in prs] == [42], prs
             assert prs[0]["state"] == "OPEN"
@@ -1146,6 +1169,7 @@ def test_hub_fallback_repo_after_temp_worktree_deleted():
         git(repo, "config", "user.email", "t@example.invalid")
         git(repo, "remote", "add", "origin", "https://github.com/demo/alpha.git")
         git(repo, "commit", "--allow-empty", "-qm", "base")
+        base = git(repo, "rev-parse", "HEAD")
 
         wt = root / "temp-wt"
         git(repo, "worktree", "add", "-q", "-b", "topic", str(wt))
@@ -1155,32 +1179,446 @@ def test_hub_fallback_repo_after_temp_worktree_deleted():
         git(wt, "commit", "-qm", "add a and b")
         c1 = git(wt, "rev-parse", "HEAD")
 
-        rev = review.Review(str(wt), "wt-local")
-        src = {"repo": rev.repo, "base": "main", "head": "topic", "title": "WT Local", "pr": None}
-        with rev.state(write=True, source=src, include_stats=True) as st:
+        rev_local = review.Review(str(wt), "wt-local")
+        src_local = {"repo": rev_local.repo, "base": "main", "head": "topic", "title": "WT Local", "pr": None}
+        with rev_local.state(write=True, source=src_local, include_stats=True) as st:
             review.mark_reviewed(st, {"files": {"a.py": c1}})
-            review.add_comment(rev.repo, st, {"item": "", "commit": c1, "body": "wt comment"})
+            review.add_comment(rev_local.repo, st, {"item": "", "commit": c1, "body": "local comment"})
+
+        pr_path = repo / ".git/show-me-change/pr-33.sqlite3"
+        c = sqlite3.connect(pr_path)
+        c.execute("CREATE TABLE review (id INTEGER PRIMARY KEY, data TEXT)")
+        rec = {
+            "source": {"repo": str(wt.resolve()), "base": None, "head": None, "title": "WT PR 33", "pr": 33},
+            "last_pr": [base, c1, "WT PR 33"],
+            "pr_meta": {"state": "OPEN"},
+            "items": [],
+            "comments": [{"id": 1, "resolved": False, "replies": []}],
+            "reviewed": {"items": {}, "files": {"a.py": c1}},
+        }
+        c.execute("REPLACE INTO review VALUES (1, ?)", (json.dumps(rec),))
+        c.commit()
+        c.close()
 
         # Remove the temporary worktree that created the review
         git(repo, "worktree", "remove", "--force", str(wt))
         assert not wt.exists()
 
         # Backward-compatible 1-arg call still works without raising
-        single_arg = hub.read_local_review(rev.path)
+        single_arg = hub.read_local_review(pr_path)
         assert single_arg is not None and (single_arg["reviewed_files"], single_arg["total_files"]) == (0, 0)
 
         h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
-        snap_loc = h.snapshot()["repositories"][0]["local"]["wt-local"]
+        h.pages["demo/alpha"] = {"prs": [{"number": 33, "state": "OPEN", "title": "WT PR 33"}], "updated": 1}
+        snap_locals = h.snapshot()["repositories"][0]["local"]
+        assert list(snap_locals) == ["pr-33"], snap_locals
+        snap_loc = snap_locals["pr-33"]
         assert (snap_loc["reviewed_files"], snap_loc["total_files"]) == (1, 2), snap_loc
 
-        single = h._read_single_local("demo/alpha", "wt-local")
+        single = h._read_single_local("demo/alpha", "pr-33")
         assert (single["reviewed_files"], single["total_files"]) == (1, 2), single
 
         inbox = hub.cli_inbox(h, base_url="http://127.0.0.1:42739")
-        assert len(inbox) == 1 and (inbox[0]["reviewed_files"], inbox[0]["total_files"]) == (1, 2), inbox
+        assert len(inbox) == 1 and inbox[0]["pr"] == 33 and (inbox[0]["reviewed_files"], inbox[0]["total_files"]) == (1, 2), inbox
 
-        listed = hub.cli_list(h, base_url="http://127.0.0.1:42739")[0]["local"]
-        assert len(listed) == 1 and (listed[0]["reviewed_files"], listed[0]["total_files"]) == (1, 2), listed
+        listed_repo = hub.cli_list(h, base_url="http://127.0.0.1:42739")[0]
+        assert "local" not in listed_repo, listed_repo
+        listed_prs = listed_repo["prs"]
+        assert len(listed_prs) == 1 and (listed_prs[0]["reviewed_files"], listed_prs[0]["total_files"]) == (1, 2), listed_prs
+
+
+def test_http11_keep_alive_connection_reuse():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        repo = root / "alpha"
+        repo.mkdir()
+        git(repo, "init", "-qb", "main")
+        git(repo, "config", "user.name", "Test")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "remote", "add", "origin", "https://github.com/demo/alpha.git")
+        git(repo, "commit", "--allow-empty", "-qm", "base")
+
+        h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+        h.pages["demo/alpha"] = {
+            "prs": [{"number": 12, "state": "OPEN", "title": "Keep-Alive PR"}],
+            "updated": 1,
+        }
+        h.next_sync = 9999999999
+        h.refresh = lambda manual=False: None
+
+        with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
+            srv.hub = h
+            t = hub.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+            try:
+                # 1. 200 OK
+                conn.request("GET", "/api/pulls?scope=open&slim=1")
+                r1 = conn.getresponse()
+                body1 = r1.read()
+                assert r1.version == 11 and r1.status == 200, (r1.version, r1.status)
+                assert int(r1.getheader("Content-Length")) == len(body1)
+                etag = r1.getheader("ETag")
+                assert etag
+                sock_fd = conn.sock.fileno()
+
+                # 2. 304 Not Modified on same socket
+                conn.request("GET", "/api/pulls?scope=open&slim=1", headers={"If-None-Match": etag})
+                r2 = conn.getresponse()
+                assert r2.read() == b"" and r2.status == 304
+                assert conn.sock.fileno() == sock_fd
+
+                # 3. 404 Not Found on same socket
+                conn.request("GET", "/r/demo/alpha/local/nope/")
+                r3 = conn.getresponse()
+                body3 = r3.read()
+                assert r3.status == 404 and int(r3.getheader("Content-Length")) == len(body3)
+                assert conn.sock.fileno() == sock_fd
+
+                # 4. 204 No Content on same socket (uninitialized PR prefetch)
+                conn.request("GET", "/r/demo/alpha/pr/12/api/state?prefetch=1")
+                r4 = conn.getresponse()
+                assert r4.read() == b"" and r4.status == 204 and r4.getheader("Content-Length") == "0"
+                assert conn.sock.fileno() == sock_fd
+
+                # 5. 301 Redirect on same socket
+                conn.request("GET", "/r/demo/alpha/pr/12")
+                r5 = conn.getresponse()
+                assert r5.read() == b"" and r5.status == 301 and r5.getheader("Content-Length") == "0"
+                assert conn.sock.fileno() == sock_fd
+
+                # 6. POST /api/sync with body drained, followed by GET 200 on same socket
+                conn.request(
+                    "POST",
+                    "/api/sync",
+                    body=b"{}",
+                    headers={"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"},
+                )
+                r6 = conn.getresponse()
+                body6 = r6.read()
+                assert r6.status == 200 and json.loads(body6) == {"syncing": True}
+                assert conn.sock.fileno() == sock_fd
+
+                conn.request("GET", "/api/pulls?scope=open&slim=1")
+                r7 = conn.getresponse()
+                assert r7.status == 200 and len(r7.read()) == len(body1)
+                assert conn.sock.fileno() == sock_fd
+
+                # 7. Rejected POST with unread body must cleanly close connection instead of hanging
+                conn2 = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+                try:
+                    conn2.request(
+                        "POST",
+                        "/api/sync",
+                        body=b'{"x":1}',
+                        headers={"Content-Type": "application/json", "Sec-Fetch-Site": "cross-site"},
+                    )
+                    r8 = conn2.getresponse()
+                    body8 = r8.read()
+                    assert r8.status == 403 and int(r8.getheader("Content-Length")) == len(body8)
+                    assert (r8.getheader("Connection") or "").lower() == "close"
+                finally:
+                    conn2.close()
+            finally:
+                conn.close()
+                srv.shutdown()
+                t.join(timeout=5)
+
+
+def test_swr_api_state_non_blocking_and_refresh_sync():
+    assert review._REPO_FLAGS_TTL == 600.0
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        gh_log = root / "gh.log"
+        slow_flag = root / "slow_gh"
+        gh = root / "gh"
+        gh.write_text(
+            f"""#!/usr/bin/env python3
+import sys, time
+from pathlib import Path
+with open({str(gh_log)!r}, "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+if sys.argv[1:3] == ["pr", "view"]:
+    if Path({str(slow_flag)!r}).exists():
+        time.sleep(0.6)
+    print(Path("pr.json").read_text())
+else:
+    sys.exit(1)
+"""
+        )
+        gh.chmod(0o755)
+        old_path = os.environ["PATH"]
+        os.environ["PATH"] = f"{root}:{old_path}"
+        try:
+            repo = root / "repo"
+            repo.mkdir()
+            git(repo, "init", "-qb", "main")
+            git(repo, "config", "user.name", "Test")
+            git(repo, "config", "user.email", "t@example.invalid")
+            git(repo, "commit", "--allow-empty", "-qm", "base")
+            base = git(repo, "rev-parse", "HEAD")
+            git(repo, "switch", "-qc", "topic")
+            (repo / "m.py").write_text("v = 1\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "c1")
+            c1 = git(repo, "rev-parse", "HEAD")
+            (repo / "m.py").write_text("v = 2\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "c2")
+            c2 = git(repo, "rev-parse", "HEAD")
+            (repo / "m.py").write_text("v = 3\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "c3")
+            c3 = git(repo, "rev-parse", "HEAD")
+
+            pr_data = {
+                "baseRefOid": base,
+                "headRefOid": c1,
+                "title": "SWR PR",
+                "url": "https://github.com/demo/repo/pull/66",
+                "body": "SWR body",
+                "state": "OPEN",
+                "isDraft": False,
+                "author": {"login": "alice"},
+            }
+            (repo / "pr.json").write_text(json.dumps(pr_data))
+
+            rev = review.Review(str(repo), "pr-66")
+            src = {"repo": rev.repo, "base": None, "head": None, "title": None, "pr": 66}
+            with rev.state(write=True, source=src, include_stats=True):
+                pass
+
+            # Expire TTL, advance remote PR to c2, enable 0.6s slow gh
+            rev.expires = 0.0
+            gh_log.write_text("")
+            (repo / "pr.json").write_text(json.dumps(dict(pr_data, headRefOid=c2)))
+            slow_flag.write_text("1")
+
+            with review.ThreadingHTTPServer(("127.0.0.1", 0), review.Handler) as srv:
+                srv.review = rev
+                t = hub.Thread(target=srv.serve_forever, daemon=True)
+                t.start()
+                try:
+                    base_url = f"http://127.0.0.1:{srv.server_port}"
+
+                    def get_state(path="/api/state"):
+                        t0 = time.monotonic()
+                        with urllib.request.urlopen(base_url + path) as r:
+                            return json.loads(r.read()), time.monotonic() - t0
+
+                    # 4 concurrent /api/state requests must return immediately (< 100ms) with cached c1
+                    with ThreadPoolExecutor(4) as pool:
+                        results = list(pool.map(lambda _: get_state("/api/state"), range(4)))
+                    for payload, elapsed in results:
+                        assert elapsed < 0.1, f"SWR /api/state blocked for {elapsed:.3f}s"
+                        assert payload["head"] == c1, payload["head"]
+                        assert payload["pr_body"] == "SWR body"
+                        assert payload["stats"]["m.py"]["additions"] == 1
+
+                    # Wait for deduplicated background sync_pr to complete
+                    deadline = time.monotonic() + 3.0
+                    while time.monotonic() < deadline:
+                        payload, elapsed = get_state("/api/state")
+                        if payload["head"] == c2:
+                            assert elapsed < 0.1
+                            break
+                        time.sleep(0.05)
+                    else:
+                        raise AssertionError("background SWR sync_pr did not update head to c2")
+
+                    # Background refresh must have been deduplicated to a single gh pr view call
+                    pr_views = [ln for ln in gh_log.read_text().splitlines() if ln.startswith("pr view ")]
+                    assert len(pr_views) == 1, pr_views
+
+                    # Explicit ?refresh=1 synchronously waits for gh and returns c3 immediately
+                    (repo / "pr.json").write_text(json.dumps(dict(pr_data, headRefOid=c3)))
+                    payload_sync, elapsed_sync = get_state("/api/state?refresh=1")
+                    assert payload_sync["head"] == c3, payload_sync["head"]
+                    assert elapsed_sync >= 0.55, f"expected sync refresh to wait for gh, got {elapsed_sync:.3f}s"
+                finally:
+                    srv.shutdown()
+                    t.join(timeout=5)
+        finally:
+            os.environ["PATH"] = old_path
+
+
+def test_batch_diffs_range_and_commit_byte_identical_and_cache_warming():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        repo = root / "repo"
+        repo.mkdir()
+        git(repo, "init", "-qb", "main")
+        git(repo, "config", "user.name", "Test")
+        git(repo, "config", "user.email", "t@example.invalid")
+        (repo / "removed.txt").write_text("bye\n")
+        (repo / "rules").write_text("old rule file\n")
+        git(repo, "add", ".")
+        git(repo, "commit", "-qm", "base")
+        base = git(repo, "rev-parse", "HEAD")
+
+        git(repo, "switch", "-qc", "topic")
+        (repo / "a.py").write_text("a = 1\nb = 2\n")
+        (repo / "dir").mkdir()
+        (repo / "dir/b.py").write_text("def f():\n    return 42\n")
+        (repo / "with space").mkdir()
+        (repo / "with space/file name.txt").write_text("hello world\n")
+        (repo / "中文文档.md").write_text("# 标题\n内容\n")
+        (repo / "empty.txt").write_text("")
+        (repo / "bin.dat").write_bytes(b"\x00\x01\x02\xff\xfePNG")
+        (repo / "no_nl.txt").write_text("no newline")
+        (repo / "removed.txt").unlink()
+        (repo / "huge.txt").write_text(("x" * 100 + "\n") * 6000)
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "c1 multi")
+        c1 = git(repo, "rev-parse", "HEAD")
+
+        # c2: file -> directory collision ("rules" deleted, "rules/default.py" added)
+        (repo / "rules").unlink()
+        (repo / "rules").mkdir()
+        (repo / "rules/default.py").write_text("DEFAULT = True\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-qm", "c2 rules dir")
+        c2 = git(repo, "rev-parse", "HEAD")
+
+        cli = [sys.executable, str(SCRIPTS / "review.py"), "--review", "bdiff"]
+        sp.check_call(
+            [*cli, "init", "--base", "main", "--head", "HEAD", "--title", "Batch Diff"],
+            cwd=repo,
+            env=GIT_ENV,
+            stdout=sp.DEVNULL,
+        )
+
+        real_git = shutil.which("git")
+        glog = root / "git.log"
+        gdir = root / "gbin"
+        gdir.mkdir()
+        gwrap = gdir / "git"
+        gwrap.write_text(
+            f"#!/usr/bin/env python3\nimport os,sys\nopen({str(glog)!r},'a').write(' '.join(sys.argv[1:])+'\\n')\nos.execv({real_git!r},[{real_git!r},*sys.argv[1:]])\n"
+        )
+        gwrap.chmod(0o755)
+        senv = dict(GIT_ENV, PATH=f"{gdir}:{os.environ['PATH']}")
+
+        def take_git():
+            if not glog.exists():
+                return []
+            lines = glog.read_text().splitlines()
+            glog.write_text("")
+            return lines
+
+        # Precompute ground-truth single-file patches directly
+        range_files = [
+            "a.py",
+            "dir/b.py",
+            "with space/file name.txt",
+            "中文文档.md",
+            "empty.txt",
+            "bin.dat",
+            "no_nl.txt",
+            "removed.txt",
+            "rules",
+            "rules/default.py",
+        ]
+        expected_range = {p: review._raw_range_diff(str(repo), base, c2, p) for p in range_files}
+        c1_files = [
+            "a.py",
+            "dir/b.py",
+            "with space/file name.txt",
+            "中文文档.md",
+            "empty.txt",
+            "bin.dat",
+            "no_nl.txt",
+            "removed.txt",
+        ]
+        expected_c1 = {p: review._raw_file_diff(str(repo), c1, p) for p in c1_files}
+        expected_c2 = {p: review._raw_file_diff(str(repo), c2, p) for p in ("rules", "rules/default.py")}
+
+        with sp.Popen(
+            [*cli, "serve", "--port", "0"], cwd=repo, env=senv, stdout=sp.PIPE, stderr=sp.DEVNULL, text=True
+        ) as proc:
+            try:
+                url = proc.stdout.readline().strip()
+                # Warm active_range / range_index
+                with urllib.request.urlopen(f"{url}/api/state") as r:
+                    assert json.loads(r.read())["head"] == c2
+
+                # 1. Range batch diff: 1 git diff subprocess, gzip + immutable, omits huge.txt
+                take_git()
+                q_range = urllib.parse.urlencode({"base": base, "head": c2})
+                req = urllib.request.Request(f"{url}/api/diffs?{q_range}", headers={"Accept-Encoding": "gzip"})
+                with urllib.request.urlopen(req) as r:
+                    assert r.headers.get("Content-Encoding") == "gzip"
+                    assert "immutable" in (r.headers.get("Cache-Control") or "")
+                    assert r.headers.get("ETag")
+                    payload = json.loads(gzip.decompress(r.read()))
+                calls = take_git()
+                diff_calls = [c for c in calls if " diff " in f" {c} " and "--numstat" not in c]
+                assert len(diff_calls) == 1, calls
+                assert payload["base"] == base and payload["head"] == c2
+                assert "huge.txt" not in payload["diffs"]
+                for p, expected in expected_range.items():
+                    assert payload["diffs"].get(p) == expected, (p, payload["diffs"].get(p), expected)
+
+                # Subsequent per-file /api/range hits warmed _diff_cache (0 git diff calls)
+                take_git()
+                for p, expected in expected_range.items():
+                    qp = urllib.parse.urlencode({"base": base, "head": c2, "file": p})
+                    with urllib.request.urlopen(f"{url}/api/range?{qp}") as r:
+                        assert json.loads(r.read())["diff"] == expected, p
+                calls = take_git()
+                assert not any(" diff " in f" {c} " and "--numstat" not in c for c in calls), calls
+
+                # 2. Commit batch diff (c1): 1 git show subprocess, byte-identical, warms _diff_cache
+                take_git()
+                q_c1 = urllib.parse.urlencode({"commit": c1})
+                req = urllib.request.Request(f"{url}/api/diffs?{q_c1}", headers={"Accept-Encoding": "gzip"})
+                with urllib.request.urlopen(req) as r:
+                    assert r.headers.get("Content-Encoding") == "gzip"
+                    assert "immutable" in (r.headers.get("Cache-Control") or "")
+                    payload_c1 = json.loads(gzip.decompress(r.read()))
+                calls = take_git()
+                show_calls = [c for c in calls if " show " in f" {c} "]
+                assert len(show_calls) == 1, calls
+                assert payload_c1["commit"] == c1
+                assert "huge.txt" not in payload_c1["diffs"]
+                for p, expected in expected_c1.items():
+                    assert payload_c1["diffs"].get(p) == expected, p
+
+                take_git()
+                for p, expected in expected_c1.items():
+                    qp = urllib.parse.urlencode({"commit": c1, "file": p})
+                    with urllib.request.urlopen(f"{url}/api/diff?{qp}") as r:
+                        assert json.loads(r.read())["diff"] == expected, p
+                calls = take_git()
+                assert not any(" show " in f" {c} " for c in calls), calls
+
+                # 3. Subset files= with file/dir collision (rules & rules/default.py)
+                take_git()
+                q_c2 = urllib.parse.urlencode({"commit": c2, "files": "rules,rules/default.py"})
+                with urllib.request.urlopen(f"{url}/api/diffs?{q_c2}") as r:
+                    payload_c2 = json.loads(r.read())
+                calls = take_git()
+                assert len([c for c in calls if " show " in f" {c} "]) == 1, calls
+                assert payload_c2["diffs"] == expected_c2
+
+                # 4. Security validation -> 400
+                for bad_q in (
+                    urllib.parse.urlencode({"base": base, "head": c1}),
+                    urllib.parse.urlencode({"base": base, "head": c2, "files": "nonexistent.py"}),
+                    urllib.parse.urlencode({"commit": base}),
+                    urllib.parse.urlencode({"commit": c2, "files": "a.py"}),
+                    urllib.parse.urlencode({"base": base}),
+                    urllib.parse.urlencode({"base": base, "head": c2, "commit": c1}),
+                ):
+                    try:
+                        urllib.request.urlopen(f"{url}/api/diffs?{bad_q}")
+                        raise AssertionError(f"expected 400 for {bad_q}")
+                    except urllib.error.HTTPError as exc:
+                        assert exc.code == 400, (bad_q, exc.code)
+                        exc.close()
+            finally:
+                proc.terminate()
+                proc.wait(timeout=6)
 
 
 def load_tests(loader, tests, pattern):

@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address, IPv4Network
 from itertools import takewhile
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
 from time import monotonic
 from urllib.parse import parse_qs
 
@@ -113,7 +113,7 @@ _PR_URL_REPO_RE = re.compile(
 )
 _REPO_FLAGS_LOCK = Lock()
 _REPO_FLAGS_CACHE = OrderedDict()
-_REPO_FLAGS_TTL = 300.0
+_REPO_FLAGS_TTL = 600.0
 
 
 def _opt_str(value):
@@ -769,8 +769,12 @@ def _repo_dirs(repo):
     return Path(common), Path(toplevel)
 
 
+BATCH_DIFF_MAX_FILE_BYTES = 512 * 1024
+BATCH_DIFF_MAX_TOTAL_BYTES = 4 * 1024 * 1024
+
+
 class Review:
-    _CACHE_MAX_ITEMS = 128
+    _CACHE_MAX_ITEMS = 512
     _CACHE_MAX_BYTES = 12 * 1024 * 1024
 
     def __init__(self, repo, slug, *, common_dir=None, toplevel=None):
@@ -781,6 +785,8 @@ class Review:
         self.head_lock = Lock()
         self.range_lock = Lock()
         self.cache_lock = Lock()
+        self._bg_refresh_lock = Lock()
+        self._bg_refreshing = False
         self.last_head = None
         self.cached_range = None
         self.cached_source = None
@@ -856,8 +862,32 @@ class Review:
             self.cached_source = source
             self.expires = monotonic() + 30
 
-    def _ensure_pr_synced(self, source, last_pr, pr_meta, refresh):
+    def _trigger_bg_sync_pr(self):
+        with self._bg_refresh_lock:
+            if self._bg_refreshing:
+                return False
+            self._bg_refreshing = True
+
+        def worker():
+            try:
+                if not self.path.is_file():
+                    return
+                with closing(sqlite3.connect(self.path, timeout=65)) as db, db:
+                    self.sync_pr(db, refresh=False)
+            except ERRORS:
+                pass
+            finally:
+                with self._bg_refresh_lock:
+                    self._bg_refreshing = False
+
+        Thread(target=worker, daemon=True).start()
+        return True
+
+    def _ensure_pr_synced(self, source, last_pr, pr_meta, refresh, *, swr=False):
         if not source or not source.get("pr") or self._pr_fresh(source, last_pr, pr_meta, refresh):
+            return False
+        if swr and not refresh and last_pr:
+            self._trigger_bg_sync_pr()
             return False
         with closing(sqlite3.connect(self.path, timeout=65)) as db, db:
             self.sync_pr(db, refresh)
@@ -964,6 +994,83 @@ class Review:
         )
         return patch
 
+    def cached_range_diffs(self, base, head, files=None):
+        if self.active_range() != (base, head):
+            raise ValueError("范围已变化，请刷新")
+        stats = self.range_index(base, head, include_stats=True)[3]
+        if files is not None:
+            for path in files:
+                if path not in stats:
+                    raise ValueError("无效的范围或文件")
+            target = list(files)
+        else:
+            target = list(stats)
+        hits = {}
+        missing = []
+        for path in target:
+            hit = self._lru_get(self._diff_cache, ("range", base, head, path))
+            if hit is not None:
+                hits[path] = hit
+            else:
+                missing.append(path)
+        if missing:
+            use_all = len(missing) == len(stats)
+            raw = _raw_range_diffs(self.repo, base, head, None if use_all else missing)
+            parsed = _split_git_diff(raw, allowed=stats)
+            for path in missing:
+                patch = parsed.get(path, "")
+                size = len(patch.encode("utf-8", errors="replace"))
+                self._lru_put(self._diff_cache, "_diff_bytes", ("range", base, head, path), patch, size)
+                hits[path] = (patch, size)
+        result = {}
+        total_bytes = 0
+        for path in target:
+            patch, size = hits[path]
+            if size <= BATCH_DIFF_MAX_FILE_BYTES and total_bytes + size <= BATCH_DIFF_MAX_TOTAL_BYTES:
+                result[path] = patch
+                total_bytes += size
+        return result
+
+    def cached_commit_diffs(self, sha, files=None):
+        base, head = self.active_range()
+        _, _, commits, _, commit_files, _, _ = self.range_index(base, head, include_stats=False)
+        allowed = commit_files.get(sha)
+        if allowed is None:
+            raise ValueError("无效的提交或文件")
+        if files is not None:
+            for path in files:
+                if path not in allowed:
+                    raise ValueError("无效的提交或文件")
+            target = list(files)
+        else:
+            commit_obj = next(c for c in commits if c["sha"] == sha)
+            target = list(commit_obj["files"])
+        hits = {}
+        missing = []
+        for path in target:
+            hit = self._lru_get(self._diff_cache, (sha, path))
+            if hit is not None:
+                hits[path] = hit
+            else:
+                missing.append(path)
+        if missing:
+            use_all = len(missing) == len(allowed)
+            raw = _raw_commit_diffs(self.repo, sha, None if use_all else missing)
+            parsed = _split_git_diff(raw, allowed=allowed)
+            for path in missing:
+                patch = parsed.get(path, "")
+                size = len(patch.encode("utf-8", errors="replace"))
+                self._lru_put(self._diff_cache, "_diff_bytes", (sha, path), patch, size)
+                hits[path] = (patch, size)
+        result = {}
+        total_bytes = 0
+        for path in target:
+            patch, size = hits[path]
+            if size <= BATCH_DIFF_MAX_FILE_BYTES and total_bytes + size <= BATCH_DIFF_MAX_TOTAL_BYTES:
+                result[path] = patch
+                total_bytes += size
+        return result
+
     def cached_blob(self, sha, path):
         self.validate_active_file(sha, path)
         key = (sha, path)
@@ -1042,7 +1149,7 @@ class Review:
         return state, migrated
 
     @contextmanager
-    def state(self, *, write=False, source=None, local=False, refresh=False, include_stats=False):
+    def state(self, *, write=False, source=None, local=False, refresh=False, swr=False, include_stats=False):
         resolved = _resolve_revisions(source) if source else None
         initial = resolved[:3] if resolved else None
         initial_pr = resolved[3:] if resolved and source["pr"] else None
@@ -1052,7 +1159,7 @@ class Review:
             raise ValueError("请先运行 init")
         if not write and not source:
             raw, rec_source, last_pr, pr_meta = self._read_raw()
-            if not local and self._ensure_pr_synced(rec_source, last_pr, pr_meta, refresh):
+            if not local and self._ensure_pr_synced(rec_source, last_pr, pr_meta, refresh, swr=swr):
                 raw, rec_source, last_pr, pr_meta = self._read_raw()
             record = json.loads(raw) if raw else {"items": [], "comments": []}
             state, migrated = self._build_state(
@@ -1160,6 +1267,101 @@ def validate_range_file(repo, state, base, head, path):
 def range_diff(repo, state, base, head, path):
     validate_range_file(repo, state, base, head, path)
     return _raw_range_diff(repo, base, head, path)
+
+
+def _unquote_git_path(quoted):
+    out = bytearray()
+    i = 0
+    n = len(quoted)
+    escapes = {
+        "a": 7,
+        "b": 8,
+        "t": 9,
+        "n": 10,
+        "v": 11,
+        "f": 12,
+        "r": 13,
+        '"': 34,
+        "\\": 92,
+    }
+    while i < n:
+        ch = quoted[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = quoted[i + 1]
+            if nxt in escapes:
+                out.append(escapes[nxt])
+                i += 2
+                continue
+            if i + 3 < n and all(c in "01234567" for c in quoted[i + 1 : i + 4]):
+                out.append(int(quoted[i + 1 : i + 4], 8))
+                i += 4
+                continue
+        out.extend(ch.encode("utf-8"))
+        i += 1
+    return out.decode("utf-8", errors="replace")
+
+
+def _parse_diff_git_path(header_line, allowed=None):
+    rest = header_line[len("diff --git ") :].rstrip("\r\n")
+    if rest.startswith('"'):
+        i = 1
+        while i < len(rest):
+            if rest[i] == "\\":
+                i += 2
+                continue
+            if rest[i] == '"':
+                first = _unquote_git_path(rest[1:i])
+                return first.removeprefix("a/")
+            i += 1
+        return None
+    if rest.startswith("a/") and len(rest) >= 5 and (len(rest) - 5) % 2 == 0:
+        half = (len(rest) - 5) // 2
+        mid = 2 + half
+        if rest[mid : mid + 3] == " b/" and rest[2:mid] == rest[mid + 3 :]:
+            return rest[2:mid]
+    if allowed:
+        for path in allowed:
+            if rest == f"{path} {path}" or rest.endswith(f"/{path}"):
+                return path
+    return None
+
+
+def _split_git_diff(raw, allowed=None):
+    patches = {}
+    if not raw:
+        return patches
+    pos = 0
+    if not raw.startswith("diff --git "):
+        idx = raw.find("\ndiff --git ")
+        if idx == -1:
+            return patches
+        pos = idx + 1
+    n = len(raw)
+    while pos < n:
+        nxt = raw.find("\ndiff --git ", pos)
+        end = n if nxt == -1 else nxt + 1
+        chunk = raw[pos:end]
+        nl = chunk.find("\n")
+        header = chunk if nl == -1 else chunk[:nl]
+        path = _parse_diff_git_path(header, allowed=allowed)
+        if path is not None:
+            patches[path] = patches.get(path, "") + chunk
+        pos = end
+    return patches
+
+
+def _raw_range_diffs(repo, base, head, paths=None):
+    cmd = ["git", "--no-literal-pathspecs", "diff", *DIFF_OPTIONS, base, head, "--"]
+    if paths is not None:
+        cmd.extend(f":(literal){p}" for p in paths)
+    return run(repo, *cmd)
+
+
+def _raw_commit_diffs(repo, sha, paths=None):
+    cmd = ["git", "--no-literal-pathspecs", "show", "--format=", *COMMIT_DIFF_OPTIONS, sha, "--"]
+    if paths is not None:
+        cmd.extend(f":(literal){p}" for p in paths)
+    return run(repo, *cmd)
 
 
 def _decode_blob(raw):
@@ -1401,6 +1603,33 @@ def range_diff_api(review, query):
     return {"diff": review.cached_range_diff(base, head, path)}
 
 
+def diffs_params(query):
+    params = parse_qs(query, strict_parsing=True, max_num_fields=4)
+    keys = set(params)
+    if any(len(v) != 1 for v in params.values()):
+        raise ValueError("参数重复")
+    raw_files = params.get("files", [None])[0]
+    files = None
+    if raw_files is not None:
+        files = list(dict.fromkeys(p for p in raw_files.split(",") if p))
+        if not files:
+            raise ValueError("无效的 files 参数")
+    if keys in ({"base", "head"}, {"base", "head", "files"}):
+        return "range", (params["base"][0], params["head"][0]), files
+    if keys in ({"commit"}, {"commit", "files"}):
+        return "commit", (params["commit"][0],), files
+    raise ValueError("需要 base 和 head，或 commit")
+
+
+def diffs_api(review, query):
+    mode, ref, files = diffs_params(query)
+    if mode == "range":
+        base, head = ref
+        return {"base": base, "head": head, "diffs": review.cached_range_diffs(base, head, files)}
+    (sha,) = ref
+    return {"commit": sha, "diffs": review.cached_commit_diffs(sha, files)}
+
+
 def file_content(review, query):
     sha, path = file_params(query)
     return review.cached_blob(sha, path)
@@ -1547,6 +1776,10 @@ def pr_action(review, action_type, data):
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 60
+    disable_nagle_algorithm = True
+
     def allowed_host(self, host):
         address, _, port = host.partition(":")
         if port != str(self.server.server_port):
@@ -1565,9 +1798,12 @@ class Handler(BaseHTTPRequestHandler):
             return False
 
     def accepts_gzip(self):
+        headers = getattr(self, "headers", None)
+        if not headers:
+            return False
         return any(
             re.fullmatch(r"gzip(?:\s*;\s*q=(?:1(?:\.0*)?|0\.\d*[1-9]\d*))?", item.strip(), re.IGNORECASE)
-            for item in self.headers.get("Accept-Encoding", "").split(",")
+            for item in headers.get("Accept-Encoding", "").split(",")
         )
 
     def asset(self, name, content_type="text/html; charset=utf-8"):
@@ -1604,6 +1840,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
         if use_gzip:
             self.send_header("Content-Encoding", "gzip")
         if tag:
@@ -1618,12 +1856,22 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
-        self.wfile.write(body)
+        if getattr(self, "command", None) != "HEAD":
+            self.wfile.write(body)
 
     def send_error(self, code, message=None, explain=None):
-        self.respond({"error": message or self.responses[code][0]}, code)
+        headers = getattr(self, "headers", None)
+        if headers is None or (
+            getattr(self, "command", None) == "POST"
+            and not getattr(self, "_body_read", False)
+            and (headers.get("Content-Length", "0") != "0" or "Transfer-Encoding" in headers)
+        ):
+            self.close_connection = True
+        default_msg = self.responses.get(code, ("Error",))[0]
+        self.respond({"error": message or default_msg}, int(code))
 
     def handle_api(self):
+        self._body_read = False
         host = self.headers.get("Host", "")
         scheme = "https" if isinstance(self.connection, ssl.SSLSocket) else "http"
         origin = f"{scheme}://{host}"
@@ -1657,11 +1905,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.asset("index.html")
         if path == "/api/state":
             refresh = parse_qs(query).get("refresh") == ["1"]
-            with review.head_lock, review.state(refresh=refresh, include_stats=True) as state:
+            with review.state(refresh=refresh, swr=not refresh, include_stats=True) as state, review.head_lock:
                 if review.last_head and state["head"] != review.last_head:
                     print("SHOW_ME_CHANGE_HEAD", state["head"], flush=True)
                 review.last_head = state["head"]
             return self.respond(state, etag=True)
+        if path == "/api/diffs":
+            return self.respond(diffs_api(review, query), etag=True, immutable=True)
         if path == "/api/diff":
             return self.respond(diff(review, query), etag=True, immutable=True)
         if path == "/api/range":
@@ -1677,11 +1927,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(415, "需要 application/json")
         size = int(self.headers.get("Content-Length", "0"))
         if size == 0 and path in ("/api/pr/close", "/api/pr/reopen"):
+            self._body_read = True
             data = {}
         else:
             if not 0 < size <= 1048576:
                 raise ValueError("请求长度无效")
-            data = json.loads(self.rfile.read(size))
+            raw_body = self.rfile.read(size)
+            self._body_read = True
+            data = json.loads(raw_body)
             if not isinstance(data, dict):
                 return self.send_error(400, "需要 JSON 对象")
         if path == "/api/reviewed":

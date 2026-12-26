@@ -171,116 +171,6 @@ function isCommentSubmitKey(event, enterSaves) {
     return true;
   return enterSaves && !event.shiftKey && !event.altKey;
 }
-function holdsImeEscape(event) {
-  if (event.key !== "Escape" || !isImeCompositionKey(event))
-    return false;
-  event.stopPropagation();
-  return true;
-}
-// diffSelection.ts
-function getLineNumberFromNode(node) {
-  let current = node;
-  if (current?.nodeType === Node.TEXT_NODE)
-    current = current.parentNode;
-  while (current) {
-    if (current instanceof HTMLElement) {
-      const line = current.closest("[data-line]")?.getAttribute("data-line");
-      if (line) {
-        const parsed = Number(line);
-        return Number.isFinite(parsed) ? parsed : null;
-      }
-    }
-    current = current.parentNode;
-  }
-  return null;
-}
-function getSideFromNode(node) {
-  let current = node;
-  if (current?.nodeType === Node.TEXT_NODE)
-    current = current.parentNode;
-  while (current) {
-    if (current instanceof HTMLElement) {
-      const lineType = current.getAttribute("data-line-type");
-      if (lineType === "change-deletion")
-        return "deletions";
-      if (lineType === "change-addition")
-        return "additions";
-      if (current.hasAttribute("data-deletions"))
-        return "deletions";
-      if (current.hasAttribute("data-additions"))
-        return "additions";
-    }
-    current = current.parentNode;
-  }
-  return "additions";
-}
-function getDiffSelection(root) {
-  if (!root)
-    return window.getSelection();
-  const containers = root.querySelectorAll("diffs-container");
-  for (const container of containers) {
-    const sr = container.shadowRoot;
-    if (!sr)
-      continue;
-    const sel = sr.getSelection?.();
-    if (sel && !sel.isCollapsed)
-      return sel;
-  }
-  return window.getSelection();
-}
-function snapshotDiffSelection(root, customSelection) {
-  const selection = customSelection ?? getDiffSelection(root);
-  if (!selection || selection.isCollapsed || !selection.toString().trim())
-    return null;
-  const anchorLine = getLineNumberFromNode(selection.anchorNode);
-  const focusLine = getLineNumberFromNode(selection.focusNode);
-  if (anchorLine == null || focusLine == null)
-    return null;
-  const side = getSideFromNode(selection.anchorNode);
-  const rootNode = selection.anchorNode?.getRootNode();
-  const host = rootNode instanceof ShadowRoot && rootNode.host instanceof HTMLElement ? rootNode.host : null;
-  return {
-    start: Math.min(anchorLine, focusLine),
-    end: Math.max(anchorLine, focusLine),
-    side,
-    host
-  };
-}
-function rangeForGutterClick(clicked, snapshot) {
-  if (!snapshot)
-    return clicked;
-  if (clicked.side != null && clicked.side !== snapshot.side)
-    return clicked;
-  if (clicked.endSide != null && clicked.endSide !== snapshot.side)
-    return clicked;
-  const low = Math.min(clicked.start, clicked.end);
-  const high = Math.max(clicked.start, clicked.end);
-  if (low < snapshot.start || high > snapshot.end)
-    return clicked;
-  const widened = { ...clicked, start: snapshot.start, end: snapshot.end, side: snapshot.side };
-  if (clicked.endSide != null)
-    widened.endSide = snapshot.side;
-  return widened;
-}
-// guideReviewedViewed.ts
-function filesViewedByTickingSection(sections, reviewed, index, filesInDiff) {
-  const section = sections[index];
-  if (!section || reviewed[index])
-    return [];
-  const ticked = (i) => i === index || !!reviewed[i];
-  const paths = [];
-  const seen = new Set;
-  for (const ref of section.diffs) {
-    const path = ref.file;
-    if (seen.has(path) || !filesInDiff.has(path))
-      continue;
-    seen.add(path);
-    const everyChapterTicked = sections.every((other, i) => ticked(i) || !other.diffs.some((d) => d.file === path));
-    if (everyChapterTicked)
-      paths.push(path);
-  }
-  return paths;
-}
 // package/libesm/diff/base.js
 class Diff {
   diff(oldStr, newStr, options = {}) {
@@ -748,12 +638,8 @@ function diffWordsWithSpace(oldStr, newStr, options) {
   return wordsWithSpaceDiff.diff(oldStr, newStr, options);
 }
 export {
-  snapshotDiffSelection,
-  rangeForGutterClick,
   isCommentSubmitKey,
-  holdsImeEscape,
   getVisualFileOrder,
-  filesViewedByTickingSection,
   diffWordsWithSpace,
   buildDiffFileTree
 };

@@ -6,7 +6,7 @@ repo=${1:?Pass the path to a backnotprop/plannotator checkout with v0.29.54}
 ref=a89feee6f4041d7ec2cc3b4cd470d71f163b04d0
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
-for module in packages/ui/utils/{commentSubmitKey,diffFileTree} packages/review-editor/utils/{diffSelection,guideReviewedViewed}; do
+for module in packages/ui/utils/{commentSubmitKey,diffFileTree}; do
   for suffix in .ts .test.ts; do
     git -C "$repo" show "$ref:$module$suffix" >"$work/${module##*/}$suffix"
   done
@@ -19,9 +19,7 @@ tar -xf diff-8.0.4.tgz
 bun test ./*.test.ts
 cat >tools.ts <<'TS'
 export { buildDiffFileTree, getVisualFileOrder } from "./diffFileTree"
-export { isCommentSubmitKey, holdsImeEscape } from './commentSubmitKey'
-export { snapshotDiffSelection, rangeForGutterClick } from './diffSelection'
-export { filesViewedByTickingSection } from './guideReviewedViewed'
+export { isCommentSubmitKey } from './commentSubmitKey'
 export { diffWordsWithSpace } from './package/libesm/diff/word'
 TS
 bun build tools.ts --target=browser --format=esm --outfile=tools.js
