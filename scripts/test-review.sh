@@ -16,8 +16,8 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlencode, urlsplit
 
 
-def run(*args, fail=False):
-    result = sp.run(args, cwd=repo, text=True, capture_output=True)
+def run(*args, fail=False, input=None):
+    result = sp.run(args, cwd=repo, text=True, capture_output=True, input=input)
     assert (result.returncode != 0) == fail, (args, result.stderr, result.stdout)
     assert 'SHOW_ME_CHANGE_HEAD ' not in result.stdout
     return (result.stderr if fail else result.stdout).strip()
@@ -161,7 +161,7 @@ print(result)
                 resolved = api(f"{comments}/{saved['id']}", {'resolved': True})
                 for write in writes:
                     write.result()
-            assert dict(resolved, outdated=False) == dict(saved, resolved=True)
+            assert dict(resolved, outdated=False, outdated_reason=None) == dict(saved, resolved=True)
             assert [c['commit'] for c in json.loads(run(*cli, 'comments', '--open'))] == [second]
             assert {i['id']: i['text'] for i in api('/api/state')['items']} == dict.fromkeys('abc', 'revised')
             git('switch', '-qc', 'new-topic', base)
@@ -169,9 +169,9 @@ print(result)
             rewritten = git('rev-parse', 'HEAD')
             state = api('/api/state')
             assert [c['subject'] for c in state['commits']] == ['rewrite']
-            assert state['comments'][0] == dict(resolved, outdated=True)
+            assert state['comments'][0] == dict(resolved, outdated=True, outdated_reason='commit_dropped')
             api(f"{comments}/{saved['id']}", {'resolved': 'false'}, 400)
-            saved = dict(saved, outdated=True)
+            saved = dict(saved, outdated=True, outdated_reason='commit_dropped')
             assert api(f"{comments}/{saved['id']}", {'resolved': False}) == saved
             pr = root / 'pr.json'
             metadata = dict(baseRefOid=base, headRefOid=first, title='PR')
@@ -193,7 +193,7 @@ print(result)
             process.terminate()
         events = process.stdout.read().splitlines()
         assert events == [f'SHOW_ME_CHANGE_HEAD {sha}' for sha in (second, rewritten, first, second)], events
-    assert json.loads(run(*cli, 'comments', '--commit', first))[0] == saved
+    assert json.loads(run(*cli, 'comments', '--commit', first))[0] == dict(saved, outdated_reason='item_changed')
     assert [c['commit'] for c in json.loads(run(*cli, 'comments', '--open'))] == [first, second, first]
     with sp.Popen([*cli, 'serve', '--host', '0.0.0.0'], cwd=repo,
                   stdout=sp.PIPE, stderr=sp.DEVNULL, text=True) as process:
@@ -330,7 +330,9 @@ print(result)
             assert now['items']['a'] != v['items']['a'] and now['items']['b'] == v['items']['b']
             assert now['items']['both'] != v['items']['both']
             api(progress, {'files': {'other': None, file: first}}, 400)
-            assert api('/api/state')['reviewed'] == v
+            st_stale = api('/api/state')
+            assert st_stale['reviewed'] == {'items': v['items'], 'files': {'other': first}}
+            assert st_stale['stale_files'] == {file: first}
             assert api(progress, {'items': {'a': None}, 'files': {file: None},
                       'expected': {'items': {'a': now['items']['a']}, 'files': {file: now['files'][file]}}}) == {
                 'items': {key: v['items'][key] for key in ('b', 'both')}, 'files': {'other': first}}
@@ -410,13 +412,21 @@ print(result)
                 git('add', '.')
                 git('commit', '-qm', path)
                 notes = json.loads(run(*cli, 'comments', '--commit', head))
-                assert notes[-1] == dict(text_only, outdated=True)
-                assert notes[-2] == dict(anchored, outdated=path == 'rows')
+                assert notes[-1] == dict(text_only, outdated=True, outdated_reason='item_changed')
+                assert notes[-2] == dict(
+                    anchored,
+                    outdated=path == 'rows',
+                    outdated_reason='file_changed' if path == 'rows' else None,
+                )
             git('switch', '-q', '--detach', head)
             assert json.loads(run(*cli, 'comments', '--commit', head))[-2] == anchored
             git('switch', '-q', '--detach', second)
-            assert json.loads(run(*cli, 'comments', '--commit', head))[-2] == dict(anchored, outdated=True)
-            assert json.loads(run(*cli, 'status'))['reviewed'] == now
+            assert json.loads(run(*cli, 'comments', '--commit', head))[-2] == dict(
+                anchored, outdated=True, outdated_reason='commit_dropped'
+            )
+            st_det = json.loads(run(*cli, 'status'))
+            assert st_det['reviewed'] == {'items': now['items'], 'files': {'other': first}}
+            assert st_det['stale_files'] == {file: current}
 
             (repo / file).write_text('third\n')
             git('add', '.')
@@ -1044,6 +1054,185 @@ print(result)
     dir_st = json.loads(run(*cli, 'status'))
     assert dir_st['reviewed']['items']['same'] != dir_st['versions']['items']['same']
     assert dir_st['comments'][0]['outdated']
+
+
+    git('switch', '-qc', 'v3-base', base)
+    (repo / 'alpha.py').write_text('a = 1\n')
+    (repo / 'beta.py').write_text('b = 1\n')
+    git('add', '.')
+    git('commit', '-qm', 'v3 base')
+    v3b = git('rev-parse', 'HEAD')
+
+    git('switch', '-qc', 'v3-topic', v3b)
+    (repo / 'alpha.py').write_text('a = 2\n')
+    (repo / 'beta.py').write_text('b = 2\n')
+    git('add', '.')
+    git('commit', '-qm', 'v3 c1')
+    v3c1 = git('rev-parse', 'HEAD')
+
+    v3_cli = [sys.executable, script, '--review', 'v3-test']
+    st_v3 = json.loads(run(*v3_cli, 'init', '--base', 'v3-base', '--head', 'v3-topic', '--title', 'V3 Review'))
+    assert st_v3['pr_body'] == '' and st_v3['pr_meta'] is None and st_v3['stale_files'] == {}
+
+    stdin_payload = json.dumps({
+        'head': 'ignored-because-expected-head',
+        'items': [
+            {'id': 'it-alpha', 'group': 'Alpha 改动', 'text': '更新 alpha', 'commits': [v3c1], 'files': ['alpha.py']},
+            {'id': 'it-beta', 'group': 'Beta 改动', 'section': '核心', 'text': '更新 beta', 'commits': [v3c1], 'files': ['beta.py']},
+        ],
+    })
+    upd_res = json.loads(run(*v3_cli, 'update', '-', '--expected-head', v3c1, input=stdin_payload))
+    assert upd_res == {'head': v3c1, 'updated': 2, 'removed': 0}
+    items_v3 = json.loads(run(*v3_cli, 'status'))['items']
+    assert next(i for i in items_v3 if i['id'] == 'it-alpha')['section'] == ''
+
+    with sp.Popen([*v3_cli, 'serve', '--port', '0'], cwd=repo, stdout=sp.PIPE, stderr=sp.DEVNULL, text=True) as process:
+        try:
+            server = urlsplit(process.stdout.readline().strip())
+            rpatch_a = api('/api/range?' + urlencode(dict(base=v3b, head=v3c1, file='alpha.py')))['diff']
+            rpatch_b = api('/api/range?' + urlencode(dict(base=v3b, head=v3c1, file='beta.py')))['diff']
+            la = rpatch_a.split('\n').index('+a = 2') + 1
+            lb = rpatch_b.split('\n').index('+b = 2') + 1
+            ca_note = api('/api/comments', dict(item='', commit=v3c1, file='alpha.py', line=la, quote='+a = 2', base=v3b, head=v3c1, body='check alpha'))
+            cb_note = api('/api/comments', dict(item='', commit=v3c1, file='beta.py', line=lb, quote='+b = 2', base=v3b, head=v3c1, body='check beta'))
+            ci_note = api('/api/comments', dict(item='it-alpha', commit=v3c1, body='item question'))
+            assert ca_note['last_author'] == 'user' and ca_note['outdated_reason'] is None
+
+            api('/api/reviewed', {'files': {'beta.py': v3c1}})
+
+            (repo / 'alpha.py').write_text('a = 3\n')
+            git('add', 'alpha.py')
+            git('commit', '-qm', 'v3 c2 alpha only')
+            v3c2 = git('rev-parse', 'HEAD')
+
+            st2 = api('/api/state')
+            by_id = {c['id']: c for c in st2['comments']}
+            assert by_id[cb_note['id']]['outdated'] is False
+            assert by_id[cb_note['id']]['outdated_reason'] is None
+            assert by_id[ca_note['id']]['outdated'] is True
+            assert by_id[ca_note['id']]['outdated_reason'] == 'file_changed'
+            assert by_id[ci_note['id']]['outdated'] is True
+            assert by_id[ci_note['id']]['outdated_reason'] == 'item_changed'
+
+            (repo / 'beta.py').write_text('b = 3\n')
+            git('add', 'beta.py')
+            git('commit', '-qm', 'v3 c3 beta')
+            v3c3 = git('rev-parse', 'HEAD')
+            st3 = api('/api/state')
+            assert 'beta.py' not in st3['reviewed']['files']
+            assert st3['stale_files'] == {'beta.py': v3c1}
+            assert {c['id']: c for c in st3['comments']}[cb_note['id']]['outdated_reason'] == 'file_changed'
+
+            summary_v3 = json.loads(run(*v3_cli, 'status', '--summary'))
+            assert summary_v3 == {
+                'review': 'v3-test',
+                'title': 'V3 Review',
+                'base': v3b,
+                'head': v3c3,
+                'files': {'total': 2, 'read': [], 'unread': ['alpha.py'], 'stale': ['beta.py']},
+                'items': {'total': 2, 'uncovered_commits': [v3c2, v3c3]},
+                'comments': {'open': 3, 'needs_reply': 3, 'awaiting_human': 0, 'outdated': 3},
+                'ready': False,
+            }
+
+            assert len(json.loads(run(*v3_cli, 'comments', '--commit', v3c1[:7]))) == 3
+            assert [c['id'] for c in json.loads(run(*v3_cli, 'comments', '--file', 'beta.py'))] == [cb_note['id']]
+            assert [c['id'] for c in json.loads(run(*v3_cli, 'comments', '--item', 'it-alpha'))] == [ci_note['id']]
+            assert len(json.loads(run(*v3_cli, 'comments', '--needs-reply'))) == 3
+            assert json.loads(run(*v3_cli, 'comments', '--awaiting-human')) == []
+
+            rep_stdin = json.loads(run(*v3_cli, 'reply', str(ca_note['id']), '--body-file', '-', input='第一行\n第二行'))
+            assert rep_stdin['last_author'] == 'agent' and rep_stdin['replies'][-1]['body'] == '第一行\n第二行'
+            assert not rep_stdin['resolved']
+            assert [c['id'] for c in json.loads(run(*v3_cli, 'comments', '--awaiting-human'))] == [ca_note['id']]
+            assert len(json.loads(run(*v3_cli, 'comments', '--needs-reply'))) == 2
+
+            body_file = root / 'reply.txt'
+            body_file.write_text('已修复并关闭', encoding='utf-8')
+            rep_res = json.loads(run(*v3_cli, 'reply', str(cb_note['id']), '--body-file', str(body_file), '--resolve'))
+            assert rep_res['resolved'] is True and rep_res['last_author'] == 'agent'
+
+            bad_batch = json.dumps({'replies': [{'id': ci_note['id'], 'body': 'should rollback'}], 'resolve': [99999]})
+            run(*v3_cli, 'batch', '-', fail=True, input=bad_batch)
+            assert [c for c in json.loads(run(*v3_cli, 'comments', '--item', 'it-alpha'))][0]['replies'] == []
+
+            good_batch = json.dumps({
+                'replies': [{'id': ci_note['id'], 'body': '已回答', 'resolve': True}],
+                'resolve': [ca_note['id']],
+                'reopen': [cb_note['id']],
+            })
+            bres = json.loads(run(*v3_cli, 'batch', '-', input=good_batch))
+            assert bres == {
+                'replied': [ci_note['id']],
+                'resolved': [ci_note['id'], ca_note['id']],
+                'reopened': [cb_note['id']],
+                'deleted': [],
+                'updated': 3,
+            }
+
+            res_multi = json.loads(run(*v3_cli, 'reopen', str(ca_note['id']), str(ci_note['id'])))
+            assert len(res_multi) == 2 and all(not c['resolved'] for c in res_multi)
+            res_multi2 = json.loads(run(*v3_cli, 'resolve', str(ca_note['id']), str(cb_note['id']), str(ci_note['id'])))
+            assert len(res_multi2) == 3 and all(c['resolved'] for c in res_multi2)
+            del_multi = json.loads(run(*v3_cli, 'delete', str(ca_note['id']), str(ci_note['id'])))
+            assert del_multi == [{'deleted': ca_note['id']}, {'deleted': ci_note['id']}]
+
+            api('/api/reviewed', {'files': {'alpha.py': v3c2, 'beta.py': v3c3}})
+            sum_ready = json.loads(run(*v3_cli, 'status', '--summary'))
+            assert sum_ready['files'] == {'total': 2, 'read': ['alpha.py', 'beta.py'], 'unread': [], 'stale': []}
+            assert sum_ready['ready'] is True
+
+            rm_res = json.loads(run(*v3_cli, 'update', '-', input=json.dumps({'head': v3c3, 'remove': ['it-beta']})))
+            assert rm_res == {'head': v3c3, 'updated': 0, 'removed': 1}
+            assert [i['id'] for i in json.loads(run(*v3_cli, 'status'))['items']] == ['it-alpha']
+
+            rep_upd = json.loads(run(*v3_cli, 'update', '-', '--replace', input=json.dumps({
+                'head': v3c3,
+                'items': [{'id': 'it-all', 'group': '总览', 'text': '全部改动', 'commits': [v3c1, v3c2, v3c3], 'files': ['alpha.py', 'beta.py']}],
+            })))
+            assert rep_upd == {'head': v3c3, 'updated': 1, 'removed': 1}
+            assert [i['id'] for i in json.loads(run(*v3_cli, 'status'))['items']] == ['it-all']
+            assert json.loads(run(*v3_cli, 'status', '--summary'))['items']['uncovered_commits'] == []
+
+            run(*v3_cli, 'reopen', str(cb_note['id']))
+            run(*v3_cli, 'init', '--base', v3c1, '--head', 'v3-topic', '--title', 'V3 Narrowed')
+            cb_after_base = json.loads(run(*v3_cli, 'comments', '--file', 'beta.py'))[0]
+            assert cb_after_base['outdated'] is True and cb_after_base['outdated_reason'] == 'base_changed'
+        finally:
+            process.terminate()
+
+    pr.write_text(json.dumps({
+        'baseRefOid': v3b,
+        'headRefOid': v3c3,
+        'title': 'PR With Body',
+        'url': 'https://github.com/demo/repo/pull/42',
+        'body': '## Summary\nFixes everything.',
+        'state': 'OPEN',
+        'isDraft': True,
+        'author': {'login': 'octocat'},
+    }))
+    run(sys.executable, script, '--review', 'pr-42', 'init', '--base', v3b, '--head', v3c3, '--title', 'Local 42')
+    pr_init = json.loads(run(sys.executable, script, '--pr', '42', 'init'))
+    assert pr_init['review'] == 'github-pr-42'
+    assert pr_init['pr_body'] == '## Summary\nFixes everything.'
+    assert pr_init['pr_meta'] == {
+        'state': 'OPEN',
+        'isDraft': True,
+        'url': 'https://github.com/demo/repo/pull/42',
+        'author': 'octocat',
+    }
+    assert json.loads(run(sys.executable, script, '--pr', '42', 'status', '--summary'))['review'] == 'github-pr-42'
+    run(sys.executable, script, '--pr', '9999', 'status', fail=True)
+
+    listed = json.loads(run(sys.executable, script, 'list'))
+    by_slug = {r['review']: r for r in listed}
+    assert 'v3-test' in by_slug and 'github-pr-42' in by_slug
+    assert by_slug['github-pr-42']['pr'] == 42 and by_slug['github-pr-42']['head'] == v3c3
+    assert by_slug['v3-test']['open_comments'] == 1 and by_slug['v3-test']['awaiting_human'] == 1
+    assert set(by_slug['v3-test']) == {
+        'review', 'pr', 'title', 'head', 'reviewed_files', 'total_files',
+        'open_comments', 'needs_reply', 'awaiting_human', 'updated_at',
+    }
 
     git('switch', '-q', 'topic')
     assert not git('status', '--porcelain')

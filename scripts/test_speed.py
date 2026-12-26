@@ -259,6 +259,100 @@ def test_hot_diff_file_cache_active_range_and_gzip():
                 proc.wait(timeout=6)
 
 
+def test_pr_diff_file_range_never_call_gh_and_closed_pr_skips_polling():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        gh_log = root / "gh.log"
+        gh = root / "gh"
+        gh.write_text(
+            f"""#!/usr/bin/env python3
+import sys
+from pathlib import Path
+with open({str(gh_log)!r}, "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+if sys.argv[1:3] == ["pr", "view"]:
+    print(Path("pr.json").read_text())
+else:
+    sys.exit(1)
+"""
+        )
+        gh.chmod(0o755)
+        old_path = os.environ["PATH"]
+        os.environ["PATH"] = f"{root}:{old_path}"
+        try:
+            repo = root / "repo"
+            repo.mkdir()
+            git(repo, "init", "-qb", "main")
+            git(repo, "config", "user.name", "Test")
+            git(repo, "config", "user.email", "t@example.invalid")
+            git(repo, "commit", "--allow-empty", "-qm", "base")
+            base = git(repo, "rev-parse", "HEAD")
+            git(repo, "switch", "-qc", "topic")
+            (repo / "mod.py").write_text("val = 1\n")
+            git(repo, "add", ".")
+            git(repo, "commit", "-qm", "add mod")
+            head = git(repo, "rev-parse", "HEAD")
+
+            pr_json = {
+                "baseRefOid": base,
+                "headRefOid": head,
+                "title": "PR Speed",
+                "url": "https://github.com/demo/repo/pull/55",
+                "body": "PR description body",
+                "state": "OPEN",
+                "isDraft": False,
+                "author": {"login": "alice"},
+            }
+            (repo / "pr.json").write_text(json.dumps(pr_json))
+
+            rev = review.Review(str(repo), "pr-55")
+            source = {"repo": rev.repo, "base": None, "head": None, "title": None, "pr": 55}
+            with rev.state(write=True, source=source, include_stats=True) as st:
+                assert st["pr_body"] == "PR description body"
+                assert st["pr_meta"] == {
+                    "state": "OPEN",
+                    "isDraft": False,
+                    "url": "https://github.com/demo/repo/pull/55",
+                    "author": "alice",
+                }
+            assert len(gh_log.read_text().splitlines()) == 1
+
+            rev.expires = 0.0
+            gh_log.write_text("")
+            assert "+val = 1" in rev.cached_diff(head, "mod.py")
+            assert "+val = 1" in rev.cached_range_diff(base, head, "mod.py")
+            assert rev.cached_blob(head, "mod.py")["content"] == "val = 1\n"
+            assert gh_log.read_text().splitlines() == []
+
+            pr_json["state"] = "MERGED"
+            (repo / "pr.json").write_text(json.dumps(pr_json))
+            with rev.state(refresh=True, include_stats=True) as st:
+                assert st["pr_meta"]["state"] == "MERGED"
+            assert len(gh_log.read_text().splitlines()) == 1
+
+            gh_log.write_text("")
+            fresh_rev = review.Review(str(repo), "pr-55")
+            with fresh_rev.state(refresh=False, include_stats=True) as st:
+                assert st["pr_meta"]["state"] == "MERGED"
+            assert gh_log.read_text().splitlines() == []
+
+            with fresh_rev.state(refresh=True, include_stats=True) as st:
+                assert st["head"] == head
+            assert len(gh_log.read_text().splitlines()) == 1
+
+            pr_json["state"] = "CLOSED"
+            (repo / "pr.json").write_text(json.dumps(pr_json))
+            with fresh_rev.state(refresh=True, include_stats=True) as st:
+                assert st["pr_meta"]["state"] == "CLOSED"
+            gh_log.write_text("")
+            fresh_rev2 = review.Review(str(repo), "pr-55")
+            with fresh_rev2.state(refresh=False, include_stats=True) as st:
+                assert st["pr_meta"]["state"] == "CLOSED"
+            assert gh_log.read_text().splitlines() == []
+        finally:
+            os.environ["PATH"] = old_path
+
+
 def load_tests(loader, tests, pattern):
     return unittest.TestSuite(
         unittest.FunctionTestCase(test) for name, test in globals().items() if name.startswith("test_")
