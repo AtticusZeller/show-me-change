@@ -163,6 +163,27 @@ def file_payload(idx: int, path: str, revision: int = 1) -> str:
         for line_no in range(1, 56):
             body.append(f"- 步骤 {line_no:02d}: 说明第 {idx:02d} 个组件在版本 {revision} 的行为。")
         return "\n".join(body) + "\n"
+    if idx == 2:
+        body = [
+            f'"""Module 02 billing revision {revision}."""',
+            "",
+            "def billing_top(amount: int) -> int:",
+            f"    return amount + {200 + revision}",
+            "",
+            "def billing_fee(amount: int) -> int:",
+            f"    return amount + {210 + revision}",
+            "",
+        ]
+        for k in range(1, 23):
+            body.append(f"BILLING_CONST_{k:02d} = {k}")
+        body.extend(
+            [
+                "",
+                "def billing_bottom(amount: int) -> int:",
+                f"    return amount + {290 + revision}",
+            ]
+        )
+        return "\n".join(body) + "\n"
     body = [f'"""Module {idx:02d} revision {revision}."""', ""]
     for line_no in range(1, 58):
         body.append(f"def handler_{idx:02d}_{line_no:02d}(value: int) -> int:")
@@ -314,7 +335,7 @@ def build_fixtures(root: Path, env: dict):
             "isDraft": False,
             "title": "重构核心管线与工作队列",
             "url": "https://github.com/demo/webapp/pull/101",
-            "body": "## Overview\n\n重构 10 个核心模块，支持多轮审阅与懒加载定位。",
+            "body": "## Overview\n\n重构 10 个核心模块，支持多轮审阅与懒加载定位。关联 webapp#102 发布动作流。",
             "headRefOid": c3,
             "baseRefOid": web_base,
             "baseRefName": "main",
@@ -524,6 +545,54 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
     expect(page.locator(".ov-rail")).to_be_visible()
     expect(page.locator(".topic-card")).to_have_count(4)
 
+    # Right-rail Files changed grouping with ZERO '(root)' (topic-grouped when outline exists)
+    rail_text = page.locator(".ov-rail").inner_text()
+    assert "(root)" not in rail_text, f"Unexpected (root) in right rail: {rail_text}"
+    expect(page.locator(".rail-group .rg-name", has_text="认证与计费管线")).to_have_count(1)
+
+    # Overview PR inline reference pill (webapp#102) -> hover card -> zero-reload jump & back
+    page.evaluate("() => { window.__e2ePrRefToken = 'same-doc' }")
+    pr_ref_pill = page.locator('#prDescBody .pr-ref-pill[data-pr-num="102"]')
+    expect(pr_ref_pill).to_be_visible()
+    expect(pr_ref_pill).to_contain_text("发布动作流合并验证")
+    pr_ref_pill.hover()
+    expect(page.locator("#prHoverCard")).to_be_visible()
+    expect(page.locator("#prHoverCard")).to_contain_text("webapp#102")
+    expect(page.locator("#prHoverCard")).to_contain_text("Open")
+    pr_ref_pill.click()
+    expect(page.locator("#prTitle")).to_have_text("发布动作流合并验证")
+    assert "/r/demo/webapp/pr/102/" in page.url, page.url
+    assert page.evaluate("() => window.__e2ePrRefToken") == "same-doc"
+    assert "(root)" not in page.locator(".ov-rail").inner_text(), "Root file PR #102 leaked (root)"
+    expect(page.locator(".rail-group .rg-name", has_text="Implementation")).to_have_count(1)
+    page.go_back()
+    expect(page.locator("#prTitle")).to_have_text("重构核心管线与工作队列")
+    assert "/r/demo/webapp/pr/101/" in page.url, page.url
+    assert page.evaluate("() => window.__e2ePrRefToken") == "same-doc"
+
+    # Overview bottom 'Leave a comment...' composer -> general thread -> hover ⋯ Edit... -> direct Delete
+    expect(page.locator("#ovCommentForm")).to_be_visible()
+    expect(page.locator("#ovCommentSubmit")).to_be_disabled()
+    page.locator("#ovCommentInput").fill("整体架构划分清晰，待补充细节验证。")
+    expect(page.locator("#ovCommentSubmit")).to_be_enabled()
+    page.locator("#ovCommentSubmit").click()
+    gen_thread = page.locator("#ovGeneralThreads .inline-thread").first
+    expect(gen_thread).to_contain_text("整体架构划分清晰，待补充细节验证。")
+    expect(gen_thread.locator(".c-reply-input")).to_be_visible()
+    gen_thread.hover()
+    gen_thread.locator("[data-thread-menu]").click()
+    expect(page.locator("#floatingMenu")).to_be_visible()
+    page.locator("#floatingMenu [data-edit-comment]").click()
+    expect(gen_thread.locator(".c-edit-input")).to_be_visible()
+    gen_thread.locator(".c-edit-input").fill("整体架构划分清晰（已编辑复核）。")
+    gen_thread.locator('.c-edit-form [type="submit"]').click()
+    expect(gen_thread).to_contain_text("整体架构划分清晰（已编辑复核）。")
+    expect(gen_thread).to_contain_text("(edited)")
+    gen_thread.hover()
+    gen_thread.locator("[data-thread-menu]").click()
+    page.locator("#floatingMenu [data-delete]").click()
+    expect(page.locator("#ovGeneralThreads .inline-thread")).to_have_count(0)
+
     # Switch to Diff view -> 10 files, Files 10 toggle, Filter files..., Commits 3 two-line popover
     page.locator('#viewSwitch button[data-view="files"]').click()
     expect(page.locator("#fileStream .file-card")).to_have_count(10)
@@ -562,16 +631,54 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
     assert_no_overflow(page, "s1-desktop-files")
     page.screenshot(path=out / "desktop-multi-file-stream.png")
 
-    expect(f1.locator('[data-card-mode="src/f01_auth.py"] button[data-set-mode="diff"]')).to_have_text("Diff")
-    expect(f1.locator('[data-card-mode="src/f01_auth.py"] button[data-set-mode="full"]')).to_have_text("Full")
-    f1.locator('[data-card-mode="src/f01_auth.py"] button[data-set-mode="full"]').click()
+    # No static .file-mode in file headers; floating toolbar exposes Diff/Full (code) & Source/Preview (Markdown)
+    expect(f1.locator(".file-head .file-mode")).to_have_count(0)
+    f1.hover()
+    expect(
+        f1.locator('.float-mode-pill[data-card-mode="src/f01_auth.py"] button[data-set-mode="diff"]')
+    ).to_have_text("Diff")
+    expect(
+        f1.locator('.float-mode-pill[data-card-mode="src/f01_auth.py"] button[data-set-mode="full"]')
+    ).to_have_text("Full")
+    f1.locator('.float-mode-pill[data-card-mode="src/f01_auth.py"] button[data-set-mode="full"]').click()
     expect(f1.locator(".file-body")).to_contain_text("Module 01 revision 1")
-    f1.locator('[data-card-mode="src/f01_auth.py"] button[data-set-mode="diff"]').click()
+    f1.hover()
+    f1.locator('.float-mode-pill[data-card-mode="src/f01_auth.py"] button[data-set-mode="diff"]').click()
     expect(f1.locator(".diff-body .dline").first).to_be_visible()
 
-    # Leave comments on f01 & f02, then mark BOTH f01 (will become stale in c4!) and f03 (stays reviewed) as Reviewed
-    f1.locator(".diff-body .dline.add .lno").first.click()
+    # Floating [Source | Preview] on Markdown file f10_guide.md with visual diff highlighting
+    page.locator('#sidebar .tree-file[data-open-file="src/f10_guide.md"]').click()
+    f10 = card_loc(page, "src/f10_guide.md")
+    expect(f10.locator(".diff-body .dline").first).to_be_visible()
+    expect(f10.locator(".file-head .file-mode")).to_have_count(0)
+    f10.hover()
+    expect(
+        f10.locator('.float-mode-pill[data-card-mode="src/f10_guide.md"] button[data-set-mode="diff"]')
+    ).to_have_text("Source")
+    expect(
+        f10.locator('.float-mode-pill[data-card-mode="src/f10_guide.md"] button[data-set-mode="full"]')
+    ).to_have_text("Preview")
+    f10.locator('.float-mode-pill[data-card-mode="src/f10_guide.md"] button[data-set-mode="full"]').click()
+    expect(f10.locator(".md-body")).to_be_visible()
+    expect(f10.locator(".md-body .md-diff-add").first).to_be_visible()
+    expect(f10.locator(".md-body .md-diff-del").first).to_be_visible()
+    f10.hover()
+    f10.locator('.float-mode-pill[data-card-mode="src/f10_guide.md"] button[data-set-mode="diff"]').click()
+    expect(f10.locator(".diff-body .dline").first).to_be_visible()
+    page.locator('#sidebar .tree-file[data-open-file="src/f01_auth.py"]').click()
+
+    # Left gutter hover 💬 opens Draft -> Comment card; clicking diff code never opens composer
+    f1.locator(".diff-body .dline.add .code").first.click()
+    expect(page.locator(".composer")).to_have_count(0)
+    f1_first_add = f1.locator(".diff-body .dline.add").first
+    f1_first_add.hover()
+    expect(f1_first_add.locator(".line-comment-btn")).to_be_visible()
+    f1_first_add.locator(".lno").click()
+    expect(f1.locator(".composer")).to_be_visible()
+    expect(f1.locator(".composer .composer-mode-pill")).to_contain_text("Comment")
+    expect(f1.locator('.composer [type="submit"]')).to_be_disabled()
     f1.locator(".composer textarea").fill("文件一的认证边界需要补齐校验。")
+    expect(f1.locator('.composer [type="submit"]')).to_be_enabled()
     f1.locator('.composer [type="submit"]').click()
     expect(f1.locator(".diff-body .inline-thread")).to_contain_text("文件一的认证边界需要补齐校验。")
 
@@ -583,10 +690,35 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
     expect(f1_read).to_have_attribute("aria-pressed", "true")
     expect(f1).to_have_class(re.compile(r"\bis-collapsed\b"))
 
+    # Expand '↕ N unchanged lines' context separator on multi-hunk f02_billing.py via /api/file
+    hunk_pill = f2.locator(".hunk-expand-pill", has_text="unchanged lines").first
+    expect(hunk_pill).to_be_visible()
+    hunk_pill.click()
+    expect(f2.locator(".diff-body .dline.ctx-expanded")).to_contain_text(["BILLING_CONST_10 = 10"])
+
+    # Inline comment on f02 -> hover ⋯ Edit... -> direct Delete on second unresolved comment
     f2.locator(".diff-body .dline.add .lno").first.click()
-    f2.locator(".composer textarea").fill("文件二的计费精度请保留两位小数。")
+    f2.locator(".composer textarea").fill("文件二的计费精度初稿。")
     f2.locator('.composer [type="submit"]').click()
-    expect(f2.locator(".diff-body .inline-thread")).to_contain_text("文件二的计费精度请保留两位小数。")
+    f2_thread = f2.locator(".diff-body .inline-thread").first
+    expect(f2_thread).to_contain_text("文件二的计费精度初稿。")
+    f2_thread.hover()
+    f2_thread.locator("[data-thread-menu]").click()
+    page.locator("#floatingMenu [data-edit-comment]").click()
+    f2_thread.locator(".c-edit-input").fill("文件二的计费精度请保留两位小数。")
+    f2_thread.locator('.c-edit-form [type="submit"]').click()
+    expect(f2_thread).to_contain_text("文件二的计费精度请保留两位小数。")
+    expect(f2_thread).to_contain_text("(edited)")
+
+    f2.locator(".diff-body .dline.add .lno").nth(1).click()
+    f2.locator(".composer textarea").fill("待直接删除的未解决批注。")
+    f2.locator('.composer [type="submit"]').click()
+    expect(f2.locator(".diff-body .inline-thread")).to_have_count(2)
+    f2_temp = f2.locator(".diff-body .inline-thread", has_text="待直接删除的未解决批注。")
+    f2_temp.hover()
+    f2_temp.locator("[data-thread-menu]").click()
+    page.locator("#floatingMenu [data-delete]").click()
+    expect(f2.locator(".diff-body .inline-thread")).to_have_count(1)
 
     f3_read = f3.locator('[data-card-read="src/f03_cache.py"]')
     expect(f3_read).to_contain_text("Reviewed")
@@ -786,7 +918,9 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
     assert cold_page.evaluate("() => window.scrollY") == 0, "Expected scrollY === 0 when switching to Comments"
     for remaining in (4, 3, 2, 1):
         expect(cold_page.locator(".inbox-card")).to_have_count(remaining)
-        cold_page.locator(".inbox-card [data-resolve]").first.click()
+        first_card = cold_page.locator(".inbox-card").first
+        first_card.hover()
+        first_card.locator("[data-resolve]").click()
     expect(cold_page.locator(".inbox-card")).to_have_count(0)
 
     cold_page.locator("#inboxBtn").click()
@@ -815,6 +949,13 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
         "batch_replied": len(batch_res["replied"]),
         "topic_removed": upd2["removed"],
         "stale_pill_verified": True,
+        "gutter_draft_comment_verified": True,
+        "edit_and_direct_delete_verified": True,
+        "overview_general_comment_verified": True,
+        "md_preview_diff_verified": True,
+        "unchanged_lines_expanded": True,
+        "rail_no_root_verified": True,
+        "pr_ref_pill_verified": True,
         "f9_jump_check": jump_check,
         "final_ready": summary["ready"],
         "final_files_read": len(summary["files"]["read"]),

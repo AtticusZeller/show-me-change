@@ -5,56 +5,45 @@ description: Run isolated runtime verification, strictly read-only live inspecti
 
 # Verify Show Me Change
 
-Run repeatable runtime verification against the staged checkout so `ship-issue`, `verify-pr`, and local agents verify real behavior with inspectable evidence and zero write side effects on live services.
+Run repeatable 7-in-1 runtime verification against the active checkout with inspectable Chromium evidence and zero write side effects on live services.
 
-This skill is repository-local (`.agents/skills/verify-show-me-change/SKILL.md`). The user-facing `show-me-change` workflow skill lives in the separate `skills` repository.
+This skill is repository-local (`.agents/skills/verify-show-me-change/SKILL.md`, symlinked at `.claude/skills/verify-show-me-change`). The user-facing `show-me-change` workflow skill lives in the separate `AtticusZeller/skills` repository.
 
-## 1. Environment & Boundaries
+## 1. Environment & Contracts
 
-- **Requirements**: Python 3.10+, Git, Bash, and `uv` with offline Playwright Chromium (`uv run --no-project --offline --with playwright==1.66.1`). Install Chromium once if missing: `uv run --no-project --with playwright==1.66.1 playwright install chromium`.
-- **Staged-code check**: Run from the target checkout and invoke `./scripts/review.py` / `./scripts/hub.py` directly (never `~/.local/bin/show-me-change`). Confirm `review.__file__` and `assets/index.html` resolve inside the active checkout.
-- **Architecture contracts under test**:
-  - **Linear App single-shell Reviews UI**: Single `assets/index.html` shell (`assets/hub.html` and `Approve ▾` button removed). Persistent left `Reviews` sidebar (`#hubSidebar`, `Open` / `Merged` / `Closed` groups, zero-reload `pushState` PR switching, search, repo filter, Sync failure popover, mobile `#hubMenuBtn` drawer); dual-column `Overview` with right metadata rail and `Activity`; `Diff` sub-toolbar (`Files N`, 2-line `Commits N` popover + hover card), `Filter files...`, `☐ Reviewed` auto-collapse, and orange `Modified after review` capsule (`.stale-pill`).
-  - **Pure GitHub PR Hub**: Lists GitHub PRs only (`/r/<owner>/<repo>/pr/<N>/`); `Local` cards and `/local/` Hub routes return `404`; archived repo PRs stay in `Closed` with `Archived` read-only pill (zero write buttons, direct POST returns `400`).
-  - **Transport & latency**: HTTP/1.1 Keep-Alive + gzip (`>= 1024 B`, `>= 3x`), SWR `/api/state` (warm `< 150 ms`), and single-RTT batch `/api/diffs` (`diffs=1`, `range=0`).
-  - **Full English UI chrome**: `Reviews`, `Open` / `Merged` / `Closed`, `Overview` / `Diff` / `Comments`, `Files`, `Filter files...`, `Commits`, `Diff` / `Full`, `Reviewed`, `Modified after review`, `Mark all reviewed` / `✓ Reviewed`, `Archived`, `Read-only` (zero legacy Chinese UI labels).
-- **Isolation & write boundary**: Launch ephemeral servers in temporary Git repos with `--port 0` and mock `gh` for all write/PR-action tests. Any check against live `http://127.0.0.1:42739/` is strictly **GET/HEAD-only** (Playwright context route aborts any non-GET/HEAD request as fatal); never seed comments, restart services, or call real GitHub PR write actions.
+- **Requirements**: Python 3.10+, Git, Bash, and `uv` with offline Playwright Chromium (`uv run --no-project --offline --with playwright==1.66.1`). Install once if missing: `uv run --no-project --with playwright==1.66.1 playwright install chromium`.
+- **Staged checkout**: Execute `./scripts/review.py` and `./scripts/hub.py` inside the target checkout (never `~/.local/bin/show-me-change`); verify `review.__file__` resolves inside the checkout.
+- **Active architecture contracts**:
+  - **Single-shell Linear Reviews UI (`assets/index.html`)**: Persistent left `Reviews` sidebar (`#hubSidebar`, `Open` / `Merged` / `Closed` groups, zero-reload `pushState` PR switch, search, repo filter, Sync failure popover, `#focusToggleBtn` collapse expanding `#workspacePane` to full width, mobile `#hubMenuBtn` drawer); topbar `[repo#N]` PR pill dropdown (`#prPillMenu`) and 2-step `Merge` / `Close PR` / `Reopen PR` actions.
+  - **Overview**: Dual-column layout with right metadata rail (`Status`, `Reviewed X / Y files`, semantic indented `Files changed` tree with zero `(root)`), frameless topic summaries, collapsible `PR Description` with inline PR ref pills (`.pr-ref-pill`, `#prHoverCard`, zero-reload jump), bottom `Leave a comment...` general composer (`#ovCommentForm`), and `Activity` timeline.
+  - **Diff & Comments**: Sub-toolbar (`Files N`, 2-line `Commits N` popover + `#commitHoverCard`), `Filter files...`, expandable `↕ N unchanged lines` via `/api/file`, floating per-file toolbar (`.card-float-tools`: `[Source | Preview]` with Markdown visual diff highlighting `.md-diff-add`/`.md-diff-del`, or `[Diff | Full]` for code, plus circular file-comment button; zero static `.file-head .file-mode`), left-gutter hover `💬` Draft comment card (code text freely selectable), `☐ Reviewed` auto-collapse, orange `Modified after review` pill (`.stale-pill`) + `.stale-banner`, and Linear thread cards with persistent `Leave a reply...` plus hover `Resolve` / `⋯` menu (`Edit...` and direct `Delete` on any comment in Web UI; CLI `delete` remains resolved-only).
+  - **Pure GitHub PR Hub & Transport**: Routes under `/r/<owner>/<repo>/pr/<N>/` only (`/local/` returns `404`; missing trailing slash returns `301`); archived repos stay in `Closed` with `Archived` read-only pill (`POST /api/pr/*` returns `400`). HTTP/1.1 Keep-Alive + gzip (`>= 1024 B`, `>= 3x`), SWR `/api/state` (warm `< 150 ms`), and single-RTT batch `/api/diffs` (`diffs=1`, `range=0`). Full English UI chrome throughout.
+- **Isolation & write boundary**: Run write and PR-action tests only in ephemeral temp repos with `--port 0` and mock `gh`. Live `http://127.0.0.1:42739/` inspection is strictly **GET/HEAD-only** (Playwright context aborts any non-GET/HEAD request as fatal); never seed comments, call real GitHub writes, or restart the live service.
 
-## 2. Doctor
-
-Run read-only preflight before any suite and after any unexpected failure:
+## 2. Commands
 
 ```bash
+# Read-only environment preflight (toolchain, all 7 staged scripts, Chromium, port 42739)
 bash .agents/skills/verify-show-me-change/scripts/run-verify.sh --doctor
-```
 
-Checks Python/Git/uv, staged files and imports, `verify-e2e.py`/`verify-perf.py` availability, offline Chromium launch, and read-only port `42739` status.
-
-## 3. 7-in-1 Runtime Verification & Playbook Routing
-
-`run-verify.sh` orchestrates 6 isolated suites (`unittest`, `test-review`, `verify-hub`, `verify-ui`, `verify-e2e`, `verify-perf`) and 1 strictly GET-only live gate (`scripts/verify-live.py`):
-
-```bash
-# Mandatory pre-delivery full gate (6 isolated suites + GET-only live check)
+# Mandatory pre-delivery full gate (6 isolated suites + strictly GET-only live check)
 bash .agents/skills/verify-show-me-change/scripts/run-verify.sh --live http://127.0.0.1:42739 --out /tmp/smc-verify-run
 
-# Isolated suites only (when no live Hub is running)
+# Isolated 6 suites only, or GET-only live inspection only
 bash .agents/skills/verify-show-me-change/scripts/run-verify.sh --out /tmp/smc-verify-run
-
-# Read-only live inspection only (4 viewports + up to --max-prs Open PRs)
 bash .agents/skills/verify-show-me-change/scripts/run-verify.sh --live-only http://127.0.0.1:42739 --out /tmp/smc-verify-live
 ```
 
-- **Route deeper checks by changed surface**:
-  - Consult [playbooks/by-theme.md](playbooks/by-theme.md) (7 themes: Single-shell Reviews Hub & SWR/Transport, Diff Stream / `Filter files...` / `Modified after review` / Markdown, Dual-column Overview & PR Actions / Archived, 2-line `Commits` Scope, Multi-round Comments / `.stale-banner` / `expected_item_version`, V3 CLI Contract, Responsive/Perf).
-  - Select matching checks from [scenarios/qa-20-matrix.md](scenarios/qa-20-matrix.md) (`QA-01`–`QA-20`).
-  - **Mandatory real-world fixtures**: Markdown with relative links, YAML frontmatter, and wide tables; multi-commit/multi-file PRs (>1500 lines, >5-file lazy jump, `Modified after review` stale pill, `Archived` read-only, mock `gh` Merge/Close/Reopen); viewports `1440×900`, `390×844`, `360×740`, `844×390`.
+`run-verify.sh` always executes all 6 isolated suites (`unittest`, `test-review`, `verify-hub`, `verify-ui`, `verify-e2e`, `verify-perf`) and, with `--live`, the 7th GET-only live suite (`verify-live`).
 
-## 4. Pre-Delivery Evidence Loop & Cleanup
+- **Deeper routing**: Consult [playbooks/by-theme.md](playbooks/by-theme.md) (7 themes & regression lessons) and [scenarios/qa-20-matrix.md](scenarios/qa-20-matrix.md) (`QA-01`–`QA-20`).
+- **Mandatory fixtures**: Markdown with relative links, YAML frontmatter, wide tables, and diff preview highlights; multi-hunk/multi-commit PRs (>1500 lines, >5-file lazy jump, `Modified after review`, `Archived` read-only, mock `gh` Merge/Close/Reopen); viewports `1440×900`, `390×844`, `360×740`, `844×390`.
 
-- **Inspect before declaring PASS**:
-  1. Run `run-verify.sh --live http://127.0.0.1:42739 --out <dir>` and confirm exit code `0`, `leaked_pids = 0`, `write_attempts = 0`, and warm `/api/state < 150 ms` in `<out>/summary.json`.
-  2. Visually open captured desktop & mobile screenshots under `<out>/evidence/` (including `evidence/live/`) to verify single-shell layout, zero overflow (`scrollWidth <= innerWidth`), zero `Local` cards, zero `Approve` button, English UI chrome, Markdown `Full` rendering, and `Archived` read-only controls.
-  3. Confirm `pageerror = 0`, `console.error = 0`, unexpected `HTTP >= 400 = 0`, and read back persisted CLI/API state after isolated writes.
-- **Escaped-bug closed loop**: Reproduce with a minimal fixture → record in [playbooks/by-theme.md](playbooks/by-theme.md) and [scenarios/qa-20-matrix.md](scenarios/qa-20-matrix.md) → add permanent assertion to `test-review.sh`, `verify-ui.py`, `verify-hub.py`, `verify-e2e.py`, `verify-perf.py`, `verify-live.py`, or `test_*.py` → re-run `run-verify.sh --live` and inspect fresh screenshots.
-- **Cleanup**: Terminate only child PIDs spawned by this run (`kill "$pid"` / `Popen.terminate()` + `wait`). Never run `pkill python`, `killall`, or touch the live `42739` service. Verify zero leaked processes and delete temporary Git fixtures while keeping `<out>` evidence intact for review.
+## 3. Evidence Loop & Cleanup
+
+1. Run `uv run ruff check scripts` (0 errors) and `run-verify.sh --live http://127.0.0.1:42739 --out <dir>`.
+2. Confirm exit code `0` and inspect top-level fields in `<out>/summary.json`: `passed = true`, all 7 `suites` passed, `leaked_pids = []`, `write_attempts = []`, and `max_warm_state_ms < 150`.
+3. Visually inspect desktop & mobile screenshots under `<out>/evidence/` (including `evidence/live/`) for single-shell layout, zero horizontal overflow (`scrollWidth <= innerWidth`), English chrome, floating `Source/Preview`, and `Archived` read-only controls.
+4. Confirm `pageerror = 0`, `console.error = 0`, unexpected `HTTP >= 400 = 0`, and persisted CLI/API read-back after isolated writes.
+5. **Escaped-bug loop**: Reproduce minimally → document in [playbooks/by-theme.md](playbooks/by-theme.md) & [scenarios/qa-20-matrix.md](scenarios/qa-20-matrix.md) → add permanent assertion to the matching suite → re-run `run-verify.sh --live` and inspect fresh screenshots.
+6. **Cleanup**: Terminate only child PIDs spawned by this run (`kill "$pid"` / `Popen.terminate()` + `wait`). Never run `pkill python`, `killall`, or touch the live `42739` process. Delete temporary test output directories after review.

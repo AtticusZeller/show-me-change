@@ -453,10 +453,20 @@ def verify_sla_5_playwright_first_paint(base_url: str) -> dict:
             first_paint_ms = (time.perf_counter() - t0) * 1000.0
 
             expect(page.locator("#fileStream .file-card")).to_have_count(FILE_COUNT)
+            expect(page.locator(".file-head .file-mode")).to_have_count(0)
             page.locator('#sidebar .tree-file[data-open-file="src/mod_30.py"]').click()
-            expect(
-                page.locator('#fileStream .file-card[data-file="src/mod_30.py"] .diff-body .dline').first
-            ).to_be_visible()
+            mod30 = page.locator('#fileStream .file-card[data-file="src/mod_30.py"]')
+            expect(mod30.locator(".diff-body .dline").first).to_be_visible()
+            mod30.hover()
+            expect(mod30.locator(".float-mode-pill")).to_be_visible()
+
+            # Verify sidebar collapse does not squish 30-file workspace
+            page.locator("#focusToggleBtn").click()
+            expect(page.locator("#hubSidebar")).to_be_hidden()
+            ws_box = page.locator("#workspacePane").bounding_box()
+            assert ws_box and ws_box["width"] >= 1440 * 0.95, ws_box
+            page.keyboard.press("[")
+            expect(page.locator("#hubSidebar")).to_be_visible()
 
             page.close()
             ctx.close()

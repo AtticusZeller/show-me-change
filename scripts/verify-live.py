@@ -48,7 +48,7 @@ PR_MOBILE_VIEWPORTS = (
 SHELL_CHROME_SELECTOR = (
     "#hubHead, .hub-group-hdr, .hub-sig, .hub-more-btn, .hub-empty, #hubFilterBar, #hubSyncPop, "
     "#viewSwitch button, #inboxBtn, #prActions, #filesTreeToggle, #scopeToggle, "
-    "#scopePop .scope-all, #scopePop .scope-section-hdr, .file-mode button, .read-btn, .stale-pill, "
+    "#scopePop .scope-all, #scopePop .scope-section-hdr, .float-mode-pill button, .read-btn, .stale-pill, "
     ".topic-read-btn, .pr-desc-toggle, .m-bar, .rail-sec-title, .read-stat, "
     ".stale-banner > summary, #inboxSeg, .empty"
 )
@@ -269,6 +269,7 @@ def verify_hub_viewports(
         page = ctx.new_page()
         mon = attach_page_monitors(page)
         groups_checked = False
+        sidebar_toggle_checked = False
         zero_reload_switched = None
         open_count = 0
         merged_count = 0
@@ -334,6 +335,33 @@ def verify_hub_viewports(
             closed_toggle.click()
             groups_checked = True
 
+            # Desktop: verify toggle sidebar (#focusToggleBtn) expands workspace without squishing
+            if width > 900:
+                sb_before = page.locator("#hubSidebar").bounding_box()
+                page.locator("#focusToggleBtn").click()
+                page.locator("#hubSidebar").wait_for(state="hidden", timeout=5000)
+                ws_collapsed = page.locator("#workspacePane").bounding_box()
+                if not ws_collapsed or ws_collapsed["width"] < width * 0.95:
+                    vp_errors.append(
+                        f"hub {vp_label} sidebar toggle squished workspace: {ws_collapsed}"
+                    )
+                ov_collapsed = check_overflow(page)
+                if ov_collapsed["overflow"]:
+                    vp_errors.append(
+                        f"hub {vp_label} sidebar-collapsed overflow: "
+                        f"{ov_collapsed['scrollWidth']} > {ov_collapsed['innerWidth']}"
+                    )
+                page.locator("#focusToggleBtn").click()
+                page.locator("#hubSidebar").wait_for(state="visible", timeout=5000)
+                sb_after = page.locator("#hubSidebar").bounding_box()
+                if not sb_before or not sb_after or not (250 <= sb_after["width"] <= 270):
+                    vp_errors.append(
+                        f"hub {vp_label} sidebar failed to restore width: "
+                        f"before={sb_before} after={sb_after}"
+                    )
+                else:
+                    sidebar_toggle_checked = True
+
             # Desktop: verify left Reviews sidebar zero-reload PR switch (pushState)
             if width > 900 and open_count >= 2:
                 page.evaluate("() => { window.__liveShellToken = 'same-doc' }")
@@ -373,6 +401,7 @@ def verify_hub_viewports(
                 "merged_rows": merged_count,
                 "closed_rows": closed_count,
                 "groups_checked": groups_checked,
+                "sidebar_toggle_checked": sidebar_toggle_checked,
                 "zero_reload_switched": zero_reload_switched,
                 "pageerrors": len(mon["pageerrors"]),
                 "console_errors": len(mon["console_errors"]),
@@ -521,8 +550,12 @@ def verify_single_pr(
     pr_shots: list[str] = []
     checks = {
         "overview_dual_column": False,
+        "rail_no_root": False,
+        "pr_pill_menu": False,
+        "no_static_file_mode": False,
         "files_stream_cards": 0,
         "file_filter_checked": False,
+        "floating_mode_checked": None,
         "md_full_checked": None,
         "comments_panel_checked": False,
         "scope_popover_desktop": None,
@@ -552,6 +585,31 @@ def verify_single_pr(
             pr_errors.append(f"{label} desktop: Overview right metadata rail not visible")
         else:
             checks["overview_dual_column"] = True
+            rail_text = page.locator(".ov-rail").inner_text()
+            if "(root)" in rail_text:
+                pr_errors.append(f"{label} desktop: unexpected '(root)' label in Overview right rail")
+            else:
+                checks["rail_no_root"] = True
+
+        # Verify PR pill dropdown menu opens & closes cleanly via Escape (GET-only, zero writes)
+        pr_pill_btn = page.locator("#prGhBtn")
+        if pr_pill_btn.count() > 0 and pr_pill_btn.first.is_visible():
+            pr_pill_btn.first.click()
+            page.locator("#prPillMenu").wait_for(state="visible", timeout=5000)
+            menu_text = page.locator("#prPillMenu").inner_text()
+            for expected_item in (
+                "Open in GitHub",
+                "Copy GitHub URL",
+                "Copy branch name",
+                "Copy checkout command",
+                "Copy pull request number",
+            ):
+                if expected_item not in menu_text:
+                    pr_errors.append(f"{label} desktop: PR pill menu missing {expected_item!r}")
+            check_popover_bounds(page, "#prPillMenu", 1440, f"{label} desktop", pr_errors)
+            page.keyboard.press("Escape")
+            page.wait_for_function("() => !document.querySelector('#prPillMenu')", timeout=5000)
+            checks["pr_pill_menu"] = True
 
         ov_outline = check_overflow(page)
         if ov_outline["overflow"]:
@@ -581,6 +639,14 @@ def verify_single_pr(
             timeout=10000,
         )
         page.locator(".file-card[data-file], #root .empty").first.wait_for(state="visible", timeout=20000)
+
+        static_mode_count = page.locator(".file-head .file-mode").count()
+        if static_mode_count > 0:
+            pr_errors.append(
+                f"{label} desktop: found {static_mode_count} static .file-head .file-mode controls"
+            )
+        else:
+            checks["no_static_file_mode"] = True
 
         cards = page.locator(".file-card[data-file]")
         card_count = cards.count()
@@ -681,22 +747,40 @@ def verify_single_pr(
             if "is-collapsed" in md_cls:
                 md_card.locator(".file-toggle").click()
             md_card.scroll_into_view_if_needed()
-            full_btn = md_card.locator("button[data-set-mode='full']")
-            full_btn.click()
+            md_card.hover()
+            src_btn = md_card.locator(".float-mode-pill button[data-set-mode='diff']")
+            prev_btn = md_card.locator(".float-mode-pill button[data-set-mode='full']")
+            if src_btn.inner_text().strip() != "Source" or prev_btn.inner_text().strip() != "Preview":
+                pr_errors.append(
+                    f"{label} md floating mode pill expected Source/Preview, got "
+                    f"{src_btn.inner_text().strip()!r}/{prev_btn.inner_text().strip()!r}"
+                )
+            prev_btn.click()
             md_card.locator(".md-body, .empty").first.wait_for(state="visible", timeout=15000)
-            if full_btn.get_attribute("aria-pressed") != "true":
-                pr_errors.append(f"{label} md Full button aria-pressed != true for {md_card_path}")
+            if prev_btn.get_attribute("aria-pressed") != "true":
+                pr_errors.append(f"{label} md Preview button aria-pressed != true for {md_card_path}")
             ov_md = check_overflow(page)
             if ov_md["overflow"]:
                 pr_errors.append(
-                    f"{label} md Full ({md_card_path}) overflow: {ov_md['scrollWidth']} > {ov_md['innerWidth']}"
+                    f"{label} md Preview ({md_card_path}) overflow: "
+                    f"{ov_md['scrollWidth']} > {ov_md['innerWidth']}"
                 )
             shot_md = f"pr-{idx}-{slug}-md-full-1440x900.png"
             page.screenshot(path=str(out_dir / shot_md), full_page=False)
             pr_shots.append(shot_md)
             screenshots.append(shot_md)
             checks["md_full_checked"] = md_card_path
-            md_card.locator("button[data-set-mode='diff']").click()
+            checks["floating_mode_checked"] = "Source/Preview"
+            md_card.hover()
+            src_btn.click()
+            md_card.locator(".diff-body, .empty").first.wait_for(state="visible", timeout=15000)
+        elif card_count > 0:
+            first_card = cards.first
+            first_card.hover()
+            if first_card.locator(".float-mode-pill").is_visible():
+                checks["floating_mode_checked"] = "Diff/Full"
+            else:
+                pr_errors.append(f"{label} desktop: floating .float-mode-pill not visible on hover")
 
         # Verify Comments panel opens cleanly and closes via Escape
         inbox_btn = page.locator("#inboxBtn")
@@ -945,12 +1029,20 @@ def main(argv: list[str] | None = None) -> int:
             finally:
                 browser.close()
 
+    state_latencies = [
+        p["warm_api_state"]["latency_ms"]
+        for p in pr_results
+        if p.get("warm_api_state") and p["warm_api_state"].get("latency_ms") is not None
+    ]
+    max_state_ms = max(state_latencies) if state_latencies else None
+
     passed = len(global_errors) == 0 and len(write_attempts) == 0
     report = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "base_url": base_url,
         "max_prs": args.max_prs,
         "warm_state_budget_ms": WARM_STATE_BUDGET_MS,
+        "max_warm_state_ms": max_state_ms,
         "passed": passed,
         "write_attempts": write_attempts,
         "hub_api": hub_api_meta,
@@ -962,13 +1054,6 @@ def main(argv: list[str] | None = None) -> int:
     }
     report_path = out_dir / "live-report.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-    state_latencies = [
-        p["warm_api_state"]["latency_ms"]
-        for p in pr_results
-        if p.get("warm_api_state") and p["warm_api_state"].get("latency_ms") is not None
-    ]
-    max_state_ms = max(state_latencies) if state_latencies else None
     print(
         f"[verify-live] {'PASS' if passed else 'FAIL'} url={base_url} "
         f"hub_vps={len(hub_results)} prs={len(pr_results)} "

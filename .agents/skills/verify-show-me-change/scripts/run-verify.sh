@@ -174,6 +174,8 @@ required = [
     "scripts/test-review.sh",
     "scripts/verify-hub.py",
     "scripts/verify-ui.py",
+    "scripts/verify-e2e.py",
+    "scripts/verify-perf.py",
     "scripts/verify-live.py",
     "assets/index.html",
     "assets/markdown.js",
@@ -183,14 +185,6 @@ required = [
 missing = [p for p in required if not (root / p).is_file()]
 if missing:
     sys.exit(f"[doctor] FAIL: missing staged files: {', '.join(missing)}")
-
-optional_suites = ["scripts/verify-e2e.py", "scripts/verify-perf.py"]
-present_opt = [p for p in optional_suites if (root / p).is_file()]
-absent_opt = [p for p in optional_suites if not (root / p).is_file()]
-print(
-    f"[doctor] optional suites: present={present_opt or 'none'} "
-    f"pending={absent_opt or 'none'}"
-)
 
 sys.path.insert(0, str(root / "scripts"))
 import review, hub
@@ -263,30 +257,6 @@ STEPS_FILE="$OUT_DIR/logs/.steps.jsonl"
 : > "$STEPS_FILE"
 OVERALL_RC=0
 
-record_skipped_step() {
-  local name="$1"
-  local reason="$2"
-  echo "[verify] SKIP ${name} (${reason})"
-  python3 - "$STEPS_FILE" "$name" "$reason" <<'PY'
-import json, sys
-path, name, reason = sys.argv[1:]
-with open(path, "a", encoding="utf-8") as fh:
-    fh.write(
-        json.dumps(
-            {
-                "name": name,
-                "status": "skipped",
-                "returncode": 0,
-                "duration_s": 0.0,
-                "log": None,
-                "reason": reason,
-            }
-        )
-        + "\n"
-    )
-PY
-}
-
 run_step() {
   local name="$1"
   local ev_sub="$2"
@@ -353,35 +323,18 @@ PY
   fi
 }
 
-run_optional_pw_suite() {
-  local name="$1"
-  local ev_sub="$2"
-  local rel_script="$3"
-  local abs_script="$REPO_ROOT/$rel_script"
-  if [[ ! -f "$abs_script" ]]; then
-    record_skipped_step "$name" "${rel_script} not present"
-    return 0
-  fi
-  mkdir -p "$OUT_DIR/evidence/$ev_sub"
-  if grep -q -- '--out' "$abs_script"; then
-    run_step "$name" "$ev_sub" \
-      uv run --no-project --offline --with playwright==1.66.1 \
-      python "$abs_script" --out "$OUT_DIR/evidence/$ev_sub"
-  else
-    run_step "$name" "$ev_sub" \
-      uv run --no-project --offline --with playwright==1.66.1 \
-      python "$abs_script"
-  fi
-}
-
 SUMMARY_MODE="$MODE"
 if [[ "$MODE" == "full" ]]; then
   run_step "unittest" "" python3 -m unittest discover -s "$REPO_ROOT/scripts" -p "test_*.py" -v
   run_step "test-review" "" bash "$REPO_ROOT/scripts/test-review.sh"
   run_step "verify-hub" "hub" uv run --no-project --offline --with playwright==1.66.1 python "$REPO_ROOT/scripts/verify-hub.py"
   run_step "verify-ui" "ui" uv run --no-project --offline --with playwright==1.66.1 python "$REPO_ROOT/scripts/verify-ui.py"
-  run_optional_pw_suite "verify-e2e" "e2e" "scripts/verify-e2e.py"
-  run_optional_pw_suite "verify-perf" "perf" "scripts/verify-perf.py"
+  run_step "verify-e2e" "e2e" \
+    uv run --no-project --offline --with playwright==1.66.1 \
+    python "$REPO_ROOT/scripts/verify-e2e.py" --out "$OUT_DIR/evidence/e2e"
+  run_step "verify-perf" "perf" \
+    uv run --no-project --offline --with playwright==1.66.1 \
+    python "$REPO_ROOT/scripts/verify-perf.py" --out "$OUT_DIR/evidence/perf"
   if [[ $WITH_LIVE -eq 1 ]]; then
     SUMMARY_MODE="full+live"
     run_step "verify-live" "live" \
@@ -447,6 +400,16 @@ perf_report = load_report("perf-report.json")
 e2e_report = load_report("e2e-report.json")
 live_report = load_report("live-report.json")
 leaked = leaked_s.split() if leaked_s.strip() else []
+max_warm_state_ms = (
+    live_report.get("max_warm_state_ms")
+    if isinstance(live_report, dict)
+    else None
+)
+write_attempts = (
+    live_report.get("write_attempts", [])
+    if isinstance(live_report, dict)
+    else []
+)
 
 summary = {
     "timestamp_utc": datetime.now(timezone.utc).isoformat(),
@@ -458,6 +421,8 @@ summary = {
     "dirty_entries": int(dirty_s),
     "passed": int(overall_rc) == 0 and len(leaked) == 0,
     "suites": suites,
+    "max_warm_state_ms": max_warm_state_ms,
+    "write_attempts": write_attempts,
     "perf_metrics": perf_report,
     "e2e_report": e2e_report,
     "live_report": live_report,
@@ -470,6 +435,7 @@ summary = {
 print(f"[verify] summary: {out_dir / 'summary.json'}")
 print(
     f"[verify] mode={mode} head_sha={head_sha} suites={len(suites)} "
+    f"max_warm_state_ms={max_warm_state_ms} write_attempts={len(write_attempts)} "
     f"screenshots={len(screenshot_files)} leaked_pids={len(leaked)}"
 )
 PY

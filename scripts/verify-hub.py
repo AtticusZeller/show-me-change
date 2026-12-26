@@ -263,11 +263,25 @@ else:
                 assert desktop.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 desktop.screenshot(path=out / "1440x900.png")
 
-                # Focus toggle (⤢) collapses & restores left Reviews sidebar
+                # PR pill dropdown menu opens & closes cleanly via Escape
+                desktop.locator("#prGhBtn").click()
+                expect(desktop.locator("#prPillMenu")).to_be_visible()
+                expect(desktop.locator("#prPillMenu")).to_contain_text("Open in GitHub")
+                expect(desktop.locator("#prPillMenu")).to_contain_text("Copy checkout command")
+                desktop.keyboard.press("Escape")
+                expect(desktop.locator("#prPillMenu")).to_have_count(0)
+
+                # Focus toggle (⤢) collapses sidebar & expands workspace (>=95% width), then restores ~260px
+                before_sb = desktop.locator("#hubSidebar").bounding_box()
+                assert before_sb and 250 <= before_sb["width"] <= 270, before_sb
                 desktop.locator("#focusToggleBtn").click()
                 expect(desktop.locator("#hubSidebar")).to_be_hidden()
+                collapsed_ws = desktop.locator("#workspacePane").bounding_box()
+                assert collapsed_ws and collapsed_ws["width"] >= 1440 * 0.95, collapsed_ws
                 desktop.locator("#focusToggleBtn").click()
                 expect(desktop.locator("#hubSidebar")).to_be_visible()
+                restored_sb = desktop.locator("#hubSidebar").bounding_box()
+                assert restored_sb and 250 <= restored_sb["width"] <= 270, restored_sb
 
                 # 2. ?prefetch=1 on uninitialized beta#12 returns 204 and does NOT create sqlite on disk
                 beta_store = root / "beta/.git/show-me-change"
@@ -404,20 +418,42 @@ else:
                 expect(desktop.locator("#hubSyncBtn")).not_to_have_class(re.compile(r"\bspin\b"))
                 assert len(sync_posts) == 1, sync_posts
 
-                # 8. Diff/Full/Reviewed + comment + hub.py inbox/list & review.py CLI regression
+                # 8. Floating Source/Preview + left-gutter 💬 Draft comment + Reviewed + CLI regression
                 desktop.locator('#viewSwitch button[data-view="files"]').click()
                 doc_card = desktop.locator('.file-card[data-file="doc.md"]')
                 expect(doc_card.locator(".file-body")).to_contain_text("alpha 改后的全文")
-                expect(doc_card.locator('[data-card-mode="doc.md"] button[data-set-mode="diff"]')).to_have_text("Diff")
-                expect(doc_card.locator('[data-card-mode="doc.md"] button[data-set-mode="full"]')).to_have_text("Full")
+                expect(doc_card.locator(".file-head .file-mode")).to_have_count(0)
+                doc_card.hover()
+                expect(
+                    doc_card.locator('.float-mode-pill[data-card-mode="doc.md"] button[data-set-mode="diff"]')
+                ).to_have_text("Source")
+                expect(
+                    doc_card.locator('.float-mode-pill[data-card-mode="doc.md"] button[data-set-mode="full"]')
+                ).to_have_text("Preview")
+                doc_card.locator('.float-mode-pill[data-card-mode="doc.md"] button[data-set-mode="full"]').click()
+                expect(doc_card.locator(".md-body h1")).to_have_text("alpha 改后的全文")
+                doc_card.hover()
+                doc_card.locator('.float-mode-pill[data-card-mode="doc.md"] button[data-set-mode="diff"]').click()
+                expect(doc_card.locator(".diff-body")).to_contain_text("alpha 改后的全文")
                 expect(doc_card.locator('[data-card-read="doc.md"]')).to_contain_text("Reviewed")
-                doc_card.locator(".lno").first.click()
+                # Clicking diff code text must NOT open Draft composer; left gutter hover 💬 triggers Draft card
+                doc_card.locator(".diff-body .dline .code").first.click()
+                expect(doc_card.locator(".composer")).to_have_count(0)
+                first_dline = doc_card.locator(".diff-body .dline").first
+                first_dline.hover()
+                expect(first_dline.locator(".line-comment-btn")).to_be_visible()
+                first_dline.locator(".lno").click()
+                expect(doc_card.locator(".composer")).to_be_visible()
+                expect(doc_card.locator(".composer .composer-mode-pill")).to_contain_text("Comment")
+                expect(doc_card.locator('.composer [type="submit"]')).to_be_disabled()
                 doc_card.locator(".composer textarea").fill("请补一个金额示例。")
+                expect(doc_card.locator('.composer [type="submit"]')).to_be_enabled()
                 doc_card.locator('.composer [type="submit"]').click()
                 expect(doc_card.locator(".inline-thread")).to_contain_text("请补一个金额示例。")
                 doc_card.locator('[data-card-read="doc.md"]').click()
                 expect(doc_card.locator('[data-card-read="doc.md"]')).to_have_attribute("aria-pressed", "true")
                 expect(doc_card).to_have_class(re.compile(r"\bis-collapsed\b"))
+                expect(doc_card.locator(".card-float-tools")).to_be_hidden()
                 desktop.locator('#viewSwitch button[data-view="outline"]').click()
                 expect(desktop.locator(".topic-card")).to_have_count(1)
                 expect(desktop.locator(".topic-card")).to_contain_text("首页增加一段例子。")
@@ -547,7 +583,11 @@ else:
                 p_card = phone.locator('.file-card[data-file="doc.md"]')
                 expect(p_card.locator(".file-body")).to_contain_text("beta 改后的全文")
                 assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                expect(phone.locator("#mMode")).to_have_text("Source")
+                expect(phone.locator("#mMode")).to_have_attribute("aria-pressed", "false")
                 phone.locator("#mMode").tap()
+                expect(phone.locator("#mMode")).to_have_text("Preview")
+                expect(phone.locator("#mMode")).to_have_attribute("aria-pressed", "true")
                 expect(p_card.locator(".md-body h1")).to_have_text("beta 改后的全文")
                 details = p_card.locator(".frontmatter")
                 expect(details.locator("pre")).not_to_be_visible()
