@@ -1,52 +1,77 @@
 # Show Me Change
 
-一个本地审阅中心。电脑和手机打开同一个服务，就能看多个仓库的 GitHub PR，也可以接着看之前的本地审阅。
+一个本地多仓库代码审阅中心。电脑和手机打开同一个服务，即可审阅多个仓库的 GitHub PR 与本地审阅，并与 Agent 协同完成多轮批注与复审。
 
 ## 启动
 
-需要 Python 3.10 以上、Git 和已经登录的 GitHub CLI。运行时只用 Python 标准库。
+需要 Python 3.10 以上、Git 和已登录的 GitHub CLI（`gh`）。运行时仅依赖 Python 标准库。
 
 ```bash
 python3 scripts/hub.py --root ~/dev --port 42739
 ```
 
-打开 [审阅中心](http://127.0.0.1:42739/)。启动时会检查指定目录下一层的 Git 仓库，读取指向 github.com 的 `origin`。添加新仓库后重启服务。
+打开 [审阅中心](http://127.0.0.1:42739/)。启动时会扫描指定目录下一层带 `github.com` `origin` 的 Git 仓库；新增仓库后重启服务。
 
-手机访问时，在启动命令末尾加 `--host 0.0.0.0`。用电脑已有的虚拟专网地址替换链接中的 `127.0.0.1`。沿用原审阅页的本机和虚拟专网 IPv4 来源限制，没有账号和设备配对。能访问服务的设备可以读代码和修改本地批注、进度。
-
-## 添加到手机主屏幕
-
-在手机浏览器打开审阅中心，点右上角“安装”。iPhone 或 iPad 在 Safari 里点分享，选择“添加到主屏幕”。Android Chrome 在支持安装时会弹出系统提示。用普通 HTTP 访问电脑的专网地址时，请从浏览器菜单添加主屏幕快捷方式。访问审阅内容需要连到电脑。
-
-如果已有手机信任、与访问地址匹配的证书，可以在单独端口启动 HTTPS 实例，例如在启动命令中指定 `--port 42740 --cert fullchain.pem --key privkey.pem`。应用不会申请证书或更改网络设置。
+手机访问时在命令末尾加 `--host 0.0.0.0`，用电脑的虚拟专网 IPv4 替换 `127.0.0.1`。服务沿用本机与虚拟专网 IPv4 来源限制，没有账号和设备配对；可访问服务的设备可读代码并修改本地批注与已阅进度。需要 HTTPS 时，可在单独端口指定证书与私钥，例如 `--port 42740 --cert fullchain.pem --key privkey.pem`（不会自动申请证书）。手机端如需快捷入口，可直接从浏览器菜单添加到主屏幕。
 
 ## 日常使用
 
-- “进行中”包含草稿。“已关闭”只列出未合并就关闭的 PR。“本地”保留用分支或提交创建的审阅。用仓库下拉框和标题、编号、作者搜索缩小范围。
-- 打开首页时自动同步。页面保持打开时，默认每 3 分钟增量查询一次。点“同步”会重新拉取全部分页。单个仓库失败时保留上次的列表，并标出失败的仓库。
-- 打开 PR 默认看整个 PR 的净差异。点“概览”读中文说明。本地审阅有说明时优先打开概览。用左上角的返回箭头回到原列表。读完一组的所有相关文件，说明会跟着打勾。仅筛选部分提交时，勾选只记录所选内容。
-- 在“文件”里点文件名打开目录，点箭头或用 `j`、`k` 切换文件。点“原文”读所选范围内最后一次修改后的文件。Markdown 还可以点“预览”。选中文字后点“转到差异批注”，可定位到唯一匹配的新增行。其他情况请在差异中点行号或选择同一段的多行。未发送的草稿可以从批注收件箱找回。
-- 首页的行数来自 GitHub。详情使用 Git 按路径计算净变化，重命名计为删除旧文件再新增。打开“⋯ → 提交范围”，默认全选。只勾部分提交再点“应用”，同一文件的差异按提交顺序分段显示，行数逐次合计。点“已选”可重新选择。
-- GitHub 同步只读。打开详情时会按需拉取 Git 对象。审阅业务数据保存在各仓库 Git 公共目录的 `show-me-change/` 下，列表缓存在 `~/.cache/show-me-change/`。设备共用已保存的进度和讨论。未提交的草稿留在当前标签页。
+### Hub 首页
+
+- **「进行中 / 历史」双栏**：默认进入「进行中」，聚合全部未关闭的 GitHub PR（含草稿）与本地审阅；切换到「历史」时按需懒加载已合并与已关闭 PR。
+- **搜索与仓库胶囊精确筛选**：支持按仓库、标题、编号与作者组合搜索，也可点击仓库胶囊精确筛选单个仓库。
+- **协作信号**：列表行直接展示 `待复核`、未解决批注数、`已阅` 进度（含 `✓ 已阅` 完成标记）与 `本地` 标记，一眼识别需要人介入的审阅。
+- **同步与后退自动校准**：首页通过 `ETag` 自动同步并按需刷新；从审阅页返回或浏览器后退时自动校准最新的批注与已阅计数。单个仓库同步失败时保留上次缓存，并可通过同步浮层重试。
+
+### 审阅页
+
+- **概览**：展示中文主题说明卡片与 T3 Code 风格可折叠 PR 描述面板；支持在主题卡上一键「全已阅」并与文件已阅状态联动；直接点击文本块即可展开内联批注（拖选复制文本不误触）。
+- **文件视图**：采用 Linear 风格多文件纵向 Diff 流，配合侧栏文件树与 `j` / `k` 快捷键定位；将文件标为已阅后自动折叠收起（随时可点击展开，后续提交改到该文件时自动解除已阅并展开）；支持 `Diff / 全文` 切换（Markdown 全文支持目录锚点、宽表格横向滚动与折叠 YAML frontmatter）、单次提交筛选（在全部净改动与单个提交间切换），以及直接点击 Diff 行展开内联批注。
+- **批注收件箱**：集中查看未解决与已解决批注线程，置顶标示 Agent 已回复待复核的条目；支持行内回复、解决、重开、删除（仅允许删除已解决线程）以及点 `↗` 跳回对应文件行或概览条目。
+- **Linear 风格 GitHub PR 操作栏**：在 GitHub PR 审阅页提供 `Approve`、`Request changes`、`Merge`（下拉选择合并方式并带二次确认防误点）、`Close`（带二次确认）及 `GitHub ↗` 原页直达。
+
+### 数据与存储
+
+- 打开详情时按需拉取 Git 对象，详情页按路径计算净变化（重命名计为删旧增新）。
+- 审阅业务数据保存在各仓库 Git 公共目录的 `show-me-change/` 下，Hub 列表缓存在 `~/.cache/show-me-change/`，多设备共享已保存的进度与讨论。
 
 ## 给 Agent 使用
 
-在应用仓库执行 `bash scripts/install.sh`，将命令链接到 `~/.local/bin`。保留应用目录。`show-me-change --help` 可查看单份审阅的命令。使用 `show-me-change-hub` 启动中心。
+在本仓库执行 `bash scripts/install.sh`，将 `show-me-change` 与 `show-me-change-hub` 链接到 `~/.local/bin`（请保留本仓库目录）。运行 `show-me-change --help` 与 `show-me-change-hub --help` 查看完整参数。
 
 ```bash
-show-me-change --repo ~/dev/skills --review pr-144 status
-show-me-change --repo ~/dev/skills --review pr-144 comments --open
+# 跨仓库只读汇总（未解决批注 / 进行中 PR 与本地审阅）
+show-me-change-hub inbox --awaiting agent
+show-me-change-hub list
+
+# 单仓库定位审阅（支持 --pr <N> 免手拼 pr-<N>）与紧凑状态摘要
+show-me-change --repo ~/dev/skills list
+show-me-change --repo ~/dev/skills --pr 144 status --summary
+
+# 过滤查询批注、回复（支持文件/stdin 与一步解决）、多 ID 批量操作与原子 batch
+show-me-change --repo ~/dev/skills --pr 144 comments --needs-reply
+show-me-change --repo ~/dev/skills --pr 144 comments --awaiting-human --file README.md --item topic-1
+show-me-change --repo ~/dev/skills --pr 144 reply 3 --body-file - --resolve
+show-me-change --repo ~/dev/skills --pr 144 resolve 1 2
+show-me-change --repo ~/dev/skills --pr 144 reopen 1 2
+show-me-change --repo ~/dev/skills --pr 144 delete 1 2
+show-me-change --repo ~/dev/skills --pr 144 batch ops.json
+
+# 更新中文概览（支持全量替换与 HEAD 防覆盖校验）
+show-me-change --repo ~/dev/skills --pr 144 update outline.json --replace --expected-head <sha>
 ```
 
-在 Pi 里手动调用 `/skill:show-me-change` 生成或更新中文说明。PR 的审阅名用 `pr-编号`，例如 `pr-144`。列表和代码无需 Agent，生成中文说明需要活动的 Agent。
+面向用户的 `show-me-change` 技能位于独立的 `skills` 仓库，用于为 PR 或本地分支生成/更新中文概览并协同处理批注；未生成概览的 PR 同样可直接审阅代码与批注。
 
 ## 验证
 
+所有自动化回归与隔离浏览器验证统一通过仓内脚本执行（不触碰线上 `42739` 端口）：
+
 ```bash
-uv run python -m unittest discover -s scripts
-bash scripts/test-review.sh
-uv run --with playwright==1.66.1 python scripts/verify-hub.py
-uv run --with playwright==1.66.1 python scripts/verify-ui.py
+bash .agents/skills/verify-show-me-change/scripts/run-verify.sh --doctor
+bash .agents/skills/verify-show-me-change/scripts/run-verify.sh --out /tmp/smc-verify-run
 ```
 
-[浏览器验证和离线组件来源](references/runtime.md)包含 Chromium 安装方式以及 Plannotator 和 jsdiff 的许可证信息。
+该脚本依次在隔离临时环境中运行 `unittest`、`scripts/test-review.sh`、`scripts/verify-hub.py` 与 `scripts/verify-ui.py`，并把日志、截图与 `summary.json` 汇总到 `--out` 目录。
+
+更多分主题验证手册、20 人 QA 矩阵索引以及 Plannotator、`jsdiff`、`markdown-it` 的离线构建与许可证信息见 [运行时验证与离线组件说明](references/runtime.md)；Playwright Chromium 离线安装方式见 [verify-show-me-change 技能](.agents/skills/verify-show-me-change/SKILL.md)。

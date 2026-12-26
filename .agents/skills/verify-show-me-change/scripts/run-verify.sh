@@ -42,10 +42,14 @@ while [[ $# -gt 0 ]]; do
 done
 
 ACTIVE_CHILD_PID=""
+ACTIVE_STEP_TMP=""
 cleanup_on_signal() {
   if [[ -n "$ACTIVE_CHILD_PID" ]] && kill -0 "$ACTIVE_CHILD_PID" 2>/dev/null; then
     kill "$ACTIVE_CHILD_PID" 2>/dev/null || true
     wait "$ACTIVE_CHILD_PID" 2>/dev/null || true
+  fi
+  if [[ -n "$ACTIVE_STEP_TMP" && -d "$ACTIVE_STEP_TMP" ]]; then
+    rm -rf "$ACTIVE_STEP_TMP"
   fi
 }
 trap cleanup_on_signal INT TERM
@@ -67,6 +71,59 @@ print(" ".join(sorted(set(pids))))
 PY
 }
 
+collect_step_evidence() {
+  local step_tmp="$1"
+  local log_file="$2"
+  local dest_dir="$3"
+  python3 - "$step_tmp" "$log_file" "$dest_dir" <<'PY'
+import shutil, sys
+from pathlib import Path
+
+step_tmp = Path(sys.argv[1]).resolve()
+log_file = Path(sys.argv[2])
+dest_arg = sys.argv[3]
+dest_dir = Path(dest_arg) if dest_arg else None
+
+found = []
+seen = set()
+
+def register(candidate: Path):
+    try:
+        resolved = candidate.resolve()
+    except OSError:
+        return
+    if resolved in seen or not resolved.is_dir():
+        return
+    if not resolved.name.startswith("show-me-change-"):
+        return
+    seen.add(resolved)
+    found.append(resolved)
+
+if step_tmp.is_dir():
+    for entry in sorted(step_tmp.iterdir()):
+        register(entry)
+
+if log_file.is_file():
+    for raw in log_file.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if not line or "show-me-change-" not in line:
+            continue
+        for token in (line, *line.split()):
+            token = token.strip("'\",;:()[]")
+            if "show-me-change-" in token:
+                register(Path(token))
+
+if dest_dir is not None:
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    for src in found:
+        shutil.copytree(src, dest_dir, dirs_exist_ok=True)
+
+for src in found:
+    if step_tmp not in src.parents:
+        shutil.rmtree(src, ignore_errors=True)
+PY
+}
+
 check_doctor_basics() {
   echo "[doctor] repo_root: $REPO_ROOT"
   for bin in python3 git uv bash; do
@@ -74,7 +131,7 @@ check_doctor_basics() {
   done
 
   python3 - "$REPO_ROOT" <<'PY'
-import importlib.util, socket, sys
+import socket, sys
 from pathlib import Path
 
 root = Path(sys.argv[1]).resolve()
@@ -115,26 +172,25 @@ PY
 }
 
 run_playwright_doctor() {
-  local tmp_log
-  tmp_log="$(mktemp /tmp/smc-doctor-XXXXXX.log)"
-  local rc=0
+  local doctor_tmp tmp_log rc=0
+  doctor_tmp="$(mktemp -d /tmp/smc-doctor-XXXXXX)"
+  ACTIVE_STEP_TMP="$doctor_tmp"
+  tmp_log="$doctor_tmp/doctor.log"
   (
     cd "$REPO_ROOT"
-    uv run --no-project --offline --with playwright==1.66.1 python "$REPO_ROOT/scripts/verify-ui.py" --doctor
+    TMPDIR="$doctor_tmp" uv run --no-project --offline --with playwright==1.66.1 python "$REPO_ROOT/scripts/verify-ui.py" --doctor
   ) >"$tmp_log" 2>&1 || rc=$?
-  local first_line
-  first_line="$(head -n 1 "$tmp_log" 2>/dev/null || true)"
-  if [[ -n "$first_line" && -d "$first_line" && "$(basename "$first_line")" == show-me-change-ui-* ]]; then
-    rm -rf "$first_line"
-  fi
+  collect_step_evidence "$doctor_tmp" "$tmp_log" ""
   if [[ $rc -ne 0 ]]; then
     echo "[doctor] FAIL: Playwright Chromium doctor failed (rc=$rc):" >&2
     cat "$tmp_log" >&2
     echo "[doctor] Hint: uv run --no-project --with playwright==1.66.1 playwright install chromium" >&2
-    rm -f "$tmp_log"
+    rm -rf "$doctor_tmp"
+    ACTIVE_STEP_TMP=""
     return $rc
   fi
-  rm -f "$tmp_log"
+  rm -rf "$doctor_tmp"
+  ACTIVE_STEP_TMP=""
   echo "[doctor] playwright chromium: ok (offline)"
 }
 
@@ -176,25 +232,32 @@ run_step() {
   local ev_sub="$2"
   shift 2
   local log_file="$OUT_DIR/logs/${name}.log"
+  local step_tmp=""
   local t0 t1 rc=0
   t0="$(python3 -c 'import time; print(f"{time.monotonic():.3f}")')"
   echo "[verify] running ${name}..."
-  (
-    cd "$REPO_ROOT"
-    "$@"
-  ) >"$log_file" 2>&1 &
+  if [[ -n "$ev_sub" ]]; then
+    step_tmp="$(mktemp -d /tmp/smc-step-XXXXXX)"
+    ACTIVE_STEP_TMP="$step_tmp"
+    (
+      cd "$REPO_ROOT"
+      TMPDIR="$step_tmp" "$@"
+    ) >"$log_file" 2>&1 &
+  else
+    (
+      cd "$REPO_ROOT"
+      "$@"
+    ) >"$log_file" 2>&1 &
+  fi
   ACTIVE_CHILD_PID=$!
   wait "$ACTIVE_CHILD_PID" || rc=$?
   ACTIVE_CHILD_PID=""
   t1="$(python3 -c 'import time; print(f"{time.monotonic():.3f}")')"
 
   if [[ -n "$ev_sub" ]]; then
-    local printed_dir
-    printed_dir="$(head -n 1 "$log_file" 2>/dev/null || true)"
-    if [[ -n "$printed_dir" && -d "$printed_dir" && "$(basename "$printed_dir")" == show-me-change-* ]]; then
-      cp -a "$printed_dir/." "$OUT_DIR/evidence/$ev_sub/" 2>/dev/null || true
-      rm -rf "$printed_dir"
-    fi
+    collect_step_evidence "$step_tmp" "$log_file" "$OUT_DIR/evidence/$ev_sub"
+    rm -rf "$step_tmp"
+    ACTIVE_STEP_TMP=""
   fi
 
   local dur
