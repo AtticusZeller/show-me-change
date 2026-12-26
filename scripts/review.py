@@ -1516,13 +1516,19 @@ def edit_comment(state, number, data, author):
         note["replies"].append(
             {"author": author, "body": data["reply"], "created": datetime.now(timezone.utc).isoformat()}
         )
-    elif set(data) == {"delete"} and data["delete"] is True:
-        if not note["resolved"]:
+    elif set(data) == {"body"} and text(data["body"]):
+        note["body"] = data["body"]
+        note["edited"] = datetime.now(timezone.utc).isoformat()
+    elif data.get("delete") is True and set(data) <= {"delete", "force"}:
+        force = data.get("force", False)
+        if not isinstance(force, bool):
+            raise ValueError("force 必须为布尔值")
+        if not note["resolved"] and not (force and author == "user"):
             raise ValueError("只能删除已解决的批注")
         comments.remove(note)
         return {"deleted": number}
     else:
-        raise ValueError("请提供 resolved、非空 reply 或 delete: true")
+        raise ValueError("请提供 resolved、非空 body、非空 reply 或 delete: true")
     note["last_author"] = _last_author(note)
     return note
 
