@@ -530,7 +530,9 @@ def refresh_threads(repo, state):
         outdated = sha not in shas
         if "file" in note:
             path = note["file"]
-            if not outdated and "line" in note and "source_line" not in note:
+            if "base" in note:
+                outdated = outdated or note["base"] != state["base"] or note["head"] != state["head"]
+            elif not outdated and "line" in note and "source_line" not in note:
                 try:
                     note.update(source_range(file_diff(repo, state, sha, path), note))
                     migrated = True
@@ -674,7 +676,7 @@ class Review:
             self.cached_range = entry
             return entry
 
-    def validate_active_file(self, sha, path):
+    def active_range(self):
         if not self.path.is_file() or not self.path.stat().st_size:
             raise ValueError("请先运行 init")
         raw, source, last_pr = self._read_raw()
@@ -685,7 +687,10 @@ class Review:
         tip = last_pr if source["pr"] else revisions(source)
         if not tip:
             raise ValueError("无效的提交或文件")
-        base, head = tip[0], tip[1]
+        return tip[0], tip[1]
+
+    def validate_active_file(self, sha, path):
+        base, head = self.active_range()
         commit_files = self.range_index(base, head, include_stats=False)[4]
         if path not in commit_files.get(sha, ()):
             raise ValueError("无效的提交或文件")
@@ -711,6 +716,13 @@ class Review:
                 total -= old_size
             setattr(self, bytes_attr, total)
 
+    def validate_active_range_file(self, base, head, path):
+        if self.active_range() != (base, head):
+            raise ValueError("范围已变化，请刷新")
+        stats = self.range_index(base, head, include_stats=True)[3]
+        if path not in stats:
+            raise ValueError("无效的范围或文件")
+
     def cached_diff(self, sha, path):
         self.validate_active_file(sha, path)
         key = (sha, path)
@@ -718,6 +730,18 @@ class Review:
         if hit is not None:
             return hit[0]
         patch = _raw_file_diff(self.repo, sha, path)
+        self._lru_put(
+            self._diff_cache, "_diff_bytes", key, patch, len(patch.encode("utf-8", errors="replace"))
+        )
+        return patch
+
+    def cached_range_diff(self, base, head, path):
+        self.validate_active_range_file(base, head, path)
+        key = ("range", base, head, path)
+        hit = self._lru_get(self._diff_cache, key)
+        if hit is not None:
+            return hit[0]
+        patch = _raw_range_diff(self.repo, base, head, path)
         self._lru_put(
             self._diff_cache, "_diff_bytes", key, patch, len(patch.encode("utf-8", errors="replace"))
         )
@@ -762,6 +786,7 @@ class Review:
                 state.update(review=self.slug, title=title, base=base, head=head, commits=commits)
                 if include_stats:
                     state["stats"] = stats
+                    state["pr"] = source["pr"]
                 state["versions"] = versions(commits, state["items"], latest_files=latest_files)
                 migrated = migrate_versions(record, state)
                 state["reviewed"] = project_reviewed(
@@ -866,6 +891,34 @@ def file_diff(repo, state, sha, path):
     return _raw_file_diff(repo, sha, path)
 
 
+def _raw_range_diff(repo, base, head, path):
+    return run(
+        repo,
+        "git",
+        "--no-literal-pathspecs",
+        "diff",
+        *DIFF_OPTIONS,
+        base,
+        head,
+        "--",
+        f":(literal){path}",
+        f":(literal,exclude){path}/",
+    )
+
+
+def validate_range_file(repo, state, base, head, path):
+    if not text(base) or not text(head) or base != state["base"] or head != state["head"]:
+        raise ValueError("范围已变化，请刷新")
+    stats = state["stats"] if "stats" in state else diff_stats(repo, base, head)
+    if not isinstance(path, str) or path not in stats:
+        raise ValueError("无效的范围或文件")
+
+
+def range_diff(repo, state, base, head, path):
+    validate_range_file(repo, state, base, head, path)
+    return _raw_range_diff(repo, base, head, path)
+
+
 def _decode_blob(raw):
     if b"\x00" in raw:
         return {"content": None, "binary": True, "deleted": False}
@@ -947,10 +1000,13 @@ def source_range(patch, data):
 
 def add_comment(repo, state, data):
     required = {"item", "commit", "body"}
-    optional = {"file", "line", "end_line", "quote", "expected_item_version"}
+    optional = {"file", "line", "end_line", "quote", "expected_item_version", "base", "head"}
     if not required <= data.keys() <= required | optional or not text(data["body"]):
         raise ValueError("需要 item、commit 和非空 body")
     sha, key = data["commit"], data["item"]
+    has_range = "base" in data or "head" in data
+    if has_range and not ("base" in data and "head" in data and "file" in data):
+        raise ValueError("范围批注须同时提供 base、head 和 file")
     if "expected_item_version" in data:
         expected = data.pop("expected_item_version")
         if (
@@ -985,8 +1041,14 @@ def add_comment(repo, state, data):
         note.update(item_text=linked["text"], item_version=state["versions"]["items"][key])
     if "file" in data:
         path = data["file"]
-        note.update(source_range(file_diff(repo, state, sha, path), data))
-        note["outdated"] = state["versions"]["files"][path] != sha
+        if has_range:
+            if not isinstance(path, str) or state["versions"]["files"].get(path) != sha:
+                raise ValueError("范围批注的提交须为文件最新版本")
+            note.update(source_range(range_diff(repo, state, data["base"], data["head"], path), data))
+            note["outdated"] = False
+        else:
+            note.update(source_range(file_diff(repo, state, sha, path), data))
+            note["outdated"] = state["versions"]["files"][path] != sha
     state["comments"].append(note)
     state["next_id"] += 1
     return note
@@ -1020,9 +1082,21 @@ def file_params(query):
     return params["commit"][0], params["file"][0]
 
 
+def range_params(query):
+    params = parse_qs(query, strict_parsing=True, max_num_fields=3)
+    if set(params) != {"base", "head", "file"}:
+        raise ValueError("需要 base、head 和 file")
+    return params["base"][0], params["head"][0], params["file"][0]
+
+
 def diff(review, query):
     sha, path = file_params(query)
     return {"diff": review.cached_diff(sha, path)}
+
+
+def range_diff_api(review, query):
+    base, head, path = range_params(query)
+    return {"diff": review.cached_range_diff(base, head, path)}
 
 
 def file_content(review, query):
@@ -1149,6 +1223,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(state)
         if path == "/api/diff":
             return self.respond(diff(review, query))
+        if path == "/api/range":
+            return self.respond(range_diff_api(review, query))
         if path == "/api/file":
             return self.respond(file_content(review, query))
         self.send_error(404)
@@ -1168,7 +1244,7 @@ class Handler(BaseHTTPRequestHandler):
             with review.state(write=True) as state:
                 result = mark_reviewed(state, data)
         elif path == "/api/comments":
-            with review.state(write=True) as state:
+            with review.state(write=True, include_stats=("base" in data or "head" in data)) as state:
                 result = add_comment(review.repo, state, data)
         else:
             match = re.fullmatch(r"/api/comments/([1-9][0-9]*)", path)

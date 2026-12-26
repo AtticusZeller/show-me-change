@@ -331,9 +331,6 @@
         font-size: 13px;
         line-height: 20px;
       }
-      .picker {
-        position: relative;
-      }
       summary {
         user-select: none;
         list-style: none;
@@ -341,16 +338,6 @@
       }
       summary::-webkit-details-marker {
         display: none;
-      }
-      .picker summary {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        margin-left: -7px;
-        padding: 5px 7px;
-      }
-      .picker summary svg:last-child {
-        width: 13px;
       }
       .search {
         display: flex;
@@ -379,39 +366,124 @@
       #q::placeholder {
         color: var(--faint);
       }
-      .popover {
-        position: absolute;
-        z-index: 10;
-        top: 36px;
-        left: 0;
-        border: 1px solid var(--hair);
-        background: white;
-        box-shadow:
-          0 8px 25px #1e21321a,
-          0 1px 4px #1e21320a;
-        border-radius: 10px;
-        padding: 8px;
-        max-height: 65vh;
-        overflow: auto;
-        width: min(480px, 89vw);
+      #more {
+        position: relative;
       }
-      .choice {
-        display: flex;
-        align-items: baseline;
-        gap: 9px;
-        padding: 8px;
-        cursor: pointer;
-        border-radius: 6px;
+      #more > summary {
+        display: grid;
+        place-items: center;
+        width: 36px;
+        height: 36px;
+        color: var(--sub);
       }
+      #more > summary svg {
+        width: 20px;
+        fill: currentColor;
+        stroke: none;
+      }
+      #more[open] > summary,
+      #more summary:hover,
+      .popover a:hover,
+      .popover button:not(.solid):hover,
       .choice:hover {
         background: var(--wash);
       }
-      .choice b {
+      .popover {
+        position: absolute;
+        z-index: 15;
+        top: calc(100% + 4px);
+        right: 0;
+        width: min(220px, 90vw);
+        border: 1px solid var(--hair);
+        border-radius: 10px;
+        padding: 5px;
+        background: var(--paper);
+        box-shadow: 0 6px 24px #14162516;
         font-size: 13px;
-        font-weight: 500;
       }
-      .choice code {
-        font-size: 12px;
+      .popover :is(a, button:not(.solid), summary),
+      .scope-row,
+      .choice {
+        display: flex;
+        align-items: center;
+        text-align: left;
+        width: 100%;
+        padding: 8px 10px;
+        gap: 9px;
+        border-radius: 5px;
+        min-height: 36px;
+      }
+      .popover a.active,
+      #scopeChip,
+      .popover button[aria-pressed='true'] {
+        color: var(--accent);
+        background: var(--selected);
+      }
+      .popover:has(.picker[open]) {
+        width: min(408px, calc(100vw - 24px));
+      }
+      .popover:has(.picker[open]) > :not(.picker) {
+        display: none;
+      }
+      .popover summary small,
+      .scope-row button {
+        margin-left: auto;
+      }
+      .popover summary::after {
+        content: '›';
+        font-size: 18px;
+        color: var(--sub);
+      }
+      .picker[open] summary::after {
+        transform: rotate(90deg);
+      }
+      .scope-row {
+        border-block: 1px solid var(--hair);
+        border-radius: 0;
+      }
+      .scope-row label,
+      .choice {
+        display: flex;
+        gap: 9px;
+        cursor: pointer;
+        align-items: center;
+      }
+      .choice input,
+      .scope-row input {
+        width: 16px;
+        height: 16px;
+        flex-shrink: 0;
+        accent-color: var(--accent);
+        margin: 0;
+      }
+      .choice span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .choice small,
+      #revision {
+        font: 11px var(--mono);
+        color: var(--faint);
+      }
+      #revision {
+        display: block;
+        padding: 7px 10px;
+      }
+      #choices {
+        max-height: min(53dvh, 460px);
+        overflow: auto;
+        overscroll-behavior: contain;
+      }
+      @media (any-pointer: coarse) {
+        .popover :is(a, button, summary),
+        .choice,
+        .scope-row label,
+        #more > summary {
+          min-height: 42px;
+        }
+        .popover {
+          font-size: 14px;
+        }
       }
       #notice:not(:empty),
       .save-error:not(:empty) {
@@ -3279,6 +3351,213 @@
           flex-basis: 100%;
         }
       }
+      #toolbar .search {
+        margin-left: 0;
+      }
+      .file-modes button[aria-pressed='true'] {
+        font-weight: 500;
+      }
+      .tree-heading .file-pos {
+        display: none;
+      }
+      .file-view .tree-heading .file-steps {
+        margin-left: auto;
+      }
+      .tree-reader .patch-tools .file-state {
+        margin-left: auto;
+      }
+      .tree-reader .patch-tools .file-name {
+        font-family: inherit;
+        font-size: 13px;
+      }
+      #panel.reading .hero .meta code,
+      .brand .slash {
+        display: none;
+      }
+      #panel.reading .hero {
+        padding: 10px 0 0;
+      }
+      #panel.reading .hero > div:first-child {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        min-width: 0;
+      }
+      #panel.reading .hero h1 {
+        font-size: 16px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      #panel.reading .hero .meta {
+        flex-shrink: 0;
+        margin: 0;
+      }
+      @media (max-width: 780px) {
+        #more > summary {
+          width: 38px;
+        }
+        .brand .views {
+          margin-left: auto;
+          flex: 0 1 155px;
+        }
+        .brand #inbox {
+          margin-left: 0;
+        }
+        .brand #reviewKey {
+          display: block;
+          max-width: 26vw;
+          font: 12px system-ui;
+        }
+        .brand .home-link:not([href]) ~ #reviewKey {
+          display: none;
+        }
+        .brand {
+          gap: 2px;
+        }
+        #panel.reading .hero {
+          display: none;
+        }
+        #toolbar .search {
+          margin-right: 0;
+        }
+        #toolbar #scopeChip {
+          white-space: nowrap;
+        }
+        #toolbar button {
+          min-height: 38px;
+        }
+        .tree-reader .patch-tools .file-modes {
+          margin-right: auto;
+        }
+      }
+      #panel[data-layout='inbox'] .hero {
+        display: none;
+      }
+      .popover {
+        max-height: calc(100dvh - 60px);
+        overflow: auto;
+      }
+      .patch-subject {
+        display: flex;
+        gap: 10px;
+        align-items: baseline;
+        padding: 9px 12px;
+        background: var(--wash);
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+      .patch-subject small {
+        font: 11px var(--mono);
+        color: var(--sub);
+      }
+      .file-view .tree-reader.stacked .patch .reader-body {
+        max-height: none;
+        overscroll-behavior: auto;
+      }
+      .file-view .tree-reader.stacked section + section .patch {
+        margin-top: 8px;
+      }
+      .tree-reader .patch-tools[hidden] {
+        display: none;
+      }
+      #panel[data-layout='inbox'] .inbox-head {
+        padding-block: 6px;
+      }
+      #panel[data-layout='inbox'] .byline code {
+        display: none;
+      }
+      .brand #more summary {
+        list-style: none;
+      }
+      .brand #more > .popover .picker summary {
+        margin: 0;
+      }
+      @media (max-width: 780px) {
+        .brand #more .popover {
+          position: fixed;
+          top: calc(48px + env(safe-area-inset-top));
+          right: 12px;
+        }
+        .file-view .tree-reader.stacked {
+          overflow: auto;
+          max-height: calc(100dvh - 146px);
+        }
+        .brand #reviewKey {
+          font-size: 11px;
+        }
+        .file-view .tree-reader .patch .reader-body {
+          max-height: calc(
+            100dvh - 222px - var(--related-height, 0px) - env(safe-area-inset-bottom) - env(safe-area-inset-top)
+          );
+        }
+      }
+      .file-view[data-tree-open='true'] .file-bar .file-steps {
+        display: none;
+      }
+      .file-view[data-tree-open='true'] .file-picker-name {
+        display: none;
+      }
+      .file-view .file-picker-name {
+        white-space: nowrap;
+      }
+      .popover .choice small {
+        white-space: nowrap;
+      }
+      .brand .popover .picker summary {
+        display: flex;
+      }
+
+      @media (max-height: 500px) {
+        #choices {
+          max-height: calc(100dvh - 186px);
+        }
+        .popover {
+          max-height: calc(100dvh - 64px);
+        }
+      }
+      .counts span.removed {
+        color: #b03b3b;
+      }
+      .related summary::before,
+      .frontmatter summary::before {
+        content: '›';
+        display: inline-block;
+        margin-right: 6px;
+      }
+      :is(.related, .frontmatter)[open] > summary::before {
+        transform: rotate(90deg);
+      }
+      .unpin {
+        font-size: 12px;
+        color: var(--accent);
+        padding: 6px 0;
+      }
+      :is(a, button, summary) {
+        -webkit-tap-highlight-color: transparent;
+      }
+      @media (pointer: coarse) {
+        kbd {
+          display: none;
+        }
+        .patch-tools .file-modes button,
+        .tree-reader .patch-tools .file-state {
+          min-height: 40px;
+        }
+      }
+      @media (max-width: 780px) {
+        .brand .home-link[data-back] ~ #reviewKey {
+          display: block;
+        }
+        #mobileKey:not(:empty) {
+          display: none;
+        }
+      }
+      @media (pointer: coarse) {
+        #toolbar .search kbd {
+          display: none;
+        }
+      }
     </style>
   </head>
   <body>
@@ -3291,17 +3570,42 @@
           <b>Show Me Change</b></a
         ><span class="slash">/</span><small id="reviewKey"></small>
         <nav class="push views">
-          <a href="?view=outline" aria-label="功能清单" data-view="outline">概览</a
-          ><a href="?view=split&by=file&mode=full" aria-label="按文件" data-view="files">文件</a
-          ><a href="?view=split" aria-label="源码对照" data-view="split">对照</a
-          ><a href="?view=history" aria-label="提交时间线" data-view="history">提交</a>
+          <a href="?view=split&by=file" aria-label="按文件" data-view="files">文件</a>
+          <a href="?view=outline" aria-label="功能清单" data-view="outline">概览</a>
         </nav>
-        <button id="inbox" class="quiet" title="批注收件箱" aria-label="批注收件箱"></button>
+        <button id="inbox" class="quiet" title="批注" aria-label="批注收件箱"></button>
+        <details id="more" hidden>
+          <summary aria-label="更多" title="更多">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="5" cy="12" r="1.6" />
+              <circle cx="12" cy="12" r="1.6" />
+              <circle cx="19" cy="12" r="1.6" />
+            </svg>
+          </summary>
+          <div class="popover">
+            <details class="picker">
+              <summary id="selection">提交范围</summary>
+              <div class="commit-options">
+                <div class="scope-row">
+                  <label><input id="allCommits" type="checkbox" />全选</label
+                  ><button class="solid" data-action="apply-scope">应用</button>
+                </div>
+                <div id="choices"></div>
+              </div>
+            </details>
+            <a href="?view=history" aria-label="提交时间线" data-view="history">提交记录</a>
+            <a href="?view=split" aria-label="源码对照" data-view="split">源码对照</a>
+            <button id="treeWrap" data-action="wrap">自动换行</button>
+            <button id="annotated">有批注</button>
+            <button id="refresh">刷新</button>
+            <small id="revision"></small>
+          </div>
+        </details>
       </div>
     </header>
     <div class="wrap">
       <div id="notice" role="status"></div>
-      <div id="loading">正在读取审阅记录…</div>
+      <div id="loading">加载中…</div>
       <div id="panel" hidden>
         <div class="hero">
           <div>
@@ -3315,16 +3619,6 @@
           </div>
         </div>
         <div id="toolbar" class="row">
-          <details class="picker">
-            <summary id="selection"></summary>
-            <div class="popover">
-              <div class="row">
-                <b>选择提交</b><button data-action="clear" class="quiet push">全部提交</button
-                ><button data-action="close" class="solid">完成</button>
-              </div>
-              <div id="choices"></div>
-            </div>
-          </details>
           <label class="search"
             ><svg viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="10" cy="10" r="6.8" />
@@ -3333,12 +3627,10 @@
               >/</kbd
             ></label
           >
-          <button id="unread">未读</button><button id="annotated">有批注</button
-          ><button id="reset" class="quiet">重置筛选</button
-          ><button class="quiet" id="foldAll">收起全部</button> <span class="push live muted" id="sync"></span
-          ><button id="refresh" class="quiet icon-btn" aria-label="刷新" title="刷新">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10A8 8 0 1 0 19 16 M20 4v6h-6" /></svg>
-          </button>
+          <button id="unread">未读</button>
+          <button id="scopeChip" data-action="edit-scope" hidden></button>
+          <button id="reset" aria-label="重置筛选" class="quiet">重置</button>
+          <button class="quiet push" id="foldAll">展开细节</button><span class="live muted" id="sync"></span>
         </div>
         <div class="layout">
           <aside></aside>
@@ -3433,6 +3725,7 @@
         fullFile = ['full', 'preview', 'raw'].includes(params.get('mode')),
         preferSource = params.get('mode') === 'raw',
         selectedPath = params.get('file') || '',
+        pinned = params.get('revision'),
         treeOpen = false,
         treeReturnY = 0,
         showNotes = params.get('panel') === 'comments',
@@ -3460,7 +3753,9 @@
         }
         const text = binary ? (stats.length === 1 ? '二进制' : `${binary} 项二进制改动`) : ''
         const counts =
-          stats.length && binary === stats.length ? '' : `<span>+${added}</span><span>−${removed}</span>`
+          stats.length && binary === stats.length
+            ? ''
+            : `${added ? `<span>+${added}</span>` : ''}${removed ? `<span class="removed">−${removed}</span>` : ''}`
         return `<span class="counts" title="${label}新增 ${added} 行，删除 ${removed} 行${text ? '，' + text : ''}">${counts}${text}</span>`
       }
       function scopeCounts(path) {
@@ -3511,7 +3806,7 @@
             : '<small class="historical">历史版本</small>'
         if (selected.size && data.commits.some((c) => !active(c.sha) && c.files.includes(path)))
           return '<small class="historical" title="切回全部提交，核对完整文件后再标为已阅">仅部分提交</small>'
-        return `<button class="file-state" data-action="reviewFile" data-file="${esc(path)}" ${pressed(marked('files', path))}>${fileStatus(path)}</button>`
+        return `<button class="file-state" aria-label="${marked('files', path) ? '取消已阅' : '标为已阅'}" data-action="reviewFile" data-file="${esc(path)}" ${pressed(marked('files', path))}>${fileStatus(path)}</button>`
       }
       function updateProgress() {
         progress()
@@ -3530,6 +3825,7 @@
         document.querySelectorAll('[data-action="reviewFile"]').forEach((btn) => {
           const path = btn.dataset.file
           btn.textContent = fileStatus(path)
+          btn.setAttribute('aria-label', marked('files', path) ? '取消已阅' : '标为已阅')
           btn.setAttribute('aria-pressed', marked('files', path))
           btn.classList.toggle('changed', changedSinceReview('files', path))
         })
@@ -3537,10 +3833,6 @@
           const path = label.parentElement.dataset.path
           label.textContent = marked('files', path) ? '✓' : changedSinceReview('files', path) ? '有新改动' : ''
           label.classList.toggle('fresh', changedSinceReview('files', path))
-        })
-        document.querySelectorAll('[data-paths]').forEach((label) => {
-          const paths = JSON.parse(label.dataset.paths)
-          label.textContent = `${paths.filter((path) => marked('files', path)).length}/${paths.length}`
         })
         document
           .querySelectorAll('[data-related]')
@@ -3746,6 +4038,8 @@
             if (selectedPath) url.searchParams.set('file', selectedPath)
           } else if (focusId) url.searchParams.set('item', focusId)
         }
+        if (pinned && treeMode && view === 'split') url.searchParams.set('revision', pinned)
+        else url.searchParams.delete('revision')
         url.searchParams.delete('commit')
         selected.forEach((sha) => url.searchParams.append('commit', sha))
         const topics = [...expandedTopics]
@@ -3762,9 +4056,10 @@
         treeMode = p.get('by') === 'file'
         treeOpen = false
         showNotes = p.get('panel') === 'comments'
-        fullFile = p.has('mode')
+        fullFile = ['raw', 'full', 'preview'].includes(p.get('mode'))
         preferSource = p.get('mode') === 'raw'
         selectedPath = p.get('file') || ''
+        pinned = p.get('revision')
         focusId = p.get('item') || ''
         unread = p.has('unread')
         annotated = p.has('annotated')
@@ -3776,22 +4071,40 @@
         refreshFilter()
         window.scrollTo(0, 0)
       })
-      function chooseScope() {
-        const unknown = [...selected].filter((sha) => !bySha.has(sha))
-        $('#selection').classList.toggle('scoped', !!selected.size)
-        $('#selection').innerHTML =
-          icon('M2 12h5m10 0h5M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0') +
-          (selected.size ? `已选 ${selected.size} 次提交` : '全部提交') +
-          collapse
-        $('#choices').innerHTML =
-          [...data.commits]
-            .reverse()
-            .map(
-              (c) =>
-                `<label class="choice"><input type="checkbox" data-sha="${c.sha}" ${check(selected.has(c.sha))}><div><b>${esc(c.subject)}</b><br><code>${short(c.sha)}</code> <small>${esc(c.author)} · ${clock(c.date)} · ${c.files.length} 个文件</small> ${lineCounts(Object.values(c.stats))}</div></label>`,
-            )
-            .join('') + (unknown.length ? '<small>部分已选提交已移出当前分支，可切回全部提交。</small>' : '')
+      function syncChoices() {
+        const boxes = $('#choices').querySelectorAll('input[data-sha]')
+        const count = [...boxes].filter((input) => input.checked).length
+        $('#allCommits').checked = count === boxes.length
+        $('#allCommits').indeterminate = count > 0 && count < boxes.length
+        $('[data-action=apply-scope]').disabled = !count
       }
+      function chooseScope() {
+        const unknown = [...selected].some((sha) => !bySha.has(sha))
+        const count = data.commits.filter((c) => active(c.sha)).length
+        $('#scopeChip').hidden = !selected.size
+        $('#scopeChip').textContent = unknown ? '提交已变' : `已选 ${count}/${data.commits.length}`
+        $('#selection').innerHTML =
+          `提交范围 <small>${selected.size ? count + '/' + data.commits.length : '全部'}</small>`
+        $('#revision').textContent = short(data.base) + ' … ' + short(data.head)
+        $('#choices').innerHTML = [...data.commits]
+          .reverse()
+          .map(
+            (c) =>
+              `<label class="choice"><input type="checkbox" data-sha="${c.sha}" ${check(active(c.sha))}><span>${esc(c.subject)} <small>${short(c.sha)}</small></span></label>`,
+          )
+          .join('')
+        syncChoices()
+      }
+      function closeMenu() {
+        $('.picker').open = false
+        $('#more').open = false
+      }
+      $('.picker').addEventListener('toggle', () => {
+        if ($('.picker').open) chooseScope()
+      })
+      $('#more').addEventListener('toggle', () => {
+        if (!$('#more').open) $('.picker').open = false
+      })
       function progress() {
         const scope = data.items.filter((item) => commitsOf(item).length)
         const label = $('.progress small')
@@ -3820,6 +4133,8 @@
         $('#annotated').setAttribute('aria-pressed', annotated)
         $('#panel').dataset.layout = showNotes ? 'inbox' : view
         $('.picker').hidden = data.commits.length <= 1 && !selected.size
+        $('#treeWrap').hidden = showNotes || !treeMode || view !== 'split' || !!$('.tree-reader .markdown')
+        $('#treeWrap').setAttribute('aria-pressed', wrapLines)
         const hasTopics = data.items.some(inReview)
         $('[data-view=outline]').hidden = $('[data-view=split]').hidden = !hasTopics
         $('#panel').classList.toggle('reading', !showNotes && view === 'split' && treeMode)
@@ -3873,7 +4188,7 @@
       try {
         wrapLines = localStorage.getItem('smc/wrap') !== 'off'
       } catch {}
-      function diffBox(key, pairs) {
+      function diffBox(key, pairs, { net = false, stacked = false, first = true } = {}) {
         if (!pairs.length || !patches.has(key) || patches.get(key) === false) return ''
         const search = $('#q').value.trim().toLowerCase()
         const matched = search && pairs.find(([, path]) => path.toLowerCase().includes(search))
@@ -3885,15 +4200,14 @@
         const [sha, path] = pairs[index]
         patches.set(key, pairs[index])
         lastFile.set(key, pairs[index])
-        const tree = key === 'tree-file'
+        const tree = key === 'tree-file' || stacked
         const markdown = /\.(md|mdown|markdown|mkd)$/i.test(path)
         const full = tree && fullFile
         const preview = full && markdown && !preferSource
         const mode = preview ? 'preview' : full ? 'full' : 'diff'
-        const noteCount = data.comments.filter((c) => !c.resolved && c.file === path && c.commit === sha).length
-        const hasDraft = [...drafts.values()].some(
-          (d) => d.source?.file === path && d.source.commit === sha && d.body?.trim(),
-        )
+        const noteCount = tree ? fileNoteCount(path) : 0
+        const hasDraft =
+          tree && [...drafts.values()].some((d) => d.body?.trim() && matchesPatch(d.source, path))
         const tag = preview ? 'div' : 'pre'
         const options = pairs
           .map(
@@ -3901,18 +4215,29 @@
               `<option value="${i}" ${i === index ? 'selected' : ''}>${short(s)} · ${esc(f)}</option>`,
           )
           .join('')
-        return `<div class="patch ${wrapLines ? '' : 'nowrap'}" data-commit="${sha}" data-path="${esc(path)}" data-mode="${mode}">
-          <div class="row patch-tools">
-            ${pairs.length > 1 ? `<select aria-label="选择提交与文件" title="${esc(path)}" data-pairs="${esc(JSON.stringify(pairs))}">${options}</select>` : `<span class="file-name" title="${esc(path)} · ${short(sha)}">${esc(path)}</span>`}
-            ${lineCounts([bySha.get(sha).stats[path]], '本次提交 · ')}
-            ${tree ? `<div class="file-modes">${markdown ? `<button data-action="preview-mode" ${pressed(preview)}>预览</button>` : ''}<button data-action="full-mode" ${pressed(mode === 'full')}>${markdown ? '原文' : '改后全文'}</button><button data-action="diff-mode" title="逐行对照与批注" ${pressed(!full)} aria-label="差异">差异${noteCount ? ' · ' + noteCount : hasDraft ? ' · 草稿' : ''}</button></div>` : `<button class="quiet" data-action="read-file">${markdown ? '预览' : '全文'}</button>`}
-            ${fileButton(path, sha)}
-            ${preview ? '' : `<button class="quiet icon-btn" data-action="wrap" title="自动换行" aria-label="自动换行" ${pressed(wrapLines)}>${wrapIcon}</button>`}
+        const label =
+          !tree && pairs.length > 1
+            ? `<select aria-label="选择提交与文件" title="${esc(path)}" data-pairs="${esc(JSON.stringify(pairs))}">${options}</select>`
+            : `<span class="file-name" title="${esc(path)}">${esc(path)}</span>`
+        const modes = `<div class="file-modes"><button data-action="diff-mode" ${pressed(!full)} aria-label="差异">差异${noteCount ? ' · ' + noteCount : hasDraft ? ' · 草稿' : ''}</button>${markdown ? `<button data-action="preview-mode" ${pressed(preview)}>预览</button>` : ''}<button data-action="full-mode" ${pressed(mode === 'full')}>原文</button></div>`
+        const tools = tree
+          ? modes
+          : `<button class="quiet" data-action="read-file">${markdown ? '预览' : '全文'}</button>`
+        const stats = tree ? '' : lineCounts([bySha.get(sha).stats[path]])
+        const wrap =
+          preview || tree
+            ? ''
+            : `<button class="quiet icon-btn" data-action="wrap" title="自动换行" aria-label="自动换行" ${pressed(wrapLines)}>${wrapIcon}</button>`
+        return `<div class="patch ${wrapLines ? '' : 'nowrap'}" data-commit="${sha}" data-path="${esc(path)}" data-mode="${mode}" ${net ? `data-base="${data.base}" data-head="${data.head}"` : ''}>
+          <div class="row patch-tools" ${first ? '' : 'hidden'}>
+            ${label}${stats}${tools}${fileButton(path, stacked ? data.versions.files[path] : sha)}${wrap}
             ${tree ? '' : `<button data-action="hide" class="quiet icon-btn" title="收起源码" aria-label="收起源码">${collapse}</button>`}
-          </div><${tag} class="reader-body${preview ? ' markdown' : ''}" tabindex="0" ${full ? 'role="region"' : ''} aria-label="${full ? '改后全文' : '源码差异'}"><i class="loading">正在载入…</i></${tag}></div>`
+          </div>${stacked ? `<div class="patch-subject"><small>${short(sha)}</small> ${esc(bySha.get(sha).subject)}</div>` : ''}<${tag} class="reader-body${preview ? ' markdown' : ''}" tabindex="0" ${full ? 'role="region"' : ''} aria-label="${preview ? '文档预览' : full ? '改后全文' : '源码差异'}"><i class="loading">正在载入…</i></${tag}></div>`
       }
       function toggleWrapping() {
         wrapLines = !wrapLines
+        $('#treeWrap').setAttribute('aria-pressed', wrapLines)
+        closeMenu()
         try {
           localStorage.setItem('smc/wrap', wrapLines ? 'on' : 'off')
         } catch {}
@@ -3930,7 +4255,7 @@
           const line = pre.children[lo]
           const y = line?.getBoundingClientRect().top
           box.classList.toggle('nowrap', !wrapLines)
-          box.querySelector('[data-action="wrap"]').setAttribute('aria-pressed', wrapLines)
+          box.querySelector('[data-action="wrap"]')?.setAttribute('aria-pressed', wrapLines)
           if (line) pre.scrollTop += line.getBoundingClientRect().top - y
         }
       }
@@ -4023,6 +4348,8 @@
           box.closest('.split') ? 'split' : 'list',
           box.closest('[data-key]').dataset.key,
           box.dataset.commit,
+          box.dataset.base,
+          box.dataset.head,
           box.dataset.path,
           box.dataset.mode,
         ])
@@ -4052,6 +4379,8 @@
             comment.resolved ||
             comment.file !== box.dataset.path ||
             comment.commit !== box.dataset.commit ||
+            comment.base !== box.dataset.base ||
+            comment.head !== box.dataset.head ||
             !comment.line
           )
             continue
@@ -4212,7 +4541,10 @@
         const { mode, commit, path } = box.dataset
         const preview = mode === 'preview'
         const isTree = box.closest('[data-key]')?.dataset.key === 'tree-file'
-        const reqPath = (mode === 'diff' ? 'diff?' : 'file?') + new URLSearchParams({ commit, file: path })
+        const reqPath =
+          box.dataset.base && mode === 'diff'
+            ? 'range?' + new URLSearchParams({ base: box.dataset.base, head: box.dataset.head, file: path })
+            : (mode === 'diff' ? 'diff?' : 'file?') + new URLSearchParams({ commit, file: path })
         const seq = (Number(box.dataset.fillSeq) || 0) + 1
         box.dataset.fillSeq = String(seq)
         box.dataset.loading = '1'
@@ -4263,23 +4595,10 @@
             latest.set(path, bySha.get(sha))
         }
         if (!names.length) return ''
-        const type = (f) =>
-          /\.(md|rst|txt)$/i.test(f)
-            ? '文档与规则'
-            : /\.(toml|yaml|yml|json)$/i.test(f)
-              ? '配置'
-              : '代码、测试与资源'
-        const grouped = unique(names.map(type))
+        const grouped = names
           .map(
-            (t) =>
-              `<div class="bucket">${t}</div>` +
-              names
-                .filter((f) => type(f) === t)
-                .map(
-                  (f) =>
-                    `<div class="file-row"><button class="path" data-action="file" data-pair="${esc(JSON.stringify([latest.get(f).sha, f]))}">${esc(f)}</button>${commit ? lineCounts([commit.stats[f]]) : scopeCounts(f)}${fileButton(f, latest.get(f).sha)}</div>`,
-                )
-                .join(''),
+            (f) =>
+              `<div class="file-row"><button class="path" data-action="file" data-pair="${esc(JSON.stringify([latest.get(f).sha, f]))}">${esc(f)}</button>${commit ? lineCounts([commit.stats[f]]) : scopeCounts(f)}${fileButton(f, latest.get(f).sha)}</div>`,
           )
           .join('')
         return `<div class="files" data-key="${key}"><details data-files ${filesOpen.has(key) ? 'open' : ''}><summary>涉及 ${names.length} 个文件</summary>${grouped}</details>${diffBox(key, pairs)}</div>`
@@ -4320,7 +4639,7 @@
                 ? `<button class="jump" data-action="jump" data-cid="${c.id}" ${!item ? 'disabled' : ''}>定位到第 ${item ? itemIndex(item) : '?'} 条说明 ↗</button>`
                 : `<button class="jump" data-action="jump" data-cid="${c.id}" ${!bySha.has(c.commit) ? 'disabled' : ''}>定位到提交 ↗</button>`
         return `<div class="discussion" data-key="note-${c.id}">
-          <div class="row byline"><strong>你</strong><time>${clock(c.created)}</time>${inline ? '' : `<code>${short(c.commit)}</code>`}
+          <div class="row byline"><strong>你</strong><time>${clock(c.created)}</time>
             ${agentReplied ? '<span class="pill smc-followup">Agent 已回复</span>' : ''}${c.outdated ? '<span class="pill pending">已过期</span>' : ''}${c.resolved ? '<small>已解决</small>' : ''}</div>
           ${changed ? `<div class="note-context">批注时的说明 · ${prose(c.item_text)}</div>` : ''}
           ${locateBtn}
@@ -4362,7 +4681,20 @@
       function openEditor(context, target, restoredKey) {
         if (editor.disabled || !target?.isConnected) return
         const { reply, commit, quote, file, line, item } = context
-        const key = restoredKey ?? JSON.stringify([reply, commit, item, file, line, quote])
+        const patch = target.closest('.patch')
+        if (file && patch?.dataset.base)
+          Object.assign(context, { base: patch.dataset.base, head: patch.dataset.head })
+        const key =
+          restoredKey ??
+          JSON.stringify([
+            reply,
+            commit,
+            item,
+            file,
+            line,
+            quote,
+            ...(context.base ? [context.base, context.head] : []),
+          ])
         const previous = drafts.get(key)
         if (item && !file)
           context.expected_item_version = previous?.source?.expected_item_version ?? data.versions.items[item]
@@ -4399,10 +4731,8 @@
         }
         $('#recoverQuote').hidden = !stale
         $('#compose [type=submit]').hidden = !!stale
-        $('#compose-title').textContent = reply ? '回复批注' : file ? '行批注' : '文字批注'
-        $('#anchor').textContent = reply
-          ? ''
-          : `${short(commit)} · ${file ? file + ' · ' + location : '选中的说明'}`
+        $('#compose-title').textContent = reply ? '回复' : file ? location : '批注'
+        $('#anchor').textContent = ''
         $('#compose blockquote').textContent = quote
         $('#compose .save-error').textContent = stale
           ? '这是旧说明的草稿。核对上方的新内容后，可以作为整条说明的批注提交。'
@@ -4521,7 +4851,8 @@
           !event.isComposing &&
           !event.target.closest('input,textarea,select,[contenteditable]') &&
           composer.hidden &&
-          showNotes
+          showNotes &&
+          !$('#more').open
         ) {
           event.preventDefault()
           showNotes = false
@@ -4537,9 +4868,9 @@
             $('#q').blur()
             return
           }
-          if ($('.picker').open) {
-            $('.picker').open = false
-            $('#selection').focus()
+          if ($('#more').open) {
+            closeMenu()
+            $('#more>summary').focus()
             return
           }
           if (treeOpen) {
@@ -4686,7 +5017,7 @@
           )
           .join('')
         return `<div class="thread">${notes.map((c) => note(c)).join('')}<form data-item="${esc(item)}" data-version="${esc(draft?.version ?? data.versions.items[item])}">
-          <textarea required maxlength="8000" aria-label="批注内容" placeholder="写下问题或修改建议，批注只保存在本机…">${esc(draft?.body)}</textarea>
+          <textarea required maxlength="8000" aria-label="批注内容" placeholder="写批注…">${esc(draft?.body)}</textarea>
           <div role="alert" class="save-error">${stale ? '说明已更新，请核对上方内容。' : esc(draft?.error)}</div>
           ${stale ? '<button type="button" data-action="rebind">将草稿关联到当前说明</button>' : ''}
           <div class="row"><select required ${shas.length === 1 && !previous ? 'hidden' : ''} aria-label="批注关联的提交">${previous ? '<option value="">请重新选择提交</option>' : ''}${options}</select>
@@ -4771,6 +5102,16 @@
         })
         return { rail, html }
       }
+      function matchesPatch(note, path) {
+        if (note?.file !== path || !note.line) return false
+        if (pinned && selectedPath === path) return !note.base && note.commit === pinned
+        if (!selected.size && Object.hasOwn(data.stats, path))
+          return note.base === data.base && note.head === data.head
+        return !note.base && bySha.has(note.commit) && active(note.commit)
+      }
+      function fileNoteCount(path) {
+        return data.comments.filter((c) => !c.resolved && matchesPatch(c, path)).length
+      }
       function treeView(items) {
         const q = $('#q').value.trim().toLowerCase()
         const commits = data.commits.filter((c) => active(c.sha)).reverse()
@@ -4794,7 +5135,7 @@
         const matchesPath = !!q && paths.some((f) => f.toLowerCase().includes(q))
         const candidates = paths.filter((path) => {
           const linked = items.some((i) => i.files.includes(path))
-          const noted = data.comments.some((c) => c.file === path && active(c.commit))
+          const noted = data.comments.some((c) => matchesPatch(c, path))
           if (unread && marked('files', path)) return false
           if (annotated && !linked && !noted) return false
           if (!q) return true
@@ -4804,20 +5145,19 @@
             data.comments.some((c) => c.file === path && active(c.commit) && matches(q, commentFields(c)))
           )
         })
-        if (!candidates.length) return { rail: '', html: '<div class="empty">没有符合条件的文件</div>' }
+        if (!candidates.length) return { rail: '', html: '<div class="empty">没有匹配的文件</div>' }
         const files = candidates.map((path) => ({ path }))
         const nodes = buildDiffFileTree(files)
         const order = getVisualFileOrder(nodes)
         const path = candidates.includes(selectedPath) ? selectedPath : candidates[order[0] ?? 0]
         selectedPath = path
         function leaf(file, name) {
-          const count = data.comments.filter((c) => active(c.commit) && !c.resolved && c.file === file).length
+          const count = fileNoteCount(file)
           return `<button class="tree-node" data-action="open-path" data-path="${esc(file)}" title="${esc(file)}" ${pressed(file === path)}><span class="name">${esc(name)}</span>${count ? `<small>${bubble} ${count}</small>` : ''}${scopeCounts(file)}<small data-tree-file></small></button>`
         }
         function node(n) {
           if (n.type === 'file') return leaf(n.path, n.name)
-          const children = getVisualFileOrder(n.children).map((i) => files[i].path)
-          return `<details data-folder="${esc(n.path)}" ${q || !closedFolders.has(n.path) ? 'open' : ''}><summary>${esc(n.name)}<small title="已阅文件 / 全部文件" data-paths="${esc(JSON.stringify(children))}"></small></summary><div>${n.children.map(node).join('')}</div></details>`
+          return `<details data-folder="${esc(n.path)}" ${q || !closedFolders.has(n.path) ? 'open' : ''}><summary>${esc(n.name)}</summary><div>${n.children.map(node).join('')}</div></details>`
         }
         const indexes = new Set(order)
         const loosePaths = candidates.filter((f, i) => !indexes.has(i))
@@ -4834,19 +5174,32 @@
         const pos = `${index + 1}/${ordered.length}`
         const stepButtons = `<span class="file-steps"><button type="button" class="file-step" data-action="prev-file" data-path="${esc(prevPath)}" aria-label="上一个文件" title="上一个文件" ${prevPath ? '' : 'disabled'}>${icon('m15 18-6-6 6-6')}</button><button type="button" class="file-step" data-action="next-file" data-path="${esc(nextPath)}" aria-label="下一个文件" title="下一个文件" ${nextPath ? '' : 'disabled'}>${icon('m9 18 6-6-6-6')}</button></span>`
         const pickerLabel = treeOpen ? `返回当前文件：${baseName}` : `切换文件（第 ${pos} 个）：${baseName}`
-        const fileBar = `<div class="file-bar"><button type="button" class="file-picker" data-action="toggle-tree" aria-expanded="${treeOpen ? 'true' : 'false'}" aria-label="${esc(pickerLabel)}" title="${esc(path)}"><span class="file-picker-icon">${collapse}</span><span class="file-picker-text"><span class="file-picker-name">${esc(baseName.length > 23 ? baseName.slice(0, 8) + '…' + baseName.slice(-11) : baseName)}</span><span class="file-picker-meta">${treeOpen ? `返回阅读 · ${pos}` : `${pos}${shortDir ? ` · ${esc(shortDir)}` : ''}`}</span></span></button>${stepButtons}</div>`
+        const fileBar = `<div class="file-bar"><button type="button" class="file-picker" data-action="toggle-tree" aria-expanded="${treeOpen ? 'true' : 'false'}" aria-label="${esc(pickerLabel)}" title="${esc(path)}"><span class="file-picker-icon">${collapse}</span><span class="file-picker-text"><span class="file-picker-name">${esc(baseName.length > 18 ? baseName.slice(0, 6) + '…' + baseName.slice(-9) : baseName)}</span><span class="file-picker-meta">${treeOpen ? `返回 · ${pos}` : `${pos}${shortDir ? ` · ${esc(shortDir)}` : ''}`}</span></span></button>${stepButtons}</div>`
         const pairs = commits.filter((c) => c.files.includes(path)).map((c) => [c.sha, path])
         const key = 'tree-file'
-        if (path && (!patches.has(key) || lastFile.get(key)?.[1] !== path))
-          patches.set(key, lastFile.get(key)?.[1] === path ? lastFile.get(key) : pairs[0])
+        if (!pairs.some(([sha]) => sha === pinned)) pinned = null
+        const net = !pinned && !selected.size && Object.hasOwn(data.stats, path)
+        const latest = pinned ? [pinned, path] : net ? [data.versions.files[path], path] : pairs[0]
+        const stacked = !pinned && !net && !fullFile && pairs.length > 1
+        patches.set(key, latest)
+        const reading = stacked
+          ? pairs
+              .reverse()
+              .map((pair, i) => {
+                const part = 'part-' + pair[0]
+                patches.set(part, pair)
+                return `<section data-key="${part}">${diffBox(part, [pair], { stacked: true, first: i === 0 })}</section>`
+              })
+              .join('')
+          : diffBox(key, [latest], { net })
         const related = items.filter((i) => i.files.includes(path))
         const description = related
           .map((i) => `<li value="${itemIndex(i)}" data-related="${itemIndex(i)}">${prose(i.text)}</li>`)
           .join('')
-        const content = `${diffBox(key, pairs)}${description ? `<details class="related"><summary>关联说明 · ${related.length}</summary><ol>${description}</ol></details>` : ''}`
+        const content = `${pinned ? `<button class="quiet unpin" data-action="unpin">${short(pinned)} · 返回所选差异</button>` : ''}${reading}${description ? `<details class="related"><summary>关联说明 · ${related.length}</summary><ol>${description}</ol></details>` : ''}`
         return {
           rail: '',
-          html: `<div class="split file-view" data-tree-open="${treeOpen ? 'true' : 'false'}"><div>${fileBar}<div class="tree-heading"><span>文件树 · ${candidates.length}</span><small>${selected.size > 1 ? '逐次合计' : selected.size ? '本次提交' : '净变化'}</small><small class="file-pos">${pos}</small>${stepButtons}</div><div class="tree-list">${tree}</div></div><article data-key="${key}" class="card tree-reader">${content}</article></div>`,
+          html: `<div class="split file-view" data-tree-open="${treeOpen ? 'true' : 'false'}"><div>${fileBar}<div class="tree-heading"><span>${pos}</span>${stepButtons}</div><div class="tree-list">${tree}</div></div><article data-key="${key}" class="card tree-reader${stacked ? ' stacked' : ''}">${content}</article></div>`,
         }
       }
       function split(items) {
@@ -4872,10 +5225,10 @@
           html: `<div class="split"><div><div class="card">${rows}</div></div><article class="card"><div class="topic"><h2>${esc(item.group)}</h2><small>${esc(item.section)}</small></div>${entry(item)}</article></div>`,
         }
       }
-      function commitCard(c, linked, pending) {
+      function commitCard(c, linked) {
         const key = `c${c.sha}`,
           notes = commentsFor('', c.sha)
-        return `<article class="card commit" id="${key}" data-key="${key}"><div class="row"><code>${short(c.sha)}</code><small>${esc(c.author)} · ${clock(c.date)}</small>${lineCounts(Object.values(c.stats))}${pending ? '<span class="pill pending">待补中文说明</span>' : ''}
+        return `<article class="card commit" id="${key}" data-key="${key}"><div class="row"><code>${short(c.sha)}</code><small>${esc(c.author)} · ${clock(c.date)}</small>${lineCounts(Object.values(c.stats))}
   ${discussionButton(key, notes, true)}</div><h2>${esc(c.subject)}</h2>
   ${thread(key, '', [c.sha], notes)}${fileList('f' + key, filePairs([c.sha], c.files), c)}${linked.map((i) => entry(i, c.sha)).join('')}</article>`
       }
@@ -4890,7 +5243,7 @@
         }
         if (src?.file) {
           return {
-            where: `行批注草稿 · ${src.file} · ${draft.location || `差异第 ${src.line} 行`}`,
+            where: `${draft.location || `差异第 ${src.line} 行`} · ${src.file.split('/').at(-1)}`,
             body: draft.body,
           }
         }
@@ -4916,15 +5269,6 @@
         return { where: '未发送草稿', body: draft.body }
       }
       function inbox(q) {
-        const activeDrafts = [...drafts.entries()].filter(([, d]) => d?.body?.trim())
-        const draftSection = activeDrafts.length
-          ? `<section class="smc-drafts" aria-label="未发送草稿"><div class="smc-drafts-head">未发送草稿 · ${activeDrafts.length}</div>${activeDrafts
-              .map(([key, d]) => {
-                const info = draftSummary(key, d)
-                return `<div class="smc-draft-row"><div class="smc-draft-meta"><div class="smc-draft-where">${esc(info.where)}</div><div class="smc-draft-body">${esc(info.body.trim())}</div></div><div class="smc-draft-actions"><button class="quiet" data-action="resume-draft" data-draft="${esc(key)}">继续</button><button class="quiet danger" data-action="discard-draft" data-draft="${esc(key)}">丢弃</button></div></div>`
-              })
-              .join('')}</section>`
-          : ''
         const scoped = data.comments
           .filter((c) => active(c.commit) && (!onlyOpen || !c.resolved))
           .filter((c) => matches(q, [...commentFields(c), data.items.find((i) => i.id === c.item)?.text || '']))
@@ -4932,19 +5276,30 @@
         if (!followupCount) onlyFollowup = false
         const comments = (onlyFollowup ? scoped.filter(isAgentFollowup) : scoped).slice().reverse()
         comments.sort((a, b) => Number(isAgentFollowup(b)) - Number(isAgentFollowup(a)))
+
+        const activeDrafts = [...drafts.entries()].filter(
+          ([, d]) => d?.body?.trim() && !comments.some((c) => c.id === d.source?.reply),
+        )
+        const draftSection = activeDrafts.length
+          ? `<section class="smc-drafts" aria-label="未发送草稿"><div class="smc-drafts-head">未发送草稿 · ${activeDrafts.length}</div>${activeDrafts
+              .map(([key, d]) => {
+                const info = draftSummary(key, d)
+                return `<div class="smc-draft-row"><div class="smc-draft-meta"><div class="smc-draft-where" title="${esc(d.source?.file || info.where)}">${esc(info.where)}</div><div class="smc-draft-body">${esc(info.body.trim())}</div></div><div class="smc-draft-actions"><button class="quiet" data-action="resume-draft" data-draft="${esc(key)}">继续</button><button class="quiet danger" data-action="discard-draft" data-draft="${esc(key)}">丢弃</button></div></div>`
+              })
+              .join('')}</section>`
+          : ''
         const cards = comments.map((c) => {
           const item = data.items.find((i) => i.id === c.item)
           return `<article class="card history">${bySha.has(c.commit) ? '' : '<small>历史提交</small>'}<h3>${item ? itemIndex(item) + '. ' + prose(item.text) : esc(bySha.get(c.commit)?.subject || '提交批注')}</h3><div class="thread">${note(c)}</div></article>`
         })
         return (
-          `<div class="row inbox-head"><h2>本地批注 · ${comments.length}</h2><div class="smc-head-actions">${
+          `<div class="row inbox-head"><h2>批注 · ${comments.length}</h2><div class="smc-head-actions">${
             followupCount
               ? `<button class="quiet smc-filter-btn" data-action="onlyFollowup" ${pressed(onlyFollowup)}>待复核 · ${followupCount}</button>`
               : ''
           }<button data-action="allNotes" ${pressed(!onlyOpen)}>含已解决</button></div></div>` +
           draftSection +
-          (cards.join('') ||
-            `<div class="empty">${data.comments.length ? '没有符合条件的批注' : '暂无批注。选中说明文字，或点击源码行号，就能在原处写下反馈。'}</div>`)
+          (cards.join('') || `<div class="empty">${data.comments.length ? '没有匹配的批注' : '暂无批注'}</div>`)
         )
       }
       function draw() {
@@ -4964,13 +5319,8 @@
         )
         const commits = data.commits.filter((c) => active(c.sha))
         const covered = new Set(data.items.flatMap((i) => i.commits))
-        const pending = commits.filter((c) => !covered.has(c.sha))
-        const range = selected.size
-          ? commits.map((c) => short(c.sha)).join(' · ')
-          : `${short(data.base)} … ${short(data.head)}`
         const files = selected.size ? unique(commits.flatMap((c) => c.files)) : Object.keys(data.stats)
-        $('#meta').innerHTML =
-          `<span>${q || unread || annotated ? '提交范围 · ' : ''}${commits.length} 次提交 · ${files.length} 个文件${data.items.some(inReview) ? ` · ${unique(data.items.filter((i) => commitsOf(i).length).map((i) => i.group)).length} 个主题` : ''}</span>${selected.size > 1 ? '<small>逐次合计</small>' : ''}${scopeCounts()}<code title="${range}">${selected.size > 3 ? '' : range}</code> ${pending.length && data.items.some(inReview) ? `<small>${pending.length} 次提交待补说明</small>` : ''}`
+        $('#meta').innerHTML = `<span>${files.length} 个文件</span>${scopeCounts()}`
         let rail = '',
           html = ''
         if (showNotes) {
@@ -4981,13 +5331,13 @@
           const timeline = view === 'history'
           let cards = '',
             anchors = ''
-          for (const c of view === 'split' ? [] : [...commits].reverse()) {
+          for (const c of timeline || (annotated && view === 'outline') ? [...commits].reverse() : []) {
             const commitNotes = commentsFor('', c.sha)
             const annotatedCommit =
               commitNotes.length &&
               (annotated || q) &&
               matches(q, [c.subject, c.sha, ...commitNotes.flatMap(commentFields)])
-            if (!timeline && (covered.has(c.sha) || !data.items.some(inReview)) && !annotatedCommit) continue
+            if (!timeline && !annotatedCommit) continue
             const linked = !timeline
               ? []
               : items.filter(
@@ -5004,12 +5354,12 @@
                 (unread && covered.has(c.sha)))
             )
               continue
-            cards += commitCard(c, linked, !covered.has(c.sha))
+            cards += commitCard(c, linked)
             anchors += `<a href="#c${c.sha}"><span class="num">${short(c.sha)}</span><span>${esc(c.subject)}</span></a>`
           }
           if (cards) {
             rail = '<h3>提交记录</h3>' + anchors + rail
-            html = `<div class="timeline">${cards}</div>` + html
+            html += `<div class="timeline">${cards}</div>`
           }
         }
         $('.layout').classList.toggle('wide', !rail)
@@ -5018,7 +5368,7 @@
         $('aside').innerHTML = rail
         const main = $('main')
         const template = document.createElement('template')
-        template.innerHTML = html || '<div class="empty">当前范围没有匹配的改动。</div>'
+        template.innerHTML = html || '<div class="empty">没有匹配的改动</div>'
         const retained = []
         const listTop = $('.split>div')?.scrollTop
         const readerTop = $('.split>article')?.scrollTop
@@ -5037,6 +5387,8 @@
           const samePatch =
             old.dataset.mode === box.dataset.mode &&
             old.dataset.commit === box.dataset.commit &&
+            old.dataset.base === box.dataset.base &&
+            old.dataset.head === box.dataset.head &&
             old.dataset.path === box.dataset.path
           if (!samePatch) {
             const holdH = key === 'tree-file' ? lastTreeHeight || oldH : oldH
@@ -5128,8 +5480,7 @@
             const { commit, path } = button.closest('.patch').dataset
             view = 'split'
             selectedPath = path
-            patches.set('tree-file', [commit, path])
-            lastFile.set('tree-file', [commit, path])
+            pinned = commit !== data.versions.files[path] ? commit : null
             treeMode = fullFile = true
             preferSource = treeOpen = unread = annotated = showNotes = false
             $('#q').value = ''
@@ -5137,10 +5488,15 @@
             window.scrollTo(0, 0)
             return
           }
+          case 'unpin':
+            pinned = destination = null
+            fullFile = false
+            draw()
+            return
           case 'switch-files':
             view = 'split'
             treeMode = true
-            fullFile = true
+            fullFile = false
             showNotes = false
             refreshFilter()
             return
@@ -5182,6 +5538,7 @@
             if (!next) return
             const action = button.dataset.action
             const wasOpen = treeOpen
+            pinned = null
             selectedPath = next
             treeOpen = false
             patches.delete('tree-file')
@@ -5241,13 +5598,26 @@
           case 'fold':
             toggle(expandedTopics, unique(data.items.map((i) => i.group))[Number(button.dataset.index)])
             break
-          case 'clear':
+          case 'edit-scope':
+            $('#more').open = $('.picker').open = true
+            return
+          case 'apply-scope': {
+            const checked = [...document.querySelectorAll('#choices [data-sha]:checked')]
+            if (!checked.length) return
             selected.clear()
+            if (checked.length !== data.commits.length)
+              for (const input of checked) selected.add(input.dataset.sha)
+            closeMenu()
+            pinned = null
+            patches.delete('tree-file')
+            lastFile.delete('tree-file')
+            destination = null
+            treeOpen = false
+            fullFile = false
             refreshFilter()
+            window.scrollTo(0, 0)
             return
-          case 'close':
-            $('.picker').open = false
-            return
+          }
           case 'pick':
             focusId = data.items[Number(button.dataset.n) - 1].id
             break
@@ -5320,6 +5690,11 @@
               return
             }
             if (src?.file) {
+              if (src.base && (src.base !== data.base || src.head !== data.head)) {
+                notify('草稿范围已过期，请核对原文。')
+                return
+              }
+              pinned = src.base ? null : src.commit
               view = 'split'
               treeMode = true
               fullFile = false
@@ -5330,8 +5705,6 @@
               treeOpen = false
               destination = { ...src, draft: key }
               selectedPath = src.file
-              patches.set('tree-file', [src.commit, src.file])
-              lastFile.set('tree-file', [src.commit, src.file])
               showNotes = unread = annotated = false
               $('#q').value = ''
               closedFolders.clear()
@@ -5425,13 +5798,17 @@
             if (!comment) return
             if (!active(comment.commit)) selected.clear()
             if (comment.file) {
+              if (comment.base && (comment.base !== data.base || comment.head !== data.head)) {
+                notify('差异已变化，请核对原批注。')
+                return
+              }
+              selected.clear()
+              pinned = comment.base ? null : comment.commit
               view = 'split'
               treeMode = true
               fullFile = false
               treeOpen = false
               selectedPath = comment.file
-              patches.set('tree-file', [comment.commit, comment.file])
-              lastFile.set('tree-file', [comment.commit, comment.file])
               showNotes = unread = annotated = false
               $('#q').value = ''
               closedFolders.clear()
@@ -5514,7 +5891,7 @@
           }
           lastReadClick = { timeStamp: event.timeStamp, x: event.clientX, y: event.clientY }
         }
-        if (!event.target.closest('.picker')) $('.picker').open = false
+        if (!event.target.closest('#more') || event.target.closest('#more a,#refresh,#annotated')) closeMenu()
         const a = event.target.closest('[data-view]')
         if (a && !event.ctrlKey && !event.metaKey) {
           event.preventDefault()
@@ -5522,13 +5899,14 @@
           if (a.classList.contains('active')) return
           beginNavigation()
           treeOpen = false
+          pinned = null
           if (view === 'split' && !treeMode && a.dataset.view !== 'split') {
             for (const key of patches.keys()) if (/^i\d+-$/.test(key)) patches.delete(key)
           }
           view = a.dataset.view === 'files' ? 'split' : a.dataset.view
           if (view === 'split') {
             treeMode = a.dataset.view === 'files'
-            fullFile = treeMode
+            fullFile = false
           }
           showNotes = false
           refreshFilter()
@@ -5560,10 +5938,10 @@
       })
       document.addEventListener('change', (event) => {
         const t = event.target
-        if (t.dataset.sha) {
-          toggle(selected, t.dataset.sha)
-          refreshFilter()
-        }
+        if (t.id === 'allCommits') {
+          for (const box of document.querySelectorAll('#choices input[data-sha]')) box.checked = t.checked
+          syncChoices()
+        } else if (t.dataset.sha) syncChoices()
         if (t.dataset.read) {
           const item = data.items[Number(t.dataset.read) - 1]
           const sha = t.closest('.entry').dataset.commit
@@ -5687,9 +6065,12 @@
         unread = annotated = false
         selected.clear()
         $('#q').value = ''
-        beforeSearch = null
+        if (beforeSearch) {
+          expandedTopics.clear()
+          beforeSearch.forEach((title) => expandedTopics.add(title))
+        }
+        beforeSearch = pinned = null
         treeOpen = false
-        expandedTopics.clear()
         refreshFilter()
       }
       $('#foldAll').onclick = () => {
@@ -5724,12 +6105,13 @@
       function setStartupReady(ready) {
         const nav = document.querySelector('header .views')
         if (nav) nav.hidden = nav.inert = !ready
+        $('#more').hidden = !ready
         $('#inbox').hidden = !ready
         $('#inbox').disabled = !ready
         const slash = document.querySelector('header .slash')
         if (slash) slash.hidden = !ready
       }
-      function renderStartupLoading(text = '正在读取审阅记录…') {
+      function renderStartupLoading(text = '加载中…') {
         const box = $('#loading')
         box.hidden = false
         box.textContent = text
@@ -5756,7 +6138,8 @@
       }
       async function load(manual = false) {
         if (!data) setStartupReady(false)
-        if (!manual && (busy || pendingWrites || document.hidden || !composer.hidden)) return
+        if (!manual && (busy || pendingWrites || document.hidden || !composer.hidden || $('.picker').open))
+          return
         if (manual && manualInFlight) return
         if (manual && loadAbort) loadAbort.abort()
         const seq = ++loadSeq
@@ -5770,7 +6153,7 @@
             $('#sync').textContent = '正在刷新…'
           } else {
             notify()
-            renderStartupLoading('正在读取审阅记录…')
+            renderStartupLoading('加载中…')
           }
         }
         try {
@@ -5785,6 +6168,7 @@
           })
           if (seq !== loadSeq || version !== epoch) return
           let changed = false
+          if (!manual && $('.picker').open) return
           if (data && JSON.stringify({ ...data, reviewed: result.reviewed }) === JSON.stringify(result)) {
             if (JSON.stringify(data.reviewed) !== JSON.stringify(result.reviewed)) {
               data.reviewed = result.reviewed
@@ -5829,6 +6213,13 @@
               })
             data = result
             bySha = new Map(data.commits.map((c) => [c.sha, c]))
+            if (
+              initialLoad &&
+              selected.size &&
+              selected.size === bySha.size &&
+              data.commits.every((c) => selected.has(c.sha))
+            )
+              selected.clear()
             const legacyKey = `smc/${location.pathname}/${data.review}/${data.base}/read`
             try {
               const previous = new Map(JSON.parse(localStorage.getItem(legacyKey) || '[]'))
@@ -5846,6 +6237,10 @@
               notify('无法导入浏览器中的历史已读状态。')
             }
             $('h1').textContent = document.title = data.title
+            if (initialLoad && !params.has('view') && (location.pathname.includes('/pr/') || result.pr)) {
+              view = 'split'
+              treeMode = true
+            }
             if (
               !result.items.some(inReview) &&
               !showNotes &&
@@ -5853,10 +6248,10 @@
             ) {
               view = 'split'
               treeMode = true
-              fullFile = true
+              fullFile = false
             }
             $('#reviewKey').textContent = location.pathname.startsWith('/r/')
-              ? location.pathname.split('/')[3] + ' / ' + data.review
+              ? location.pathname.split('/')[3] + ' / ' + data.review.replace(/^pr-/, '#')
               : data.review
             if (home.hasAttribute('data-back')) {
               const [, , , repo, kind, id] = location.pathname.split('/')
