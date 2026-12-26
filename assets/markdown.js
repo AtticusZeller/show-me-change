@@ -18,7 +18,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
 
 const PR_URL_RE = /^https?:\/\/(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?(?:#.*)?$/i
 const PR_REF_RE =
-  /(?<url>https?:\/\/(?:www\.)?github\.com\/(?<urlRepo>[\w.-]+\/[\w.-]+)\/pull\/(?<urlNum>[1-9]\d*)\/?(?:#[A-Za-z0-9_.-]*[A-Za-z0-9_-])?)|(?<![A-Za-z0-9_/.:-])(?<fullRepo>[A-Za-z0-9][\w.-]*\/[\w.-]+)#(?<fullNum>[1-9]\d*)(?![0-9A-Za-z_])|(?<![A-Za-z0-9_])PR[ \t]*#(?<prNum>[1-9]\d*)(?![0-9A-Za-z_])|(?<![A-Za-z0-9_/.:-])(?<shortRepo>[A-Za-z0-9][\w.-]*)#(?<shortNum>[1-9]\d*)(?![0-9A-Za-z_])|(?<![A-Za-z0-9_/.:#&-])#(?<bareNum>[1-9]\d*)(?![0-9A-Za-z_])/gi
+  /(?<url>https?:\/\/(?:www\.)?github\.com\/(?<urlRepo>[\w.-]+\/[\w.-]+)\/pull\/(?<urlNum>[1-9]\d*)\/?(?:#[A-Za-z0-9_.-]*[A-Za-z0-9_-])?)(?![/?#A-Za-z0-9_=&%-])|(?<![A-Za-z0-9_/.:-])(?<fullRepo>[A-Za-z0-9][\w.-]*\/[\w.-]+)#(?<fullNum>[1-9]\d*)(?![0-9A-Za-z_])|(?<![A-Za-z0-9_/.:-])PR[ \t]*#(?<prNum>[1-9]\d*)(?![0-9A-Za-z_])|(?<![A-Za-z0-9_/.:-])(?<shortRepo>[A-Za-z0-9][\w.-]*)#(?<shortNum>[1-9]\d*)(?![0-9A-Za-z_])|(?<![A-Za-z0-9_/.:#&-])#(?<bareNum>[1-9]\d*)(?![0-9A-Za-z_])/gi
 const SKIP_PR_ANCESTOR_SELECTOR = 'a, code, pre, script, style, textarea, svg, .pr-ref-pill'
 
 const PR_STATE_ICONS = {
@@ -62,8 +62,28 @@ const PR_STATE_ICONS = {
 
 const HUNK_HEADER_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/
 const TABLE_SEP_RE = /^\s*\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?\|?\s*$/
-const LIST_ITEM_RE = /^(\s*)(?:[-*+]|\d+[.)])\s+(.*)$/
+const LIST_ITEM_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/
 const TASK_PREFIX_RE = /^\[([xX ])\]\s+/
+const BLOCK_BOUNDARY_RE = /^(?:#{1,6}(?:\s|$)|>|```|~~~|(\*|-|_)(?:\s*\1){2,}$)/
+const CTRL_CHARS_RE = /[\u0000-\u001f\u007f]+/g
+const SCHEME_OR_PROTO_REL_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i
+const DANGEROUS_SCHEME_RE = /^(?:javascript|vbscript|data):/i
+
+function normalizeHref(href) {
+  let decoded = href
+  try {
+    decoded = decodeURIComponent(href)
+  } catch {
+    decoded = href.replace(/%[0-9a-f]{2}/gi, (match) => {
+      try {
+        return decodeURIComponent(match)
+      } catch {
+        return match
+      }
+    })
+  }
+  return decoded.replace(CTRL_CHARS_RE, '').trim()
+}
 
 function extractFrontmatter(rawSource) {
   const normalized = (typeof rawSource === 'string' ? rawSource : String(rawSource ?? '')).replace(/\r\n/g, '\n')
@@ -347,12 +367,10 @@ export function render(body, source, currentPath = '', options = {}) {
       anchor.rel = 'noreferrer noopener'
     } else {
       anchor.removeAttribute('href')
-      try {
-        anchor.title = decodeURIComponent(href)
-      } catch {
-        anchor.title = href
-      }
-      if (!/^(?:[a-z]+:|\/\/)/i.test(href)) {
+      const normalizedHref = normalizeHref(href)
+      if (DANGEROUS_SCHEME_RE.test(normalizedHref)) continue
+      anchor.title = normalizedHref
+      if (!SCHEME_OR_PROTO_REL_RE.test(normalizedHref)) {
         let resolved
         try {
           resolved = new URL(href, baseUrl)
@@ -595,42 +613,85 @@ function extractPatchChanges(patch, sourceLines) {
   return { addedLines, deletionGroups }
 }
 
-function parseMarkdownTableRow(line) {
-  const trimmed = line.trim()
-  if (!trimmed || !trimmed.includes('|') || TABLE_SEP_RE.test(trimmed)) return null
-  let inner = trimmed
-  if (inner.startsWith('|')) inner = inner.slice(1)
-  if (inner.endsWith('|') && !inner.endsWith('\\|')) inner = inner.slice(0, -1)
-
-  const cells = []
-  let buf = ''
-  let backtickLen = 0
-
-  for (let i = 0; i < inner.length; i++) {
-    const ch = inner[i]
-    if (ch === '\\' && backtickLen === 0 && i + 1 < inner.length && inner[i + 1] === '|') {
-      buf += '|'
-      i++
+function hasUnescapedPipeOutsideCodeSpans(text) {
+  let i = 0
+  while (i < text.length) {
+    const ch = text[i]
+    if (ch === '\\' && i + 1 < text.length) {
+      i += 2
       continue
     }
     if (ch === '`') {
       let run = 1
-      while (i + run < inner.length && inner[i + run] === '`') run++
-      if (backtickLen === 0) backtickLen = run
-      else if (backtickLen === run) backtickLen = 0
-      buf += inner.slice(i, i + run)
-      i += run - 1
+      while (i + run < text.length && text[i + run] === '`') run++
+      let j = i + run
+      let closedAt = -1
+      while (j < text.length) {
+        if (text[j] === '`') {
+          let closeRun = 1
+          while (j + closeRun < text.length && text[j + closeRun] === '`') closeRun++
+          if (closeRun === run) {
+            closedAt = j + closeRun
+            break
+          }
+          j += closeRun
+          continue
+        }
+        j++
+      }
+      if (closedAt !== -1) {
+        i = closedAt
+        continue
+      }
+      i += run
       continue
     }
-    if (ch === '|' && backtickLen === 0) {
-      cells.push(buf.trim())
-      buf = ''
+    if (ch === '|') return true
+    i++
+  }
+  return false
+}
+
+function parseMarkdownTableRow(line) {
+  const trimmed = line.trim()
+  if (!trimmed || !trimmed.includes('|') || TABLE_SEP_RE.test(trimmed)) return null
+  if (!hasUnescapedPipeOutsideCodeSpans(trimmed)) return null
+
+  const rawCells = []
+  let buf = ''
+  let backslashes = 0
+
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i]
+    if (ch === '\\') {
+      backslashes++
+      buf += '\\'
       continue
     }
+    if (ch === '|') {
+      if (backslashes % 2 === 1) {
+        buf = buf.slice(0, -1) + '|'
+      } else {
+        rawCells.push(buf)
+        buf = ''
+      }
+      backslashes = 0
+      continue
+    }
+    backslashes = 0
     buf += ch
   }
-  cells.push(buf.trim())
-  return cells.length >= 1 ? cells : null
+  rawCells.push(buf)
+
+  const hasLeadingPipe = rawCells.length >= 2 && rawCells[0] === ''
+  if (hasLeadingPipe) rawCells.shift()
+  const hasTrailingPipe = rawCells.length >= 2 && rawCells[rawCells.length - 1] === ''
+  if (hasTrailingPipe) rawCells.pop()
+
+  const cells = rawCells.map((cell) => cell.trim())
+  if (cells.length >= 2) return cells
+  if (cells.length === 1 && hasLeadingPipe && hasTrailingPipe) return cells
+  return null
 }
 
 function leadingIndent(line) {
@@ -647,12 +708,13 @@ function parseMarkdownListItem(line) {
   const match = line.match(LIST_ITEM_RE)
   if (!match) return null
   const indent = leadingIndent(match[1])
-  const body = match[2]
+  const listType = /^\d/.test(match[2]) ? 'ol' : 'ul'
+  const body = match[3]
   const task = body.match(TASK_PREFIX_RE)
   if (task) {
-    return { text: body.slice(task[0].length), taskChecked: task[1] !== ' ', indent }
+    return { text: body.slice(task[0].length), taskChecked: task[1] !== ' ', indent, listType }
   }
-  return { text: body, taskChecked: null, indent }
+  return { text: body, taskChecked: null, indent, listType }
 }
 
 function renderSafeInline(text) {
@@ -666,12 +728,12 @@ function renderSafeInline(text) {
   return frag
 }
 
-function buildDeletedTableRow(cells, colCount) {
+function buildDeletedTableRow(cells, colCount, cellTag = 'td') {
   const tr = document.createElement('tr')
   tr.className = 'md-diff-del'
   const count = Math.max(colCount, 1)
   for (let i = 0; i < count; i++) {
-    const td = document.createElement('td')
+    const cell = document.createElement(cellTag)
     let cellText = ''
     if (i < count - 1) {
       cellText = cells[i] ?? ''
@@ -680,8 +742,8 @@ function buildDeletedTableRow(cells, colCount) {
     } else {
       cellText = cells[i] ?? ''
     }
-    td.append(renderSafeInline(cellText))
-    tr.append(td)
+    cell.append(renderSafeInline(cellText))
+    tr.append(cell)
   }
   return tr
 }
@@ -763,7 +825,11 @@ function collectBlockMappings(body, mdSource, lineOffset, sourceLines) {
 
   const itemMap = new Map(listItems.map((item) => [item.el, item]))
   for (const list of lists) {
+    while (list.endLine > list.startLine && (sourceLines[list.endLine - 1] ?? '').trim() === '') {
+      list.endLine--
+    }
     list.indent = leadingIndent(sourceLines[list.startLine - 1] || '')
+    list.listType = list.el.tagName === 'OL' ? 'ol' : 'ul'
     list.items = [...list.el.children]
       .filter((child) => child.tagName === 'LI')
       .map((li) => itemMap.get(li))
@@ -773,7 +839,35 @@ function collectBlockMappings(body, mdSource, lineOffset, sourceLines) {
   return { tables, rows, lists, listItems, blockquotes, paragraphs, codeBlocks, headings }
 }
 
-function classifyBlockRange(startLine, endLine, sourceLines, addedLines, deletionGroups) {
+function isParagraphContinuationLine(line) {
+  const trimmed = (line || '').trim()
+  if (!trimmed) return false
+  if (BLOCK_BOUNDARY_RE.test(trimmed)) return false
+  if (LIST_ITEM_RE.test(line)) return false
+  if (TABLE_SEP_RE.test(trimmed) || parseMarkdownTableRow(line)) return false
+  return true
+}
+
+function matchesBoundaryDeletionLine(line, boundaryKind, edge) {
+  if (!(line || '').trim()) return false
+  if (boundaryKind === 'blockquote') {
+    if (edge === 'head') return /^\s*>/.test(line)
+    return /^\s*>/.test(line) || isParagraphContinuationLine(line)
+  }
+  if (boundaryKind === 'paragraph') {
+    return isParagraphContinuationLine(line)
+  }
+  return false
+}
+
+function classifyBlockRange(
+  startLine,
+  endLine,
+  sourceLines,
+  addedLines,
+  deletionGroups,
+  boundaryKind = null,
+) {
   const substantive = []
   for (let ln = startLine; ln <= endLine; ln++) {
     const raw = sourceLines[ln - 1]
@@ -790,9 +884,21 @@ function classifyBlockRange(startLine, endLine, sourceLines, addedLines, deletio
   const hasInteriorDeletion = deletionGroups.some(
     (g) => g.aligned && g.atNewLine > minLine && g.atNewLine <= maxLine,
   )
+  const hasBoundaryDeletion =
+    Boolean(boundaryKind) &&
+    deletionGroups.some((g) => {
+      if (!g.aligned || !g.lines.length) return false
+      if (g.atNewLine === minLine) {
+        return matchesBoundaryDeletionLine(g.lines[g.lines.length - 1], boundaryKind, 'head')
+      }
+      if (g.atNewLine === maxLine + 1) {
+        return matchesBoundaryDeletionLine(g.lines[0], boundaryKind, 'tail')
+      }
+      return false
+    })
 
   if (addedCount === 0) {
-    return hasInteriorDeletion ? 'md-diff-mod' : null
+    return hasInteriorDeletion || hasBoundaryDeletion ? 'md-diff-mod' : null
   }
   if (addedCount === linesToCheck.length && !hasInteriorDeletion) {
     return 'md-diff-add'
@@ -814,11 +920,21 @@ function annotateRenderedBlocks(mappings, sourceLines, addedLines, deletionGroup
     return false
   }
 
-  const apply = (items, { markContainer = false, skipAncestorSet = null, ownRange = null } = {}) => {
+  const apply = (
+    items,
+    { markContainer = false, skipAncestorSet = null, ownRange = null, boundaryKind = null } = {},
+  ) => {
     for (const item of items) {
       if (skipAncestorSet && hasMarkedAncestor(item.el, skipAncestorSet)) continue
       const [startLine, endLine] = ownRange ? ownRange(item) : [item.startLine, item.endLine]
-      const cls = classifyBlockRange(startLine, endLine, sourceLines, addedLines, deletionGroups)
+      const cls = classifyBlockRange(
+        startLine,
+        endLine,
+        sourceLines,
+        addedLines,
+        deletionGroups,
+        boundaryKind,
+      )
       if (!cls) continue
       item.el.classList.add(cls)
       if (markContainer) {
@@ -848,18 +964,18 @@ function annotateRenderedBlocks(mappings, sourceLines, addedLines, deletionGroup
   }
 
   apply(mappings.rows)
-  apply(mappings.blockquotes, { markContainer: true })
+  apply(mappings.blockquotes, { markContainer: true, boundaryKind: 'blockquote' })
   apply(mappings.listItems, {
     markContainer: true,
     skipAncestorSet: fullyAddedContainers,
     ownRange: listItemOwnRange,
   })
-  apply(mappings.paragraphs, { skipAncestorSet: markedContainers })
+  apply(mappings.paragraphs, { skipAncestorSet: markedContainers, boundaryKind: 'paragraph' })
   apply(mappings.codeBlocks, { skipAncestorSet: markedContainers })
   apply(mappings.headings, { skipAncestorSet: fullyAddedContainers })
 }
 
-function insertDeletedTableRowsAndListItems(deletionGroups, tables, lists) {
+function insertDeletedTableRowsAndListItems(deletionGroups, tables, lists, addedLines) {
   for (const group of deletionGroups) {
     if (!group.aligned) continue
 
@@ -867,21 +983,78 @@ function insertDeletedTableRowsAndListItems(deletionGroups, tables, lists) {
       (t) => group.atNewLine >= t.startLine && group.atNewLine <= t.endLine + 1,
     )
     if (targetTable) {
-      const deletedRows = group.lines.map(parseMarkdownTableRow).filter(Boolean)
-      if (deletedRows.length) {
-        let tbody = targetTable.el.querySelector('tbody')
-        if (!tbody) {
-          tbody = document.createElement('tbody')
-          targetTable.el.append(tbody)
+      if (group.atNewLine === targetTable.startLine) {
+        if (addedLines.has(targetTable.startLine)) {
+          const sepIdx = group.lines.findIndex((line) => TABLE_SEP_RE.test(line.trim()))
+          const rawHeadLines = sepIdx >= 0 ? group.lines.slice(0, sepIdx) : group.lines
+          let lastBlankIdx = -1
+          for (let i = rawHeadLines.length - 1; i >= 0; i--) {
+            if (rawHeadLines[i].trim() === '') {
+              lastBlankIdx = i
+              break
+            }
+          }
+          const headLines = lastBlankIdx >= 0 ? rawHeadLines.slice(lastBlankIdx + 1) : rawHeadLines
+          const bodyLines = sepIdx >= 0 ? group.lines.slice(sepIdx + 1) : []
+          const deletedHeadRows = headLines.map(parseMarkdownTableRow).filter(Boolean)
+          const deletedBodyRows = bodyLines.map(parseMarkdownTableRow).filter(Boolean)
+          if (deletedHeadRows.length || deletedBodyRows.length) {
+            if (deletedHeadRows.length) {
+              let thead = targetTable.el.querySelector('thead')
+              if (!thead) {
+                thead = document.createElement('thead')
+                targetTable.el.prepend(thead)
+              }
+              const firstHeadRow = thead.querySelector('tr')
+              for (const cells of deletedHeadRows) {
+                const tr = buildDeletedTableRow(cells, targetTable.colCount, 'th')
+                if (firstHeadRow) firstHeadRow.before(tr)
+                else thead.append(tr)
+              }
+            }
+            if (deletedBodyRows.length) {
+              let tbody = targetTable.el.querySelector('tbody')
+              if (!tbody) {
+                tbody = document.createElement('tbody')
+                targetTable.el.append(tbody)
+              }
+              const firstBodyRow = targetTable.rows.find((r) => r.el.parentElement === tbody)
+              for (const cells of deletedBodyRows) {
+                const tr = buildDeletedTableRow(cells, targetTable.colCount, 'td')
+                if (firstBodyRow) firstBodyRow.el.before(tr)
+                else tbody.append(tr)
+              }
+            }
+            continue
+          }
         }
-        const bodyRows = targetTable.rows.filter((r) => r.el.parentElement === tbody)
-        const refRow = bodyRows.find((r) => r.startLine >= group.atNewLine)
-        for (const cells of deletedRows) {
-          const tr = buildDeletedTableRow(cells, targetTable.colCount)
-          if (refRow) refRow.el.before(tr)
-          else tbody.append(tr)
+      } else {
+        let deletedRows
+        if (group.atNewLine === targetTable.endLine + 1) {
+          deletedRows = []
+          for (const line of group.lines) {
+            const cells = parseMarkdownTableRow(line)
+            if (!cells) break
+            deletedRows.push(cells)
+          }
+        } else {
+          deletedRows = group.lines.map(parseMarkdownTableRow).filter(Boolean)
         }
-        continue
+        if (deletedRows.length) {
+          let tbody = targetTable.el.querySelector('tbody')
+          if (!tbody) {
+            tbody = document.createElement('tbody')
+            targetTable.el.append(tbody)
+          }
+          const bodyRows = targetTable.rows.filter((r) => r.el.parentElement === tbody)
+          const refRow = bodyRows.find((r) => r.startLine >= group.atNewLine)
+          for (const cells of deletedRows) {
+            const tr = buildDeletedTableRow(cells, targetTable.colCount, 'td')
+            if (refRow) refRow.el.before(tr)
+            else tbody.append(tr)
+          }
+          continue
+        }
       }
     }
 
@@ -891,9 +1064,19 @@ function insertDeletedTableRowsAndListItems(deletionGroups, tables, lists) {
     if (matchingLists.length) {
       const deletedItems = group.lines.map(parseMarkdownListItem).filter(Boolean)
       for (const item of deletedItems) {
-        const targetList = [...matchingLists].sort((a, b) => {
+        const eligible = matchingLists.filter(
+          (l) => group.atNewLine <= l.endLine || l.listType === item.listType,
+        )
+        if (!eligible.length) continue
+        const targetList = [...eligible].sort((a, b) => {
           const diff = Math.abs(a.indent - item.indent) - Math.abs(b.indent - item.indent)
           if (diff !== 0) return diff
+          const aType = a.listType === item.listType ? 0 : 1
+          const bType = b.listType === item.listType ? 0 : 1
+          if (aType !== bType) return aType - bType
+          const aInside = group.atNewLine <= a.endLine ? 0 : 1
+          const bInside = group.atNewLine <= b.endLine ? 0 : 1
+          if (aInside !== bInside) return aInside - bInside
           return a.endLine - a.startLine - (b.endLine - b.startLine)
         })[0]
         const refItem = targetList.items.find((existing) => existing.startLine >= group.atNewLine)
@@ -924,7 +1107,7 @@ export function renderMarkdownDiffPreview(body, source, patch, currentPath = '',
 
   const mappings = collectBlockMappings(body, mdSource, lineOffset, sourceLines)
   annotateRenderedBlocks(mappings, sourceLines, addedLines, deletionGroups)
-  insertDeletedTableRowsAndListItems(deletionGroups, mappings.tables, mappings.lists)
+  insertDeletedTableRowsAndListItems(deletionGroups, mappings.tables, mappings.lists, addedLines)
 
   return api
 }
