@@ -553,7 +553,13 @@ def _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mo
             return
         route.fulfill(response=resp, json=build_state(resp.json()))
 
+    merge_fail_once = {"done": mobile}
+
     def handle_merge(route):
+        if not merge_fail_once["done"]:
+            merge_fail_once["done"] = True
+            route.fulfill(status=400, json={"error": "Merge blocked:\nCI checks pending"})
+            return
         payload = route.request.post_data_json
         merge_calls.append(payload)
         pr_state["state"] = "MERGED"
@@ -582,7 +588,9 @@ def _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mo
     expect(page.locator("#prReviewBtn")).to_have_count(0)
     expect(page.locator("#prMergeTrigger")).to_have_text("Squash & Merge")
     expect(page.locator("#prGhBtn")).to_have_attribute("href", "https://github.com/AtticusZeller/skills/pull/42")
-    expect(page.locator("#prGhBtn")).to_have_attribute("title", "AtticusZeller/skills#42")
+    assert page.locator("#prGhBtn").get_attribute("title") is None, "Redundant native title on #prGhBtn should be removed"
+    expect(page.locator("#prGhBtn")).to_have_attribute("aria-label", "AtticusZeller/skills#42")
+    expect(page.locator("#prPillWrap .pr-pill-tip")).to_have_text("AtticusZeller/skills#42")
     expect(page.locator("#prGhBtn")).to_contain_text("#42")
     if not mobile:
         expect(page.locator("#prGhBtn")).to_contain_text("skills#42")
@@ -601,7 +609,11 @@ def _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mo
     expect(page.locator("#prPillMenu")).to_contain_text("Copy branch name")
     expect(page.locator("#prPillMenu")).to_contain_text("Copy checkout command")
     expect(page.locator("#prPillMenu")).to_contain_text("Copy pull request number")
-    if not mobile:
+    expect(page.locator("#prPillMenu .m-arrow")).to_have_text("◂")
+    expect(page.locator('#prPillMenu [data-pr-pill-act="copy-pr-repo-num"]')).to_contain_text("skills#42")
+    if mobile:
+        expect(page.locator('#prPillMenu [data-pr-pill-act="copy-pr-repo-num"]')).to_be_visible()
+    else:
         page.screenshot(path=folder / f"w9c-pr-pill-menu-{width}.png")
     page.locator('#prPillMenu [data-pr-pill-act="copy-checkout"]').click()
     expect(page.locator("#prPillMenu")).to_have_count(0)
@@ -656,6 +668,13 @@ def _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mo
     expect(page.locator("#prMergeConfirmPop")).to_contain_text("Rebase & Merge")
     assert len(merge_calls) == 0
     page.screenshot(path=folder / f"pr-merge-confirm-{width}.png")
+    if not mobile:
+        # First merge attempt fails; error must persist across background focus/poll re-render
+        page.locator("#prMergeConfirmBtn").click()
+        expect(page.locator("#prMergeErr")).to_contain_text("CI checks pending")
+        page.evaluate("() => window.dispatchEvent(new Event('focus'))")
+        page.wait_for_timeout(150)
+        expect(page.locator("#prMergeErr")).to_contain_text("CI checks pending")
     page.locator("#prMergeConfirmBtn").click()
     expect(page.locator("#prMergeTrigger")).to_have_count(0)
     expect(page.locator("#prReviewBtn")).to_have_count(0)
@@ -1480,6 +1499,17 @@ def exercise_hub_single_shell(browser, url, folder):
                         "author": "AtticusZeller",
                     },
                     {
+                        "number": 141,
+                        "title": "fix(hub): cold merged status",
+                        "state": "MERGED",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-24T12:00:00Z",
+                        "additions": 5,
+                        "deletions": 2,
+                        "changedFiles": 2,
+                        "author": "AtticusZeller",
+                    },
+                    {
                         "number": 120,
                         "title": "chore(old): archived experiment",
                         "state": "CLOSED",
@@ -1509,6 +1539,7 @@ def exercise_hub_single_shell(browser, url, folder):
         144: "feat(ui): Linear Reviews single-shell",
         145: "fix(reader): pin jump alignment",
         143: "docs(repo): align docs allowlist",
+        141: "fix(hub): cold merged status",
     }
     api_hits = []
 
@@ -1522,7 +1553,7 @@ def exercise_hub_single_shell(browser, url, folder):
             else f"## Summary\n\nDetails for PR #{num}."
         )
         st["pr_meta"] = {
-            "state": "MERGED" if num == 143 else "OPEN",
+            "state": None if num == 141 else ("MERGED" if num == 143 else "OPEN"),
             "isDraft": False,
             "author": "AtticusZeller",
             "url": f"https://github.com/AtticusZeller/skills/pull/{num}",
@@ -1563,8 +1594,10 @@ def exercise_hub_single_shell(browser, url, folder):
     expect(page.locator("#prTitle")).to_have_text("feat(ui): Linear Reviews single-shell")
     expect(page.locator("#prGhBtn")).to_contain_text("skills#144")
     assert "/r/AtticusZeller/skills/pr/144/" in page.url
+    expect(page.locator("#hubSearchToggle")).to_have_count(0)
+    expect(page.locator('head link[rel="manifest"]')).to_have_attribute("href", "/manifest.webmanifest")
     expect(page.locator('[data-hub-group="open"] .hub-pr-item')).to_have_count(2)
-    expect(page.locator('[data-hub-group="merged"] .hub-pr-item')).to_have_count(1)
+    expect(page.locator('[data-hub-group="merged"] .hub-pr-item')).to_have_count(2)
     expect(page.locator('[data-hub-group="closed"]')).to_have_class(re.compile(r"\bis-collapsed\b"))
     page.screenshot(path=folder / "hub-overview-1440.png")
 
@@ -1638,6 +1671,14 @@ def exercise_hub_single_shell(browser, url, folder):
     expect(page.locator("#prTitle")).to_have_text("docs(repo): align docs allowlist")
     assert "/r/AtticusZeller/skills/pr/143/" in page.url
     assert page.evaluate("() => window.__hubNoReload === true"), "PR ref pill click triggered full page reload!"
+
+    # Cold-clicking uncached merged PR #141 (pr_meta.state == null) must show Merged via Hub catalog & hide #prActions
+    page.locator('.hub-pr-item[data-hub-pr="141"]').click()
+    expect(page.locator("#prTitle")).to_have_text("fix(hub): cold merged status")
+    expect(page.locator("#ovStatusValue")).to_contain_text("Merged")
+    expect(page.locator("#prActions")).to_be_hidden()
+    expect(page.locator("#prMergeTrigger")).to_have_count(0)
+    expect(page.locator("#heroReadonlyPill")).to_have_count(0)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert_english_chrome(page)
     assert not errors, errors
@@ -1655,7 +1696,9 @@ def exercise_hub_single_shell(browser, url, folder):
     expect(mpage.locator("#workspacePane")).to_be_hidden()
     mpage.locator('.hub-pr-item[data-hub-pr="144"]').tap()
     expect(mpage.locator("#workspacePane")).to_be_visible()
+    expect(mpage.locator('#viewSwitch button[data-view="outline"]')).to_have_attribute("aria-pressed", "true")
     expect(mpage.locator("#prTitle")).to_have_text("feat(ui): Linear Reviews single-shell")
+    expect(mpage.locator("#prTitle")).to_be_hidden()
     expect(mpage.locator("#hubSidebar")).to_be_hidden()
     mpage.locator("#hubMenuBtn").tap()
     expect(mpage.locator("#hubSidebar")).to_be_visible()
@@ -1710,6 +1753,8 @@ def exercise_linear_w9c_features(browser, folder):
         py_lines += [f"CONST_{i} = {i}" for i in range(1, 25)]
         py_lines += ["", "def omega():", "    return 2"]
         (root / "scripts/app.py").write_text("\n".join(py_lines) + "\n", encoding="utf-8")
+        offset_lines = [f"HEADER_{i} = {i}" for i in range(1, 20)] + ["VALUE = 'old'"]
+        (root / "scripts/offset_hunk.py").write_text("\n".join(offset_lines) + "\n", encoding="utf-8")
         (root / "tests/test_app.py").write_text("def test_alpha():\n    assert True\n", encoding="utf-8")
         git("add", ".")
         git("commit", "-qm", "base")
@@ -1719,7 +1764,7 @@ def exercise_linear_w9c_features(browser, folder):
         md_lines_new = [
             "# Architecture Guide",
             "",
-            "| Path | Purpose |",
+            "| Path | Role |",
             "|---|---|",
             "| `scripts/` | Core helpers |",
             "| `docs/` | Allowlisted repository docs |",
@@ -1733,6 +1778,8 @@ def exercise_linear_w9c_features(browser, folder):
         py_lines_new += [f"CONST_{i} = {i}" for i in range(1, 25)]
         py_lines_new += ["", "def omega():", "    return 20"]
         (root / "scripts/app.py").write_text("\n".join(py_lines_new) + "\n", encoding="utf-8")
+        offset_lines_new = [f"HEADER_{i} = {i}" for i in range(1, 20)] + ["VALUE = 'new'"]
+        (root / "scripts/offset_hunk.py").write_text("\n".join(offset_lines_new) + "\n", encoding="utf-8")
         (root / "tests/test_app.py").write_text("def test_alpha():\n    assert 10 == 10\n", encoding="utf-8")
         (root / "scripts/new_helper.py").write_text("def helper():\n    return 'fresh'\n", encoding="utf-8")
         git("add", ".")
@@ -1754,8 +1801,16 @@ def exercise_linear_w9c_features(browser, folder):
                     lambda r: errors.append([r.status, r.url]) if _is_unexpected_http_error(r) else None,
                 )
 
+                # 0. Wave 11 static typography gate: zero non-standard font-weights (450/520/550/560/580/620/650) in assets/index.html
+                index_html = (SKILL / "assets/index.html").read_text(encoding="utf-8")
+                bad_weights = re.findall(r"font-weight:\s*(450|480|520|540|550|560|580|620|650)\b", index_html)
+                assert not bad_weights, f"Found non-standard font-weight values in assets/index.html: {bad_weights}"
+
                 # 1. Overview: semantic Files changed groups (Implementation / Documentation / Tests), ZERO '(root)'!
                 page.goto(url + "?view=outline")
+                # File count <= 12 -> all rail groups open by default and .rg-name has title tooltip
+                expect(page.locator(".rail-group[open]")).to_have_count(3)
+                expect(page.locator('.rail-group .rg-name[title="Tests"]')).to_have_count(1)
                 rail_text = page.locator(".ov-rail").inner_text()
                 assert "(root)" not in rail_text, f"Ugly (root) still present in rail: {rail_text}"
                 expect(page.locator(".rail-group .rg-name", has_text="Implementation")).to_have_count(1)
@@ -1792,6 +1847,39 @@ def exercise_linear_w9c_features(browser, folder):
                     re.compile(r"\bis-added\b")
                 )
 
+                # Diff ligatures disabled to avoid -> turning into arrow glyph
+                lig = py_card.locator(".diff-body").evaluate("el => getComputedStyle(el).fontVariantLigatures")
+                assert lig == "none", f"Expected font-variant-ligatures: none on .diff-body, got {lig}"
+
+                # Commit hover card hides immediately when hovering All commits inside #scopePop
+                page.locator("#scopeToggle").click()
+                expect(page.locator("#scopePop")).to_be_visible()
+                page.locator("#scopePop .scope-commit").first.hover()
+                expect(page.locator("#commitHoverCard")).to_be_visible()
+                page.locator("#scopePop .scope-all").hover()
+                expect(page.locator("#commitHoverCard")).to_be_hidden()
+                page.locator("#scopeToggle").click()
+
+                # First .hunk-sep .hunk-expand-pill must have ZERO overlap with hovered .card-float-tools
+                offset_card = card_loc(page, "scripts/offset_hunk.py")
+                expect(offset_card.locator(".diff-body")).to_contain_text("VALUE = 'new'")
+                offset_card.scroll_into_view_if_needed()
+                offset_card.hover()
+                first_pill = offset_card.locator(".diff-inner > .hunk-sep:first-child .hunk-expand-pill")
+                float_tools = offset_card.locator(".card-float-tools")
+                expect(first_pill).to_be_visible()
+                expect(float_tools).to_be_visible()
+                pb = first_pill.bounding_box()
+                fb = float_tools.bounding_box()
+                assert pb and fb, (pb, fb)
+                overlaps = (
+                    pb["x"] + pb["width"] > fb["x"]
+                    and fb["x"] + fb["width"] > pb["x"]
+                    and pb["y"] + pb["height"] > fb["y"]
+                    and fb["y"] + fb["height"] > pb["y"]
+                )
+                assert not overlaps, f"card-float-tools overlaps first hunk-expand-pill: pill={pb}, tools={fb}"
+
                 # Expandable '↕ N unchanged lines' separator in scripts/app.py
                 hunk_pill = py_card.locator(".hunk-expand-pill", has_text="unchanged lines").first
                 expect(hunk_pill).to_be_visible()
@@ -1799,6 +1887,7 @@ def exercise_linear_w9c_features(browser, folder):
                 expect(py_card.locator(".diff-body .dline.ctx-expanded")).to_contain_text(["CONST_12 = 12"])
 
                 # 4. Markdown Preview visual diff highlighting via floating [Source | Preview] capsule
+                md_card.scroll_into_view_if_needed()
                 md_card.hover()
                 expect(md_card.locator('.float-mode-pill button[data-set-mode="diff"]')).to_have_text("Source")
                 expect(md_card.locator('.float-mode-pill button[data-set-mode="full"]')).to_have_text("Preview")
@@ -1806,6 +1895,21 @@ def exercise_linear_w9c_features(browser, folder):
                 expect(md_card.locator(".md-body")).to_be_visible()
                 expect(md_card.locator(".md-body .md-diff-add").first).to_be_visible()
                 expect(md_card.locator(".md-body .md-diff-del").first).to_be_visible()
+                # Table thead diff th must retain red/green background (not overwritten by gray .md-body th)
+                thead_styles = md_card.locator(".md-body").evaluate(
+                    """el => {
+                        const addTh = el.querySelector('thead tr.md-diff-add th');
+                        const delTh = el.querySelector('thead tr.md-diff-del th');
+                        return {
+                            addBg: addTh ? getComputedStyle(addTh).backgroundColor : null,
+                            delBg: delTh ? getComputedStyle(delTh).backgroundColor : null,
+                            delDeco: delTh ? getComputedStyle(delTh).textDecorationLine : null,
+                        };
+                    }"""
+                )
+                assert thead_styles["addBg"] == "rgb(236, 253, 243)", thead_styles
+                assert thead_styles["delBg"] == "rgb(254, 242, 242)", thead_styles
+                assert "line-through" in (thead_styles["delDeco"] or ""), thead_styles
                 page.screenshot(path=folder / "w9c-md-preview.png")
 
                 # Floating circular 💬 file comment button works even in Preview mode!
@@ -1817,12 +1921,26 @@ def exercise_linear_w9c_features(browser, folder):
                 expect(md_card.locator(".file-comments-slot .inline-thread")).to_contain_text("File-level note on AGENTS.md")
                 expect(page.locator('#sidebar .tree-file[data-open-file="AGENTS.md"] .tree-cnt-pill')).to_have_text("1")
 
-                # 5. Linear Inline Comment Draft -> Saved Thread -> Edit... -> Direct Delete (unresolved!)
+                # 5. Linear Inline Comment Draft -> Full-width right alignment -> Discard X -> Saved Thread -> Edit... -> Direct Delete!
+                py_card.scroll_into_view_if_needed()
                 py_card.locator(".diff-body .dline.add .code").first.click()
                 expect(page.locator(".composer")).to_have_count(0)
                 py_card.locator(".diff-body .dline.add .lno").first.click()
                 expect(py_card.locator(".composer")).to_be_visible()
+                card_box = py_card.bounding_box()
+                composer_box = py_card.locator(".diff-body .composer").bounding_box()
+                assert card_box and composer_box, (card_box, composer_box)
+                assert composer_box["width"] >= card_box["width"] - 36, (
+                    f"Inline composer not aligned to file-card right edge: composer={composer_box}, card={card_box}"
+                )
                 expect(py_card.locator('.composer [type="submit"]')).to_be_disabled()
+                # Clicking × (Discard draft) must truly clear draft so reopening starts empty
+                py_card.locator(".composer textarea").fill("Draft to discard immediately")
+                py_card.locator(".composer [data-cancel-compose]").click()
+                expect(py_card.locator(".composer")).to_have_count(0)
+                py_card.locator(".diff-body .dline.add .lno").first.click()
+                expect(py_card.locator(".composer textarea")).to_have_value("")
+
                 py_card.locator(".composer textarea").fill("Initial draft comment")
                 expect(py_card.locator('.composer [type="submit"]')).to_be_enabled()
                 page.screenshot(path=folder / "w9c-draft-composer.png")
@@ -1830,15 +1948,22 @@ def exercise_linear_w9c_features(browser, folder):
                 thread = py_card.locator(".diff-body .inline-thread").first
                 expect(thread).to_contain_text("Initial draft comment")
                 expect(thread.locator(".c-reply-input")).to_be_visible()
+                thread_box = thread.bounding_box()
+                assert thread_box and thread_box["width"] >= card_box["width"] - 36, (
+                    f"Inline thread not aligned to file-card right edge: thread={thread_box}, card={card_box}"
+                )
 
-                # Open ⋯ menu -> Edit...
+                # Open ⋯ menu -> Edit... (empty/whitespace disables Save)
                 thread.hover()
                 thread.locator("[data-thread-menu]").click()
                 expect(page.locator("#floatingMenu")).to_be_visible()
                 page.screenshot(path=folder / "w9c-thread-menu.png")
                 page.locator("#floatingMenu [data-edit-comment]").click()
                 expect(thread.locator(".c-edit-input")).to_be_visible()
+                thread.locator(".c-edit-input").fill("   ")
+                expect(thread.locator('.c-edit-form [type="submit"]')).to_be_disabled()
                 thread.locator(".c-edit-input").fill("Edited comment body")
+                expect(thread.locator('.c-edit-form [type="submit"]')).to_be_enabled()
                 thread.locator('.c-edit-form [type="submit"]').click()
                 expect(thread).to_contain_text("Edited comment body")
                 expect(thread).to_contain_text("(edited)")
@@ -1854,6 +1979,20 @@ def exercise_linear_w9c_features(browser, folder):
                 expect(page.locator("#floatingMenu")).to_contain_text("Copy file path")
                 page.locator('#floatingMenu [data-fmenu-copy="scripts/app.py"]').click()
                 expect(page.locator("#toast")).to_contain_text("File path copied")
+
+                # 6. Resolved PR-level comment in Overview Activity jumps to Comments Inbox -> Resolved tab
+                page.locator('#viewSwitch button[data-view="outline"]').click()
+                gen_thread = page.locator("#ovGeneralThreads .inline-thread").first
+                expect(gen_thread).to_be_visible()
+                gen_thread.hover()
+                gen_thread.locator("[data-thread-menu]").click()
+                page.locator("#floatingMenu [data-resolve]").click()
+                expect(page.locator("#ovGeneralThreads")).to_have_count(0)
+                act_resolved_link = page.locator(".act-row button[data-jump-cid]", has_text="overview").first
+                expect(act_resolved_link).to_be_visible()
+                act_resolved_link.click()
+                expect(page.locator('#inboxSeg button[data-inbox="resolved"]')).to_have_attribute("aria-pressed", "true")
+                expect(page.locator(".inbox-card")).to_contain_text("Overall architecture looks super clean.")
 
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 assert_english_chrome(page)

@@ -6,6 +6,7 @@
     <meta name="theme-color" content="#f7f8f9" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>Reviews · Show Me Change</title>
     <!--HUB_BOOT-->
     <style>
@@ -163,7 +164,7 @@
       .hub-head-row { display: flex; align-items: center; gap: 6px; min-height: 28px; }
       .hub-title {
         font-size: 13.5px;
-        font-weight: 600;
+        font-weight: 500;
         color: var(--ink-strong);
         letter-spacing: -0.015em;
         margin-right: auto;
@@ -201,8 +202,8 @@
       .hub-sync-pop {
         position: fixed;
         top: 44px;
-        left: 12px;
-        width: min(300px, calc(100vw - 24px));
+        left: 8px;
+        width: min(244px, calc(100vw - 16px));
         background: var(--surface);
         border: 1px solid var(--border);
         border-radius: 10px;
@@ -212,9 +213,10 @@
         z-index: 60;
       }
       .hub-sync-pop p { margin: 0 0 8px; color: var(--sub); }
-      .hub-sync-pop ul { margin: 0 0 10px; padding-left: 16px; color: var(--ink); }
-      .hub-sync-pop li { margin: 2px 0; font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .hub-sync-pop button { width: 100%; padding: 6px 10px; border-radius: 7px; border: 1px solid var(--border); background: var(--hover); font-weight: 500; }
+      .hub-sync-pop ul { margin: 0 0 10px; padding-left: 0; list-style: none; color: var(--ink); }
+      .hub-sync-pop li { position: relative; padding-left: 12px; margin: 3px 0; font-family: var(--mono); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .hub-sync-pop li::before { content: '•'; position: absolute; left: 2px; color: var(--stale-dot); }
+      .hub-sync-pop button { width: 100%; padding: 6px 10px; border-radius: 7px; border: 1px solid var(--border); background: var(--hover); font-weight: 400; }
       .hub-sync-pop button:hover { background: var(--active-row); }
 
       .hub-search-wrap { position: relative; margin-top: 8px; }
@@ -243,6 +245,9 @@
       }
       #hubSearchInput::placeholder { color: var(--faint); }
       #hubSearchInput:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(94, 106, 210, 0.14); }
+      #hubSearchInput::-webkit-search-cancel-button,
+      .tree-filter-input::-webkit-search-cancel-button,
+      input[type='search']::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
 
       .hub-filter-bar { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
       .hub-filter-chip {
@@ -254,7 +259,7 @@
         background: var(--accent-soft);
         color: var(--accent);
         font-size: 11.5px;
-        font-weight: 500;
+        font-weight: 400;
         max-width: 100%;
       }
       .hub-filter-chip code { font: 11px/1.2 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -275,7 +280,7 @@
         background: transparent;
         color: var(--sub);
         font-size: 12px;
-        font-weight: 500;
+        font-weight: 400;
         text-align: left;
       }
       .hub-group-hdr:hover { color: var(--ink-strong); background: rgba(0, 0, 0, 0.03); }
@@ -299,8 +304,8 @@
       .hub-pr-top { display: flex; align-items: center; gap: 7px; min-width: 0; }
       .hub-pr-ico { width: 14px; height: 14px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; }
       .hub-pr-ico svg { width: 14px; height: 14px; }
-      .hub-pr-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 450; letter-spacing: -0.008em; }
-      .hub-pr-item.is-active .hub-pr-title { font-weight: 560; }
+      .hub-pr-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 400; letter-spacing: -0.008em; }
+      .hub-pr-item.is-active .hub-pr-title { font-weight: 500; }
       .hub-pr-time { font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; flex-shrink: 0; white-space: nowrap; }
       .hub-pr-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
       .hub-pr-dot.is-review { background: var(--stale-dot); }
@@ -309,7 +314,7 @@
       .hub-repo-pill { font-family: var(--mono); font-size: 10.5px; color: var(--sub); cursor: pointer; border-radius: 4px; padding: 0 3px; margin-left: -3px; }
       .hub-repo-pill:hover { background: rgba(0, 0, 0, 0.06); color: var(--ink-strong); }
       .hub-sig { font-size: 10.5px; white-space: nowrap; }
-      .hub-sig.is-review { color: var(--stale-fg); font-weight: 550; }
+      .hub-sig.is-review { color: var(--stale-fg); font-weight: 400; }
       .hub-sig.is-done { color: var(--add); }
       .hub-sig.is-archived { color: var(--sub); }
       .hub-more-btn { border: none; background: transparent; color: var(--sub); font-size: 12px; text-align: left; padding: 6px 8px 4px 28px; border-radius: 6px; }
@@ -338,7 +343,7 @@
       .chrome-status-ico svg { width: 15px; height: 15px; }
       .chrome-title {
         font-size: 13.5px;
-        font-weight: 560;
+        font-weight: 500;
         color: var(--ink-strong);
         overflow: hidden;
         text-overflow: ellipsis;
@@ -412,7 +417,7 @@
         background: transparent;
         color: var(--ink-strong);
         font-size: 13px;
-        font-weight: 450;
+        font-weight: 400;
         text-align: left;
         white-space: nowrap;
         transition: background 0.1s, color 0.1s;
@@ -432,13 +437,21 @@
         position: absolute;
         right: calc(100% + 6px);
         top: -5px;
-        min-width: 204px;
+        min-width: 248px;
         background: var(--surface);
         border: 1px solid var(--border);
         border-radius: 10px;
         box-shadow: 0 12px 32px rgba(16, 24, 40, 0.14);
         padding: 5px;
         z-index: 70;
+      }
+      .menu-submenu::after {
+        content: '';
+        position: absolute;
+        top: -6px;
+        bottom: -6px;
+        left: 100%;
+        width: 10px;
       }
       .menu-sub-wrap:hover > .menu-submenu,
       .menu-sub-wrap:focus-within > .menu-submenu { display: block; }
@@ -477,7 +490,7 @@
         background: transparent;
         color: var(--sub);
         font-size: 12.5px;
-        font-weight: 500;
+        font-weight: 400;
         flex-shrink: 0;
         transition: background 0.12s, color 0.12s;
       }
@@ -521,14 +534,14 @@
         background: transparent;
         color: var(--sub);
         font-size: 13px;
-        font-weight: 500;
+        font-weight: 400;
       }
       .view-tabs button:hover { color: var(--ink-strong); background: var(--hover); }
       .view-tabs button[aria-pressed='true'] {
         background: var(--subtle);
         border-color: var(--border);
         color: var(--ink-strong);
-        font-weight: 560;
+        font-weight: 500;
       }
       .view-bar-meta { display: inline-flex; align-items: center; gap: 10px; font-size: 12px; color: var(--faint); }
       .read-stat { font: 11.5px/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--sub); }
@@ -547,7 +560,7 @@
         background: var(--surface);
         color: var(--ink);
         font-size: 12.5px;
-        font-weight: 500;
+        font-weight: 400;
         white-space: nowrap;
         transition: border-color 0.12s, background 0.12s;
       }
@@ -560,7 +573,7 @@
         padding: 0 9px;
         border-radius: 999px;
         font-size: 11.5px;
-        font-weight: 550;
+        font-weight: 400;
         white-space: nowrap;
         flex-shrink: 0;
       }
@@ -586,6 +599,8 @@
         right: 0;
         top: calc(100% + 6px);
         width: min(340px, calc(100vw - 24px));
+        max-height: min(75vh, 520px);
+        overflow: auto;
         background: var(--surface);
         border: 1px solid var(--border);
         border-radius: 10px;
@@ -593,29 +608,30 @@
         padding: 12px;
         z-index: 55;
       }
-      .pr-pop-title { font-size: 13px; font-weight: 600; color: var(--ink-strong); margin: 0 0 8px; }
+      .pr-pop-title { font-size: 13px; font-weight: 500; color: var(--ink-strong); margin: 0 0 8px; }
       .pr-pop-sub { font-size: 12px; color: var(--sub); margin: 0 0 10px; line-height: 1.5; }
       .pr-pop-warn { padding: 7px 9px; margin-bottom: 10px; border-radius: 7px; border: 1px solid var(--warn-border); background: var(--warn-bg); color: var(--warn); font-size: 12px; line-height: 1.45; }
       .pr-pop-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; }
       .pr-pop-foot button { flex-shrink: 0; white-space: nowrap; }
-      .pr-pop-err { margin-top: 8px; padding: 6px 9px; border-radius: 6px; border: 1px solid #fecaca; background: var(--del-bg); font-size: 12px; line-height: 1.45; color: var(--del); word-break: break-word; }
+      .pr-pop-err { margin-top: 8px; padding: 6px 9px; border-radius: 6px; border: 1px solid #fecaca; background: var(--del-bg); font-size: 12px; line-height: 1.45; color: var(--del); word-break: break-word; white-space: pre-wrap; }
       .pr-pop-err:empty { display: none; }
       .pr-method-list { display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px; }
       .pr-method-opt { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 7px 9px; border: 1px solid transparent; border-radius: 7px; background: transparent; text-align: left; }
       .pr-method-opt:hover { background: var(--hover); }
       .pr-method-opt[aria-checked='true'] { background: var(--accent-soft); border-color: #c7d2fe; }
-      .pr-method-opt strong { font-size: 12.5px; font-weight: 600; color: var(--ink-strong); }
+      .pr-method-opt strong { font-size: 12.5px; font-weight: 500; color: var(--ink-strong); }
       .pr-method-opt[aria-checked='true'] strong { color: var(--accent); }
       .pr-method-opt span { font-size: 11.5px; color: var(--sub); }
       .pr-check-row { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--ink); padding: 6px 2px; cursor: pointer; user-select: none; }
       .pr-check-row input { margin: 0; accent-color: var(--accent); }
       .pr-pop-divider { height: 1px; background: var(--hairline); margin: 8px 0; }
       .pr-confirm-box { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--hover); margin-bottom: 8px; font-size: 12.5px; display: flex; flex-direction: column; gap: 4px; }
+      .pr-confirm-box strong { font-weight: 500; }
       .pr-confirm-box code { font: 11.5px/1.3 var(--mono); background: #eceef2; padding: 1px 5px; border-radius: 4px; }
       .btn-danger { border: 1px solid #fecaca; background: var(--del-bg); color: var(--del); font-size: 12.5px; font-weight: 500; padding: 5px 11px; border-radius: 7px; }
       .btn-danger:hover { background: #fee2e2; }
       .btn-danger:disabled { opacity: 0.5; cursor: default; }
-      .pr-close-link { width: 100%; text-align: left; border: none; background: transparent; color: var(--del); font-size: 12.5px; font-weight: 500; padding: 6px 8px; border-radius: 6px; }
+      .pr-close-link { width: 100%; text-align: left; border: none; background: transparent; color: var(--del); font-size: 12.5px; font-weight: 400; padding: 6px 8px; border-radius: 6px; }
       .pr-close-link:hover { background: var(--del-bg); }
 
       /* ===== Shared Counters, Buttons & Banners ===== */
@@ -637,7 +653,7 @@
       }
       .sync-banner button { border: none; background: var(--accent); color: #fff; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 500; flex-shrink: 0; }
       .seg { display: inline-flex; background: var(--subtle); padding: 2px; border-radius: 7px; gap: 2px; flex-shrink: 0; }
-      .seg button { border: none; background: transparent; padding: 3px 9px; border-radius: 5px; font-size: 12px; font-weight: 500; color: var(--sub); transition: background 0.12s, color 0.12s; }
+      .seg button { border: none; background: transparent; padding: 3px 9px; border-radius: 5px; font-size: 12px; font-weight: 400; color: var(--sub); transition: background 0.12s, color 0.12s; }
       .seg button[aria-pressed='true'] { background: var(--surface); color: var(--ink-strong); box-shadow: 0 1px 2px rgba(16, 24, 40, 0.06); }
       .btn-ghost { border: none; background: transparent; color: var(--sub); font-size: 12px; padding: 4px 9px; border-radius: 6px; }
       .btn-ghost:hover { background: #e8eaef; color: var(--ink-strong); }
@@ -660,7 +676,7 @@
         width: 100%;
       }
       .ov-main { min-width: 0; }
-      .ov-title { margin: 0 0 10px; font-size: 22px; font-weight: 650; letter-spacing: -0.025em; line-height: 1.3; color: var(--ink-strong); overflow-wrap: break-word; }
+      .ov-title { margin: 0 0 10px; font-size: 22px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.3; color: var(--ink-strong); overflow-wrap: break-word; }
       .ov-subtitle { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: 13px; color: var(--sub); margin-bottom: 22px; }
       .ov-avatar {
         width: 18px;
@@ -669,16 +685,16 @@
         background: #e5e7eb;
         color: #374151;
         font-size: 10px;
-        font-weight: 650;
+        font-weight: 400;
         display: inline-grid;
         place-items: center;
         flex-shrink: 0;
         text-transform: uppercase;
       }
-      .ov-author { color: var(--ink); font-weight: 500; }
+      .ov-author { color: var(--ink-strong); font-weight: 400; }
       .ov-branch { display: inline-flex; align-items: center; gap: 4px; font: 12px/1.3 var(--mono); color: var(--faint); max-width: 100%; overflow: hidden; }
       .ov-branch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
-      .ov-warn-pill { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 11.5px; font-weight: 550; }
+      .ov-warn-pill { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 11.5px; font-weight: 400; }
       .ov-warn-pill.draft { background: var(--subtle); color: var(--sub); border: 1px solid var(--border); }
       .ov-warn-pill.conflict { background: var(--del-bg); color: var(--del); border: 1px solid #fecaca; }
 
@@ -687,7 +703,7 @@
       .topic-card:first-of-type { border-top: none; padding-top: 4px; }
       .topic-card.is-read h2 { color: var(--sub); }
       .topic-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
-      .topic-card h2 { margin: 0; font-size: 15.5px; font-weight: 620; letter-spacing: -0.015em; color: var(--ink-strong); line-height: 1.4; }
+      .topic-card h2 { margin: 0; font-size: 15.5px; font-weight: 600; letter-spacing: -0.015em; color: var(--ink-strong); line-height: 1.4; }
       .topic-read-btn {
         display: inline-flex;
         align-items: center;
@@ -699,7 +715,7 @@
         background: var(--surface);
         color: var(--sub);
         font-size: 12px;
-        font-weight: 500;
+        font-weight: 400;
         flex-shrink: 0;
         transition: all 0.12s;
       }
@@ -744,7 +760,7 @@
         background: #f1f3f6;
         color: var(--ink-strong) !important;
         font-size: 0.92em;
-        font-weight: 480;
+        font-weight: 400;
         line-height: 1.5;
         text-decoration: none !important;
         vertical-align: -1px;
@@ -770,7 +786,7 @@
       .phc-top { display: flex; align-items: flex-start; gap: 8px; }
       .phc-ico { width: 16px; height: 16px; margin-top: 2px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; }
       .phc-ico svg { width: 15px; height: 15px; }
-      .phc-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 560; color: var(--ink-strong); line-height: 1.4; word-break: break-word; }
+      .phc-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; color: var(--ink-strong); line-height: 1.4; word-break: break-word; }
       .phc-ref { padding-left: 24px; margin-top: 2px; font: 12px/1.3 var(--mono); color: var(--faint); }
       .phc-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding-left: 24px; margin-top: 8px; font-size: 12px; color: var(--sub); }
 
@@ -795,7 +811,7 @@
         background: var(--surface);
         color: var(--sub);
         font-size: 12px;
-        font-weight: 500;
+        font-weight: 400;
         padding: 4px 12px;
         border-radius: 999px;
         transition: border-color 0.12s, color 0.12s, background 0.12s;
@@ -804,14 +820,14 @@
 
       /* Overview Activity Timeline, General Comment Cards & Bottom Composer */
       .ov-activity { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--hairline); }
-      .ov-activity h3 { margin: 0 0 14px; font-size: 14px; font-weight: 600; color: var(--ink-strong); }
+      .ov-activity h3 { margin: 0 0 14px; font-size: 14px; font-weight: 500; color: var(--ink-strong); }
       .act-list { position: relative; list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
       .act-list::before { content: ''; position: absolute; left: 7px; top: 10px; bottom: 10px; width: 1px; background: var(--border); }
       .act-row { position: relative; display: flex; align-items: baseline; gap: 10px; font-size: 12.5px; color: var(--sub); line-height: 1.5; }
       .act-ico { position: relative; z-index: 1; width: 15px; height: 15px; background: var(--surface); color: var(--faint); display: inline-grid; place-items: center; flex-shrink: 0; transform: translateY(2px); }
       .act-ico svg { width: 13px; height: 13px; }
       .act-text { min-width: 0; flex: 1; overflow-wrap: break-word; }
-      .act-text strong { color: var(--ink); font-weight: 550; }
+      .act-text strong { color: var(--ink-strong); font-weight: 400; }
       .act-sha { font: 11.5px/1 var(--mono); color: var(--ink); background: var(--subtle); padding: 1px 5px; border-radius: 4px; cursor: pointer; border: none; }
       .act-sha:hover { background: var(--accent-soft); color: var(--accent); }
       .act-link { border: none; background: transparent; padding: 0; color: var(--ink); text-align: left; }
@@ -851,8 +867,8 @@
 
       /* Overview Right Sticky Metadata Rail & Indented Semantic File Tree */
       .ov-rail { position: sticky; top: 108px; align-self: start; display: flex; flex-direction: column; gap: 22px; font-size: 13px; max-height: calc(100dvh - 124px); overflow-y: auto; }
-      .rail-sec-title { font-size: 12px; font-weight: 500; color: var(--faint); margin-bottom: 8px; }
-      .rail-status { display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 550; color: var(--ink-strong); }
+      .rail-sec-title { font-size: 12px; font-weight: 400; color: var(--faint); margin-bottom: 8px; }
+      .rail-status { display: inline-flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 400; color: var(--ink-strong); }
       .rail-status svg { width: 15px; height: 15px; flex-shrink: 0; }
       .rail-rev-row { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; color: var(--ink); margin-bottom: 6px; }
       .rail-bar { height: 4px; border-radius: 999px; background: var(--subtle); overflow: hidden; }
@@ -864,7 +880,6 @@
         align-items: center;
         gap: 6px;
         padding: 4px 6px;
-        margin: 0 -6px;
         border-radius: 6px;
         cursor: pointer;
         font-size: 13px;
@@ -873,7 +888,7 @@
       }
       .rail-group > summary::-webkit-details-marker { display: none; }
       .rail-group > summary:hover { background: var(--hover); }
-      .rg-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .rg-name { font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .rg-cnt { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; flex-shrink: 0; }
       .rg-caret { font-size: 9px; color: var(--faint); transition: transform 0.12s; flex-shrink: 0; }
       .rail-group:not([open]) .rg-caret { transform: rotate(-90deg); }
@@ -923,7 +938,7 @@
         border-bottom-left-radius: 5px;
       }
       .rail-file:hover { background: var(--hover); }
-      .rail-file .rf-base { color: var(--ink-strong); font-weight: 480; flex-shrink: 0; max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .rail-file .rf-base { color: var(--ink-strong); font-weight: 400; flex-shrink: 0; max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .rail-file .rf-dir { color: var(--faint); font-size: 12px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .rail-file .chk { color: var(--add); font-size: 11px; flex-shrink: 0; margin-left: auto; }
       .rail-file .stale-dot { margin-left: auto; }
@@ -941,14 +956,14 @@
         background: transparent;
         color: var(--sub);
         font-size: 13px;
-        font-weight: 500;
+        font-weight: 400;
         transition: background 0.12s, color 0.12s;
       }
       .sub-pill-btn:hover { background: var(--hover); color: var(--ink-strong); }
-      .sub-pill-btn[aria-pressed='true'] { background: #eef0f4; color: var(--ink-strong); }
-      .sub-pill-btn.active { background: var(--accent-soft); color: var(--accent); }
+      .sub-pill-btn[aria-pressed='true'] { background: #eef0f4; color: var(--ink-strong); font-weight: 500; }
+      .sub-pill-btn.active { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
       .sub-pill-btn svg { width: 14px; height: 14px; color: currentColor; flex-shrink: 0; opacity: 0.8; }
-      .sub-pill-btn .sub-cnt { color: var(--faint); font-variant-numeric: tabular-nums; font-weight: 450; }
+      .sub-pill-btn .sub-cnt { color: var(--faint); font-variant-numeric: tabular-nums; font-weight: 400; }
       .sub-pill-btn[aria-pressed='true'] .sub-cnt { color: var(--sub); }
       .sub-pill-btn.active .sub-cnt { color: var(--accent); }
       .scope-wrap { position: relative; display: inline-flex; align-items: center; gap: 4px; }
@@ -971,16 +986,16 @@
       .scope-opt { display: flex; align-items: flex-start; gap: 10px; width: 100%; text-align: left; padding: 8px 10px; border: none; border-radius: 7px; background: transparent; font-size: 13px; color: var(--ink); transition: background 0.1s; }
       .scope-opt:hover { background: var(--hover); }
       .scope-all { align-items: center; justify-content: space-between; padding: 8px 10px; }
-      .scope-all-lbl { font-weight: 550; color: var(--ink-strong); }
+      .scope-all-lbl { font-weight: 400; color: var(--ink-strong); }
       .scope-all-right { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--sub); }
       .scope-divider { height: 1px; background: var(--hairline); margin: 5px 4px 6px; }
-      .scope-section-hdr { padding: 4px 10px 6px; font-size: 11.5px; font-weight: 550; color: var(--faint); }
+      .scope-section-hdr { padding: 4px 10px 6px; font-size: 11.5px; font-weight: 400; color: var(--faint); }
       .scope-chk { width: 15px; height: 15px; margin-top: 2px; border-radius: 4px; border: 1.5px solid #cbd2dc; background: var(--surface); display: inline-grid; place-items: center; flex-shrink: 0; color: #fff; }
       .scope-chk.is-on { border-color: var(--accent); background: var(--accent); }
       .scope-chk svg { width: 10px; height: 10px; stroke: currentColor; fill: none; stroke-width: 2.8; stroke-linecap: round; stroke-linejoin: round; }
       .scope-commit-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
       .scope-subj { font-size: 13px; line-height: 1.4; color: var(--ink-strong); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
-      .scope-opt[aria-selected='true'] .scope-subj { font-weight: 550; }
+      .scope-opt[aria-selected='true'] .scope-subj { font-weight: 500; }
       .scope-meta { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--faint); }
       .scope-meta .sha { font-family: var(--mono); color: var(--sub); }
 
@@ -1002,7 +1017,7 @@
       .chc-top svg { width: 14px; height: 14px; color: var(--faint); flex-shrink: 0; }
       .chc-top code { font-family: var(--mono); color: var(--ink); font-size: 11.5px; }
       .chc-author { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; color: var(--sub); }
-      .chc-author strong { color: var(--ink-strong); font-weight: 560; }
+      .chc-author strong { color: var(--ink-strong); font-weight: 400; }
       .chc-subj { color: var(--ink-strong); line-height: 1.48; word-break: break-word; }
       .chc-foot { margin-top: 8px; font-size: 11.5px; color: var(--faint); }
 
@@ -1049,7 +1064,7 @@
       .folder-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .folder-caret { font-size: 9px; color: var(--faint); flex-shrink: 0; transition: transform 0.12s; margin-left: 1px; }
       .folder:not([open]) > summary .folder-caret { transform: rotate(-90deg); }
-      .folder-body { padding-left: 14px; }
+      .folder-body { margin-left: 13px; padding-left: 6px; border-left: 1px solid rgba(15, 23, 42, 0.07); }
       .tree-file {
         display: flex;
         align-items: center;
@@ -1065,7 +1080,7 @@
         transition: background 0.1s, opacity 0.12s;
       }
       .tree-file:hover { background: var(--hover); }
-      .tree-file[aria-current='true'] { background: var(--active-row); font-weight: 540; color: var(--ink-strong); }
+      .tree-file[aria-current='true'] { background: var(--active-row); font-weight: 500; color: var(--ink-strong); }
       .tree-file.is-read:not([aria-current='true']) { opacity: 0.62; }
       .tree-file .fn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .tree-file.is-added .fn { color: var(--add); }
@@ -1079,7 +1094,7 @@
         background: #e4e7ec;
         color: var(--ink-strong);
         font: 11px/17px var(--mono);
-        font-weight: 560;
+        font-weight: 400;
         text-align: center;
         flex-shrink: 0;
       }
@@ -1115,11 +1130,11 @@
       .file-card.is-collapsed .file-toggle svg { transform: rotate(-90deg); }
       .file-path-group { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; }
       .file-path { min-width: 0; display: flex; align-items: baseline; gap: 6px; overflow: hidden; white-space: nowrap; font-size: 13px; line-height: 1.4; color: var(--ink-strong); cursor: pointer; }
-      .fp-name { color: var(--ink-strong); font-weight: 560; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
+      .fp-name { color: var(--ink-strong); font-weight: 500; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; min-width: 0; }
       .fp-dir { color: var(--faint); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; flex-shrink: 10; min-width: 0; }
       .file-card.is-added .fp-name { color: var(--add); }
       .file-card.is-deleted .fp-name { color: var(--del); text-decoration: line-through; }
-      .file-card.is-read.is-collapsed .fp-name { color: var(--sub); font-weight: 500; }
+      .file-card.is-read.is-collapsed .fp-name { color: var(--sub); font-weight: 400; }
       .stale-pill {
         display: inline-flex;
         align-items: center;
@@ -1128,7 +1143,7 @@
         background: var(--stale-bg);
         color: var(--stale-fg);
         font-size: 12px;
-        font-weight: 550;
+        font-weight: 400;
         line-height: 1.4;
         white-space: nowrap;
         flex-shrink: 0;
@@ -1164,7 +1179,7 @@
         background: transparent;
         color: var(--sub);
         font-size: 12.5px;
-        font-weight: 500;
+        font-weight: 400;
         flex-shrink: 0;
         transition: background 0.12s, color 0.12s;
       }
@@ -1176,10 +1191,10 @@
       .read-btn[aria-pressed='true'] .chk-box svg { opacity: 1; }
       .read-btn:disabled { opacity: 0.55; cursor: default; }
 
-      /* Card Body & Floating [</> Source | 📄 Preview] + Circular 💬 Tools */
+      /* Card Body & Sticky Floating [</> Source | 📄 Preview] + Circular 💬 Tools */
       .file-body-wrap { position: relative; display: grid; grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows 0.16s cubic-bezier(0.2, 0, 0, 1), opacity 0.12s ease; }
       .file-card.is-collapsed .file-body-wrap { grid-template-rows: 0fr; opacity: 0; }
-      .file-body { min-height: 0; overflow: hidden; }
+      .file-body { grid-area: 1 / 1; min-height: 0; overflow: hidden; }
       .file-card.is-collapsed .file-body { visibility: hidden; transition: visibility 0s linear 0.16s; }
       .file-card.no-anim,
       .file-card.no-anim .file-body-wrap,
@@ -1187,11 +1202,20 @@
       .file-card.no-anim .file-toggle svg { transition: none !important; }
       .file-loading { padding: 28px 16px; text-align: center; color: var(--faint); font-size: 12.5px; }
 
-      .card-float-tools {
-        position: absolute;
-        top: 10px;
-        right: 12px;
+      .card-float-dock {
+        grid-area: 1 / 1;
         z-index: 12;
+        pointer-events: none;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        padding: 8px 12px 12px 0;
+      }
+      .card-float-tools {
+        position: sticky;
+        top: 130px;
+        pointer-events: auto;
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -1206,6 +1230,7 @@
         opacity: 1;
         transform: translateY(0);
       }
+      .file-card.is-collapsed .card-float-dock,
       .file-card.is-collapsed .card-float-tools { display: none; }
       @media (hover: none) {
         .file-card:not(.is-collapsed) .card-float-tools { opacity: 0.94; transform: none; }
@@ -1233,14 +1258,14 @@
         background: transparent;
         color: var(--sub);
         font-size: 12px;
-        font-weight: 500;
+        font-weight: 400;
         transition: background 0.12s, color 0.12s, box-shadow 0.12s;
       }
       .float-mode-pill button:hover { color: var(--ink-strong); }
       .float-mode-pill button[aria-pressed='true'] {
         background: var(--surface);
         color: var(--ink-strong);
-        font-weight: 560;
+        font-weight: 500;
         box-shadow: 0 1px 3px rgba(16, 24, 40, 0.1);
       }
       .float-mode-pill button svg { width: 13px; height: 13px; flex-shrink: 0; }
@@ -1262,14 +1287,14 @@
       .float-comment-btn:hover { background: var(--surface); color: var(--ink-strong); border-color: #cfd4df; }
       .float-comment-btn svg { width: 14px; height: 14px; }
 
-      .file-comments-slot { padding: 10px 14px 4px; display: flex; flex-direction: column; gap: 10px; }
+      .file-comments-slot { padding: 10px 12px 4px; display: flex; flex-direction: column; gap: 10px; }
       .file-comments-slot:empty { display: none; padding: 0; }
       .file-comments-slot .inline-thread,
-      .file-comments-slot .composer { margin: 0; max-width: 680px; }
+      .file-comments-slot .composer { margin: 0; max-width: none; }
 
       /* Stale / Commit Comments Banner */
       .stale-banner { margin: 10px 14px 6px; border: 1px solid var(--warn-border); border-radius: 9px; background: var(--warn-bg); overflow: visible; }
-      .stale-banner > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; font-size: 12.5px; font-weight: 550; color: var(--warn); user-select: none; }
+      .stale-banner > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; font-size: 12.5px; font-weight: 400; color: var(--warn); user-select: none; }
       .stale-banner > summary::-webkit-details-marker { display: none; }
       .stale-banner > summary::before { content: ''; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 0.12s; }
       .stale-banner[open] > summary::before { transform: rotate(45deg); }
@@ -1283,7 +1308,7 @@
       .m-bar { display: none; }
 
       /* ===== Diff / Expandable Hunks / Syntax / Raw / Markdown Diff Preview ===== */
-      .diff-body, .raw-body { margin: 0; padding: 6px 0 12px; font: 12.5px/20px var(--mono); overflow-x: auto; container-type: inline-size; -webkit-overflow-scrolling: touch; tab-size: 4; }
+      .diff-body, .raw-body { margin: 0; padding: 6px 0 12px; font: 12.5px/20px var(--mono); font-variant-ligatures: none; overflow-x: auto; container-type: inline-size; -webkit-overflow-scrolling: touch; tab-size: 4; }
       .diff-inner, .raw-inner { width: max-content; min-width: 100%; }
       .diff-body.wrap-doc .diff-inner { width: 100%; }
       .diff-body.wrap-doc .dline .code { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1316,7 +1341,7 @@
       .dline.add .lno { background: var(--add-bg); color: var(--add); border-left: 2px solid #4ade80; padding-left: 2px; }
       .dline.del .lno { background: var(--del-bg); color: var(--del); border-left: 2px solid #f87171; padding-left: 2px; }
       .dline.ctx-expanded .lno { background: #fbfcfd; }
-      .lno[data-noted] .lno-num { color: var(--accent); font-weight: 700; }
+      .lno[data-noted] .lno-num { color: var(--accent); font-weight: 500; }
       .lno-num { display: inline-block; }
       .line-comment-btn {
         position: absolute;
@@ -1356,11 +1381,13 @@
         z-index: 1;
         width: 54px;
         flex-shrink: 0;
+        align-self: stretch;
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
         gap: 1px;
+        border-right: 1px solid var(--hairline);
         background: var(--surface);
         padding: 2px 0;
       }
@@ -1389,6 +1416,8 @@
         gap: 10px;
         padding: 0 14px 0 8px;
       }
+      .diff-inner > .hunk-sep:first-child .hunk-track { padding-right: 236px; }
+      .diff-inner > .hunk-sep:first-child .hunk-rule:first-of-type { flex: 0 0 12px; min-width: 12px; }
       .hunk-ctx-hint { font: 11.5px/1.3 var(--mono); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 38%; flex-shrink: 1; }
       .hunk-rule { flex: 1; height: 1px; background: var(--hairline); min-width: 16px; }
       .hunk-expand-pill {
@@ -1402,7 +1431,7 @@
         background: var(--subtle);
         color: var(--sub);
         font-size: 12px;
-        font-weight: 500;
+        font-weight: 400;
         white-space: nowrap;
         flex-shrink: 0;
         transition: background 0.12s, color 0.12s;
@@ -1415,7 +1444,7 @@
       .code { flex: 1; padding: 0 14px 0 10px; white-space: pre; color: var(--ink); }
       .dline.add mark { background: var(--add-mark); color: inherit; border-radius: 2px; }
       .dline.del mark { background: var(--del-mark); color: inherit; border-radius: 2px; }
-      .syn-hd { color: #b4238a; font-weight: 560; }
+      .syn-hd { color: #b4238a; font-weight: 500; }
       .syn-com { color: #8c959f; font-style: italic; }
       .syn-kw { color: #6d28d9; }
       .syn-key { color: #364fc7; }
@@ -1432,11 +1461,14 @@
       .md-body { max-width: 78ch; margin: 0 auto; padding: 28px 32px 36px; font-size: 14.5px; line-height: 1.72; color: var(--ink); overflow-wrap: break-word; }
       .md-body h1, .md-body h2, .md-body h3, .md-body h4, .md-body h5, .md-body h6 { scroll-margin-top: 136px; }
       .md-body > :first-child { margin-top: 0; }
-      .md-body h1, .md-body h2, .md-body h3, .md-body h4 { margin: 1.3em 0 0.5em; line-height: 1.35; letter-spacing: -0.018em; font-weight: 650; color: var(--ink-strong); }
+      .md-body h1, .md-body h2, .md-body h3, .md-body h4 { margin: 1.3em 0 0.5em; line-height: 1.35; letter-spacing: -0.018em; color: var(--ink-strong); }
+      .md-body h1, .md-body h2 { font-weight: 600; }
+      .md-body h3, .md-body h4 { font-weight: 500; }
       .md-body h1 { font-size: 1.42em; }
       .md-body h2 { font-size: 1.18em; padding-bottom: 5px; border-bottom: 1px solid var(--hairline); }
       .md-body h3 { font-size: 1.06em; }
       .md-body h4 { font-size: 0.96em; color: var(--sub); }
+      .md-body strong, .md-body b { font-weight: 600; }
       .md-body p, .md-body ul, .md-body ol { margin: 0.7em 0; }
       .md-body ul, .md-body ol { padding-left: 1.4em; }
       .md-body li.task { list-style: none; margin-left: -1.1em; }
@@ -1453,7 +1485,7 @@
       .md-body th, .md-body td { border-bottom: 1px solid var(--hairline); border-right: 1px solid var(--hairline); padding: 8px 11px; text-align: left; vertical-align: top; word-break: normal; overflow-wrap: normal; min-width: 96px; }
       .md-body th:last-child, .md-body td:last-child { border-right: none; }
       .md-body tr:last-child td { border-bottom: none; }
-      .md-body th { background: #f8f9fb; font-weight: 600; color: var(--ink-strong); }
+      .md-body th { background: #f8f9fb; font-weight: 500; color: var(--ink-strong); }
       .md-body td code { white-space: normal; word-break: normal; overflow-wrap: normal; border: 1px solid #e6e8ee; }
       .frontmatter { margin-bottom: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--hover); }
       .frontmatter summary { padding: 7px 12px; font-size: 12px; color: var(--sub); cursor: pointer; }
@@ -1462,12 +1494,33 @@
       .md-body .md-diff-add:not(tr) { background: #ecfdf3; box-shadow: inset 3px 0 0 #22a06b; border-radius: 4px; padding-left: 10px; }
       .md-body .md-diff-mod:not(tr) { background: #fefce8; box-shadow: inset 3px 0 0 #eab308; border-radius: 4px; padding-left: 10px; }
       .md-body .md-diff-del:not(tr) { background: #fef2f2; box-shadow: inset 3px 0 0 #ef4444; border-radius: 4px; padding-left: 10px; color: #991b1b; text-decoration: line-through; }
-      .md-body tr.md-diff-add { background: #ecfdf3; }
-      .md-body tr.md-diff-add td:first-child { box-shadow: inset 3px 0 0 #22a06b; }
-      .md-body tr.md-diff-mod { background: #fefce8; }
-      .md-body tr.md-diff-mod td:first-child { box-shadow: inset 3px 0 0 #eab308; }
-      .md-body tr.md-diff-del { background: #fef2f2; color: #991b1b; text-decoration: line-through; }
-      .md-body tr.md-diff-del td:first-child { box-shadow: inset 3px 0 0 #ef4444; }
+      .md-body li.md-diff-add,
+      .md-body li.md-diff-mod,
+      .md-body li.md-diff-del { margin-left: -10px; padding-right: 6px; }
+      .md-body li.task.md-diff-add,
+      .md-body li.task.md-diff-mod,
+      .md-body li.task.md-diff-del { margin-left: calc(-1.1em - 10px); }
+      .md-body tr.md-diff-add,
+      .md-body thead tr.md-diff-add th,
+      .md-body tr.md-diff-add th,
+      .md-body tr.md-diff-add td { background: #ecfdf3; }
+      .md-body tr.md-diff-add td:first-child,
+      .md-body thead tr.md-diff-add th:first-child,
+      .md-body tr.md-diff-add th:first-child { box-shadow: inset 3px 0 0 #22a06b; }
+      .md-body tr.md-diff-mod,
+      .md-body thead tr.md-diff-mod th,
+      .md-body tr.md-diff-mod th,
+      .md-body tr.md-diff-mod td { background: #fefce8; }
+      .md-body tr.md-diff-mod td:first-child,
+      .md-body thead tr.md-diff-mod th:first-child,
+      .md-body tr.md-diff-mod th:first-child { box-shadow: inset 3px 0 0 #eab308; }
+      .md-body tr.md-diff-del,
+      .md-body thead tr.md-diff-del th,
+      .md-body tr.md-diff-del th,
+      .md-body tr.md-diff-del td { background: #fef2f2; color: #991b1b; text-decoration: line-through; }
+      .md-body tr.md-diff-del td:first-child,
+      .md-body thead tr.md-diff-del th:first-child,
+      .md-body tr.md-diff-del th:first-child { box-shadow: inset 3px 0 0 #ef4444; }
 
       /* ===== Linear Inline Comment Thread Cards & Draft Composer ===== */
       .c-avatar {
@@ -1477,7 +1530,7 @@
         background: #e5e7eb;
         color: #374151;
         font-size: 10.5px;
-        font-weight: 650;
+        font-weight: 400;
         display: inline-grid;
         place-items: center;
         flex-shrink: 0;
@@ -1499,9 +1552,9 @@
       .diff-body .composer:not(.bare) {
         position: sticky;
         left: 12px;
-        margin: 8px 12px 10px 12px;
-        width: min(700px, calc(100cqw - 24px));
-        max-width: calc(100vw - 24px);
+        margin: 10px 12px;
+        width: calc(var(--diff-view-w, 100%) - 24px);
+        max-width: none;
         z-index: 2;
       }
       .c-item { padding: 12px 14px; border-bottom: 1px solid var(--hairline); }
@@ -1509,7 +1562,7 @@
       .c-item.is-agent { background: #fafafe; }
       .c-head { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--sub); margin-bottom: 6px; min-height: 24px; }
       .c-head-meta { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
-      .c-head strong { color: var(--ink-strong); font-weight: 560; }
+      .c-head strong { color: var(--ink-strong); font-weight: 400; }
       .c-time { color: var(--faint); font-size: 12px; }
       .c-hover-acts { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; opacity: 0; transition: opacity 0.12s; }
       .inline-thread:hover .c-hover-acts,
@@ -1533,10 +1586,10 @@
       }
       .c-ico-btn:hover { background: var(--subtle); color: var(--ink-strong); }
       .c-ico-btn svg { width: 14px; height: 14px; }
-      .c-agent-tag { font-size: 11px; color: var(--accent); background: var(--accent-soft); padding: 1px 6px; border-radius: 999px; font-weight: 500; }
-      .c-outdated-tag { font-size: 11px; color: var(--warn); background: var(--warn-bg); border: 1px solid var(--warn-border); padding: 0 6px; border-radius: 999px; font-weight: 500; }
-      .c-commit-tag { font: 11px/1.4 var(--mono); color: var(--accent); background: var(--accent-soft); border: 1px solid #c7d2fe; padding: 0 6px; border-radius: 999px; font-weight: 550; }
-      .c-resolved-tag { font-size: 11px; color: var(--add); background: var(--add-bg); border: 1px solid #bbf7d0; padding: 0 6px; border-radius: 999px; font-weight: 500; }
+      .c-agent-tag { font-size: 11px; color: var(--accent); background: var(--accent-soft); padding: 1px 6px; border-radius: 999px; font-weight: 400; }
+      .c-outdated-tag { font-size: 11px; color: var(--warn); background: var(--warn-bg); border: 1px solid var(--warn-border); padding: 0 6px; border-radius: 999px; font-weight: 400; }
+      .c-commit-tag { font: 11px/1.4 var(--mono); color: var(--accent); background: var(--accent-soft); border: 1px solid #c7d2fe; padding: 0 6px; border-radius: 999px; font-weight: 400; }
+      .c-resolved-tag { font-size: 11px; color: var(--add); background: var(--add-bg); border: 1px solid #bbf7d0; padding: 0 6px; border-radius: 999px; font-weight: 400; }
       .c-body { margin: 0; white-space: pre-wrap; word-break: break-word; color: var(--ink-strong); }
 
       .c-edit-form { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
@@ -1597,7 +1650,7 @@
       .composer textarea::placeholder { color: var(--faint); }
       .composer-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 8px; }
       .composer-err { margin-right: auto; font-size: 12px; color: var(--del); }
-      .composer-mode-pill { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 7px; background: var(--subtle); color: var(--ink); font-size: 12px; font-weight: 500; user-select: none; }
+      .composer-mode-pill { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 7px; background: var(--subtle); color: var(--ink); font-size: 12px; font-weight: 400; user-select: none; }
       .composer-mode-pill svg { width: 13px; height: 13px; color: var(--sub); }
       .send-circle-btn {
         width: 28px;
@@ -1618,7 +1671,7 @@
       /* Comments Inbox */
       .narrow { max-width: 780px; margin: 0 auto; padding: 12px 24px 48px; }
       .inbox-bar { display: flex; align-items: center; justify-content: space-between; padding: 12px 0 14px; }
-      .inbox-bar h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--ink-strong); }
+      .inbox-bar h2 { margin: 0; font-size: 16px; font-weight: 500; color: var(--ink-strong); }
       .inbox-card { background: var(--surface); border: 1px solid #e2e5ea; border-radius: 10px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(16, 24, 40, 0.04); }
       .inbox-loc { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 9px 14px; border: none; border-bottom: 1px solid var(--hairline); border-radius: 10px 10px 0 0; background: var(--hover); text-align: left; font: 12.5px/1.3 var(--mono); color: var(--ink); }
       .inbox-loc .loc-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1627,15 +1680,15 @@
       .inbox-quote { margin: 8px 14px 0; padding: 6px 10px; border-left: 2px solid var(--border); background: var(--hover); border-radius: 0 6px 6px 0; font: 12px/1.5 var(--mono); color: var(--sub); white-space: pre-wrap; overflow-x: auto; }
       .empty { padding: 56px 20px; text-align: center; color: var(--sub); font-size: 13.5px; }
       .toast { position: fixed; bottom: max(18px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 10px; background: var(--ink-strong); color: #fff; padding: 7px 14px; border-radius: 8px; font-size: 12.5px; z-index: 75; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); max-width: calc(100vw - 24px); }
-      .toast-act { border: none; background: rgba(255, 255, 255, 0.16); color: #fff; padding: 2px 8px; border-radius: 5px; font-size: 12px; font-weight: 500; flex-shrink: 0; }
+      .toast-act { border: none; background: rgba(255, 255, 255, 0.16); color: #fff; padding: 2px 8px; border-radius: 5px; font-size: 12px; font-weight: 400; flex-shrink: 0; }
       .toast-act:hover { background: rgba(255, 255, 255, 0.28); }
 
       /* Mobile Diff Drawer */
       .m-drawer-head { padding: 8px 10px 10px; margin-bottom: 6px; border-bottom: 1px solid var(--hairline); }
-      .m-drawer-title { font-size: 13.5px; font-weight: 600; color: var(--ink-strong); line-height: 1.35; margin-bottom: 4px; overflow-wrap: break-word; }
+      .m-drawer-title { font-size: 13.5px; font-weight: 500; color: var(--ink-strong); line-height: 1.35; margin-bottom: 4px; overflow-wrap: break-word; }
       .m-drawer-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 12px; color: var(--sub); }
       .m-commits { margin-top: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--hover); }
-      .m-commits > summary { list-style: none; display: flex; align-items: center; justify-content: space-between; padding: 6px 9px; font-size: 12px; font-weight: 500; color: var(--ink); cursor: pointer; user-select: none; }
+      .m-commits > summary { list-style: none; display: flex; align-items: center; justify-content: space-between; padding: 6px 9px; font-size: 12px; font-weight: 400; color: var(--ink); cursor: pointer; user-select: none; }
       .m-commits > summary::-webkit-details-marker { display: none; }
       .m-commits-list { border-top: 1px solid var(--hairline); padding: 4px; max-height: 220px; overflow: auto; background: var(--surface); border-radius: 0 0 8px 8px; }
 
@@ -1676,7 +1729,9 @@
         .pr-pill-repo { display: none; }
         .pr-pill-tip { display: none; }
         .pr-pill-menu { position: fixed; left: 12px; right: 12px; top: 48px; width: auto; }
-        .menu-submenu { position: static; box-shadow: none; border: none; padding: 2px 0 2px 20px; }
+        .menu-submenu { display: block; position: static; box-shadow: none; border: none; padding: 2px 0 2px 20px; min-width: 0; }
+        .menu-submenu::after { display: none; }
+        .menu-sub-wrap > .menu-item .m-arrow { display: none; }
         .icon-btn { width: 26px; height: 26px; }
         .pr-split button { height: 26px; font-size: 11.5px; }
         .pr-split .pr-merge-main { padding: 0 8px; }
@@ -1696,7 +1751,9 @@
         .file-head .fp-dir { display: none; }
         .file-head { padding: 6px 10px 6px 8px; gap: 6px; }
         .file-head-actions { gap: 4px; }
-        .card-float-tools { top: 8px; right: 8px; }
+        .card-float-dock { padding: 8px 8px 8px 0; }
+        .card-float-tools { top: 94px; }
+        .diff-inner > .hunk-sep:first-child .hunk-track { padding-right: 48px; }
         .float-mode-pill { display: none; }
         .float-comment-btn { width: 28px; height: 28px; }
         .stale-pill { font-size: 11px; padding: 1px 7px; }
@@ -1704,14 +1761,14 @@
         .m-bar { position: sticky; top: 44px; z-index: 20; display: flex; align-items: center; gap: 5px; height: 42px; padding: 0 10px; background: rgba(255, 255, 255, 0.96); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); margin: 0 0 8px; }
         .m-pick { flex: 1; min-width: 0; display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 6px; border: none; border-radius: 7px; background: transparent; text-align: left; font: 12.5px/1 var(--mono); color: var(--ink); }
         .m-pick:hover { background: var(--subtle); }
-        .m-pick .mp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 560; }
+        .m-pick .mp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
         .m-pick .mp-pos { color: var(--faint); font-size: 11px; flex-shrink: 0; }
-        .m-scope-pill { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 7px; border: 1px solid #c7d2fe; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font: 11px/1 var(--mono); font-weight: 550; flex-shrink: 0; }
+        .m-scope-pill { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 7px; border: 1px solid #c7d2fe; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font: 11px/1 var(--mono); font-weight: 400; flex-shrink: 0; }
         .m-ico { width: 30px; height: 30px; border: none; border-radius: 6px; background: transparent; color: var(--sub); display: grid; place-items: center; flex-shrink: 0; }
         .m-ico:disabled { opacity: 0.3; }
         .m-ico[aria-pressed='true'] { background: var(--add-bg); color: var(--add); }
         .m-ico svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-        .m-mode { height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); font-size: 12px; font-weight: 500; color: var(--sub); flex-shrink: 0; }
+        .m-mode { height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); font-size: 12px; font-weight: 400; color: var(--sub); flex-shrink: 0; }
         .m-mode[aria-pressed='true'] { background: var(--accent-soft); border-color: #c7d2fe; color: var(--accent); }
         .m-drawer { position: fixed; top: 86px; left: 8px; right: 8px; max-height: calc(100dvh - 104px); overflow: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 16px 40px rgba(16, 24, 40, 0.16); padding: 6px; z-index: 40; }
         .lno { width: 42px; padding: 0 6px 0 2px; font-size: 11px; }
@@ -1720,13 +1777,17 @@
         .hunk-ctx-hint { display: none; }
         .raw-line .rn, .raw-chunk-row .rn { width: 42px; padding-right: 6px; font-size: 11px; }
         .inline-thread, .composer:not(.bare) { margin-left: 10px; margin-right: 10px; }
-        .diff-body .inline-thread, .diff-body .composer:not(.bare) { left: 10px; margin-left: 10px; margin-right: 10px; width: min(680px, calc(100cqw - 20px)); max-width: calc(100vw - 20px); }
+        .diff-body .inline-thread, .diff-body .composer:not(.bare) { left: 10px; margin: 8px 10px; width: calc(var(--diff-view-w, 100%) - 20px); max-width: none; }
         .md-body { padding: 18px 14px 28px; }
         .md-body h1, .md-body h2, .md-body h3, .md-body h4, .md-body h5, .md-body h6 { scroll-margin-top: 96px; }
         .stale-banner { margin: 8px 10px 4px; }
         .overview-layout { padding: 16px 14px 36px; }
         .ov-title { font-size: 19px; }
         .narrow { padding: 10px 12px 36px; }
+      }
+
+      @media (max-width: 780px) {
+        .chrome-title { display: none; }
       }
     </style>
   </head>
@@ -1736,9 +1797,6 @@
         <div class="hub-head" id="hubHead">
           <div class="hub-head-row">
             <span class="hub-title">Reviews</span>
-            <button type="button" class="hub-ico-btn" id="hubSearchToggle" aria-label="Filter reviews" title="Search (/)">
-              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-            </button>
             <div class="hub-sync-wrap">
               <button type="button" class="hub-ico-btn" id="hubSyncBtn" aria-label="Sync GitHub" title="Sync">
                 <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8m0-5v5h-5"/></svg>
@@ -2001,7 +2059,7 @@
       let data = null
       let bySha = new Map()
       let stateEtag = ''
-      let view = parseViewParam(initParams) || 'files'
+      let view = parseViewParam(initParams) || (isHubMode ? 'outline' : 'files')
       let explicitInitialView = Boolean(parseViewParam(initParams))
       let prevView = 'files'
       let selectedCommit = initParams.get('commit') || ''
@@ -2033,6 +2091,7 @@
       let lazyObserver = null
       let spyObserver = null
       let streamResizeObserver = null
+      let diffWidthObserver = null
       let pinAlignRaf = 0
       let lastStreamHeight = 0
       let scrollSpyLockUntil = 0
@@ -2056,6 +2115,7 @@
       let prIndexShort = new Map()
 
       let prPop = ''
+      let prPopError = ''
       let prMergeMethod = 'squash'
       let prDeleteBranch = false
       let prActionBusy = false
@@ -2196,10 +2256,15 @@
       function isRepoArchived(meta = data?.pr_meta) {
         return Boolean(meta?.isArchived || meta?.archived || meta?.repoArchived)
       }
+      function isReadOnlyPermission(meta = data?.pr_meta) {
+        const perm = String(meta?.viewerPermission || '').toUpperCase()
+        return perm === 'READ' || perm === 'TRIAGE'
+      }
       function canWritePrState(meta = data?.pr_meta) {
         if (!meta || isRepoArchived(meta)) return false
-        const perm = String(meta.viewerPermission || '').toUpperCase()
-        return perm !== 'READ' && perm !== 'TRIAGE'
+        const raw = String(meta.state || '').toUpperCase()
+        if (!raw) return false
+        return !isReadOnlyPermission(meta)
       }
       function isArchivedError(err) {
         return err?.status === 400 && /archiv|read-only|归档/i.test(String(err.message || ''))
@@ -2208,12 +2273,22 @@
       function prStateInfo(meta) {
         if (!meta) return { key: '', label: 'Local review', raw: '' }
         if (isRepoArchived(meta)) return { key: 'archived', label: 'Archived', raw: String(meta.state || '').toUpperCase() }
-        const raw = String(meta.state || '').toUpperCase()
-        const isDraft = Boolean(meta.isDraft ?? meta.draft)
+        let raw = String(meta.state || '').toUpperCase()
+        let isDraft = Boolean(meta.isDraft ?? meta.draft)
+        if (!raw && meta === data?.pr_meta) {
+          const ident = activePr ? { fullRepo: activePr.repo, number: activePr.number } : getPrIdentity()
+          const catalog = ident?.fullRepo && ident.number ? resolvePrMeta(ident.fullRepo, ident.number) : null
+          if (catalog) {
+            if (isRepoArchived(catalog)) return { key: 'archived', label: 'Archived', raw: String(catalog.state || '').toUpperCase() }
+            raw = String(catalog.state || '').toUpperCase()
+            isDraft = Boolean(catalog.isDraft ?? catalog.draft)
+          }
+        }
         if (raw === 'MERGED') return { key: 'merged', label: 'Merged', raw }
         if (raw === 'CLOSED') return { key: 'closed', label: 'Closed', raw }
-        if (isDraft) return { key: 'draft', label: 'Draft', raw: raw || 'OPEN' }
-        if (raw === 'OPEN' || data?.pr) return { key: 'open', label: 'Open', raw: 'OPEN' }
+        if (isDraft && (!raw || raw === 'OPEN')) return { key: 'draft', label: 'Draft', raw: raw || 'OPEN' }
+        if (raw === 'OPEN') return { key: 'open', label: 'Open', raw: 'OPEN' }
+        if (data?.pr) return { key: '', label: 'Loading...', raw: '' }
         return { key: '', label: 'Local review', raw }
       }
 
@@ -2286,20 +2361,24 @@
           const files = Object.keys(data.stats || {})
           let add = 0, del = 0
           for (const s of Object.values(data.stats || {})) { add += s.additions || 0; del += s.deletions || 0 }
-          addEntry({
+          const curState = String(meta.state || '').toUpperCase()
+          const curEntry = {
             repo: curIdent.fullRepo,
             shortRepo: curIdent.shortRepo,
             number: curIdent.number,
             title: data.title || `#${curIdent.number}`,
-            state: String(meta.state || 'OPEN').toUpperCase(),
-            isDraft: Boolean(meta.isDraft ?? meta.draft),
             updatedAt: meta.updatedAt || data.commits?.at(-1)?.date || '',
             additions: add,
             deletions: del,
             changedFiles: files.length,
             author: (typeof meta.author === 'string' ? meta.author : meta.author?.login) || '',
             url: curIdent.url || `https://github.com/${curIdent.fullRepo}/pull/${curIdent.number}`,
-          })
+          }
+          if (curState) {
+            curEntry.state = curState
+            curEntry.isDraft = Boolean(meta.isDraft ?? meta.draft)
+          }
+          addEntry(curEntry)
         }
       }
 
@@ -2886,6 +2965,7 @@
         pendingRender = false
         pendingHeadChanged = false
         prPop = ''
+        prPopError = ''
         prPillMenuOpen = false
         scopeOpen = false
         drafts.clear()
@@ -2894,6 +2974,7 @@
 
       function switchPr(repo, number, { push = true, nextView = '', nextFile = '', nextCommit = '', nextMode = '' } = {}) {
         if (!isHubMode) return
+        const hadActivePr = Boolean(activePr)
         flushDrafts()
         prSwitchSeq++
         prAbortCtrl?.abort()
@@ -2904,6 +2985,7 @@
         apiBase = `/r/${activePr.repo}/pr/${activePr.number}`
         hubDrawerOpen = false
         if (nextView) { view = nextView; explicitInitialView = true }
+        else if (!hadActivePr) { view = 'outline'; explicitInitialView = true }
         else { view = view === 'files' ? 'files' : 'outline'; explicitInitialView = true }
         if (view !== 'inbox') prevView = view
         selectedCommit = nextCommit || ''
@@ -2918,8 +3000,19 @@
         updateShellModeClasses()
         renderHubSidebar()
         $('#prTitle').textContent = `${repo.split('/').pop()}#${number}`
+        $('#prTitle').title = ''
         $('#chromeStats').innerHTML = ''
+        $('#chromeStatusIcon').innerHTML = ''
+        const pillWrap = $('#prPillWrap')
+        if (pillWrap) { pillWrap.hidden = true; pillWrap.innerHTML = ''; pillWrap.classList.remove('is-open') }
+        const viewBarMeta = $('#viewBarMeta')
+        if (viewBarMeta) viewBarMeta.innerHTML = ''
+        const badge = $('#inboxBadge')
+        if (badge) { badge.hidden = true; badge.textContent = ''; badge.classList.remove('has-agent'); badge.title = '' }
+        $('#inboxBtn')?.setAttribute('aria-pressed', 'false')
+        $('#syncBanner').hidden = true
         $('#prActions').hidden = true
+        $('#prActions').innerHTML = ''
         $('#root').innerHTML = '<div class="empty">Loading...</div>'
         if (push) syncUrl({ push: true })
         window.scrollTo(0, 0)
@@ -3417,9 +3510,14 @@
             <button type="submit" class="btn-indigo">Save</button>
           </div>`
         const ta = $('.c-edit-input', form)
+        const saveBtn = $('.btn-indigo', form)
         ta.value = note.body || ''
+        const syncEditSave = () => {
+          saveBtn.disabled = !ta.value.trim()
+          autoGrowTextarea(ta)
+        }
         bodyEl.replaceWith(form)
-        autoGrowTextarea(ta)
+        syncEditSave()
         ta.focus()
         ta.setSelectionRange(ta.value.length, ta.value.length)
         const cancel = () => {
@@ -3431,17 +3529,16 @@
           flushPendingUpdates()
         }
         $('[data-cancel-edit]', form).onclick = cancel
-        ta.addEventListener('input', () => autoGrowTextarea(ta))
+        ta.addEventListener('input', syncEditSave)
         ta.addEventListener('keydown', (e) => {
           if (e.isComposing || e.keyCode === 229) return
-          if (isCommentSubmitKey(e, false)) { e.preventDefault(); e.stopPropagation(); form.requestSubmit() }
+          if (isCommentSubmitKey(e, false)) { e.preventDefault(); e.stopPropagation(); if (ta.value.trim()) form.requestSubmit() }
           else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel() }
         })
         form.onsubmit = async (e) => {
           e.preventDefault()
           const nextBody = ta.value.trim()
           if (!nextBody) return
-          const saveBtn = $('.btn-indigo', form)
           saveBtn.disabled = ta.disabled = true
           try {
             const saved = await apiPost(`comments/${cid}`, { body: nextBody })
@@ -3450,7 +3547,8 @@
             toast('Comment updated')
           } catch (err) {
             $('.composer-err', form).textContent = err.message
-            saveBtn.disabled = ta.disabled = false
+            ta.disabled = false
+            saveBtn.disabled = !ta.value.trim()
             ta.focus()
           }
         }
@@ -3507,6 +3605,7 @@
         }
         closeComposer({ skipFlush: true })
         const scroller = anchorEl.closest('.diff-body')
+        if (scroller) syncDiffViewWidth(scroller)
         const prevScrollLeft = scroller ? scroller.scrollLeft : 0
         const el = document.createElement('form')
         el.className = 'composer' + (bare ? ' bare' : '')
@@ -3532,7 +3631,7 @@
           if (isCommentSubmitKey(e, false)) { e.preventDefault(); e.stopPropagation(); if (ta.value.trim()) el.requestSubmit() }
           else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeComposer() }
         })
-        $('[data-cancel-compose]', el).onclick = () => closeComposer()
+        $('[data-cancel-compose]', el).onclick = () => { saveDraft(key, ''); flushDrafts(); closeComposer() }
         el.onsubmit = async (e) => {
           e.preventDefault()
           const body = ta.value.trim()
@@ -3648,12 +3747,13 @@
           items.push(`<button type="button" class="menu-item" role="menuitem" data-pr-pill-act="copy-branch">${SVG.branch}<span class="m-lbl">Copy branch name</span></button>`)
         }
         if (ident.number) {
+          const repoNumLabel = ident.shortRepo ? `${ident.shortRepo}#${ident.number}` : `#${ident.number}`
           items.push(`<button type="button" class="menu-item" role="menuitem" data-pr-pill-act="copy-checkout">${SVG.terminal}<span class="m-lbl">Copy checkout command</span></button>`)
           items.push(`<div class="menu-sub-wrap">
-            <button type="button" class="menu-item" role="menuitem" data-pr-pill-act="copy-pr-num">${SVG.idBadge}<span class="m-lbl">Copy pull request number</span><span class="m-arrow">▸</span></button>
+            <button type="button" class="menu-item" role="menuitem" data-pr-pill-act="copy-pr-num">${SVG.idBadge}<span class="m-lbl">Copy pull request number</span><span class="m-arrow">◂</span></button>
             <div class="menu-submenu" role="menu">
               <button type="button" class="menu-item" role="menuitem" data-pr-pill-act="copy-pr-num">${SVG.idBadge}<span class="m-lbl">Number only</span><span class="m-kbd">#${ident.number}</span></button>
-              <button type="button" class="menu-item" role="menuitem" data-pr-pill-act="copy-pr-repo-num">${SVG.idBadge}<span class="m-lbl">Number with repo name</span></button>
+              <button type="button" class="menu-item" role="menuitem" data-pr-pill-act="copy-pr-repo-num">${SVG.idBadge}<span class="m-lbl">Number with repo name</span><span class="m-kbd">${esc(repoNumLabel)}</span></button>
             </div>
           </div>`)
         }
@@ -3671,8 +3771,8 @@
           const repoSpan = ident.shortRepo ? `<span class="pr-pill-repo">${esc(ident.shortRepo)}</span>` : ''
           const inner = `${SVG.prSmall}<span>${repoSpan}#${ident.number}</span>`
           const trigger = ident.url
-            ? `<a class="pr-pill-link" id="prGhBtn" href="${esc(ident.url)}" aria-haspopup="menu" aria-expanded="${prPillMenuOpen}" title="${esc(fullTip)}">${inner}</a>`
-            : `<button type="button" class="pr-pill-link" id="prGhBtn" aria-haspopup="menu" aria-expanded="${prPillMenuOpen}" title="${esc(fullTip)}">${inner}</button>`
+            ? `<a class="pr-pill-link" id="prGhBtn" href="${esc(ident.url)}" aria-haspopup="menu" aria-expanded="${prPillMenuOpen}" aria-label="${esc(fullTip)}">${inner}</a>`
+            : `<button type="button" class="pr-pill-link" id="prGhBtn" aria-haspopup="menu" aria-expanded="${prPillMenuOpen}" aria-label="${esc(fullTip)}">${inner}</button>`
           pillWrap.classList.toggle('is-open', prPillMenuOpen)
           pillWrap.innerHTML = `${trigger}<span class="pr-pill-tip" role="tooltip">${esc(fullTip)}</span>${prPillMenuOpen ? renderPrPillMenuHtml(ident) : ''}`
           pillWrap.hidden = false
@@ -3772,7 +3872,7 @@
               <input type="checkbox" data-delete-branch ${prDeleteBranch ? 'checked' : ''} />
               <span>Delete remote branch after merge</span>
             </label>
-            <div class="pr-pop-err" id="prMergeErr" role="alert"></div>
+            <div class="pr-pop-err" id="prMergeErr" role="alert">${esc(prPopError)}</div>
             <div class="pr-pop-foot">
               <button type="button" class="btn-ghost" data-close-pr-pop>Cancel</button>
               <button type="button" class="btn-primary" id="prMergeConfirmBtn" ${prActionBusy || st.raw !== 'OPEN' ? 'disabled' : ''}>Confirm merge</button>
@@ -3784,7 +3884,7 @@
           return `<div class="pr-pop" id="prCloseConfirmPop" role="dialog" aria-label="Confirm close PR">
             <div class="pr-pop-title">Close PR</div>
             <p class="pr-pop-sub">Closing this PR marks it as Closed. You can reopen it anytime.</p>
-            <div class="pr-pop-err" id="prMergeErr" role="alert"></div>
+            <div class="pr-pop-err" id="prMergeErr" role="alert">${esc(prPopError)}</div>
             <div class="pr-pop-foot">
               <button type="button" class="btn-ghost" data-close-pr-pop>Cancel</button>
               <button type="button" class="btn-danger" id="prCloseConfirmBtn" ${prActionBusy ? 'disabled' : ''}>Confirm close PR</button>
@@ -3801,16 +3901,19 @@
         const meta = data.pr_meta
         const st = prStateInfo(meta)
         const archived = isRepoArchived(meta)
+        const readOnlyPerm = isReadOnlyPermission(meta)
         const writable = canWritePrState(meta)
-        if (archived || !writable) prPop = ''
+        if (archived || !writable) { prPop = ''; prPopError = '' }
         const isOpen = st.raw === 'OPEN'
         const isClosed = st.raw === 'CLOSED'
 
         let controls = ''
         if (archived) {
           controls = '<span class="pr-state-pill archived" id="heroArchivedPill" title="Repository is archived (read-only)">Archived</span>'
-        } else if (!writable) {
+        } else if (readOnlyPerm) {
           controls = '<span class="pr-state-pill readonly" id="heroReadonlyPill" title="Read-only repository permission (merge/close unavailable)">Read-only</span>'
+        } else if (!writable) {
+          controls = ''
         } else if (isOpen) {
           controls = `<span class="pr-btn-wrap">
             <span class="pr-split">
@@ -4069,7 +4172,22 @@
           if (snapY !== null) window.scrollTo({ top: snapY, behavior: 'instant' })
         } else {
           loadFileCard(path)
+          const db = $('.diff-body', card)
+          if (db) observeDiffBodyWidth(db)
         }
+      }
+
+      function syncDiffViewWidth(el) {
+        if (!el) return
+        const w = el.clientWidth
+        if (w > 0) el.style.setProperty('--diff-view-w', `${w}px`)
+      }
+
+      function observeDiffBodyWidth(el) {
+        if (!el) return
+        syncDiffViewWidth(el)
+        if (diffWidthObserver) diffWidthObserver.observe(el)
+        if (!el.clientWidth) requestAnimationFrame(() => syncDiffViewWidth(el))
       }
 
       function mountFileCommentsForCard(path) {
@@ -4087,6 +4205,7 @@
         if (isFileFull(path)) return
         const body = $('.diff-body', card)
         if (!body) return
+        syncDiffViewWidth(body)
         const prevBanner = $('.stale-banner', card)
         const prevStaleOpen = prevBanner?.open ?? false
         prevBanner?.remove()
@@ -4342,6 +4461,7 @@
             mountFileCommentsForCard(path)
           } else {
             bodyWrap.innerHTML = `<div class="file-comments-slot"></div><div class="diff-body${isDoc(path) ? ' wrap-doc' : ''}">${renderDiffHtml(res.diff, path)}</div>`
+            observeDiffBodyWidth($('.diff-body', bodyWrap))
             mountFileCommentsForCard(path)
           }
           applyJumpWithinCard(path, card)
@@ -4357,9 +4477,11 @@
         lazyObserver?.disconnect()
         spyObserver?.disconnect()
         streamResizeObserver?.disconnect()
+        diffWidthObserver?.disconnect()
         lazyObserver = null
         spyObserver = null
         streamResizeObserver = null
+        diffWidthObserver = null
         if (pinAlignRaf) { cancelAnimationFrame(pinAlignRaf); pinAlignRaf = 0 }
         activeAnchorPin = null
         activeJumpPin = null
@@ -4401,12 +4523,14 @@
             </div>
           </div>
           <div class="file-body-wrap">
-            <div class="card-float-tools">
-              <div class="float-mode-pill" data-card-mode="${esc(path)}">
-                <button type="button" data-set-mode="diff" aria-pressed="${!full}">${SVG.code}<span>${md ? 'Source' : 'Diff'}</span></button>
-                <button type="button" data-set-mode="full" aria-pressed="${full}">${SVG.preview}<span>${md ? 'Preview' : 'Full'}</span></button>
+            <div class="card-float-dock">
+              <div class="card-float-tools">
+                <div class="float-mode-pill" data-card-mode="${esc(path)}">
+                  <button type="button" data-set-mode="diff" aria-pressed="${!full}">${SVG.code}<span>${md ? 'Source' : 'Diff'}</span></button>
+                  <button type="button" data-set-mode="full" aria-pressed="${full}">${SVG.preview}<span>${md ? 'Preview' : 'Full'}</span></button>
+                </div>
+                <button type="button" class="float-comment-btn" data-file-comment="${esc(path)}" aria-label="Add file comment" title="Comment on file">${SVG.comment}</button>
               </div>
-              <button type="button" class="float-comment-btn" data-file-comment="${esc(path)}" aria-label="Add file comment" title="Comment on file">${SVG.comment}</button>
             </div>
             <div class="file-body"></div>
           </div>
@@ -4499,6 +4623,9 @@
         for (const card of stream.querySelectorAll('.file-card[data-file]')) cardByPath.set(card.dataset.file, card)
         lastStreamHeight = stream.getBoundingClientRect().height
         if (typeof ResizeObserver !== 'undefined') {
+          diffWidthObserver = new ResizeObserver((entries) => {
+            for (const entry of entries) syncDiffViewWidth(entry.target)
+          })
           streamResizeObserver = new ResizeObserver((entries) => {
             const h = entries[0]?.contentRect?.height ?? stream.getBoundingClientRect().height
             if (Math.abs(h - lastStreamHeight) < 1) return
@@ -4808,6 +4935,7 @@
         const readCount = active.filter(isFileRead).length
         const pct = active.length ? Math.round((readCount / active.length) * 100) : 0
         const railGroups = buildOverviewFileGroups(active, items)
+        const openAllRailGroups = active.length <= 12
         const railGroupsHtml = railGroups
           .map((grp, idx) => {
             const filesHtml = grp.files
@@ -4825,9 +4953,9 @@
                 </button>`
               })
               .join('')
-            return `<details class="rail-group"${idx < 2 ? ' open' : ''}>
+            return `<details class="rail-group"${openAllRailGroups || idx < 2 ? ' open' : ''}>
               <summary>
-                <span class="rg-name">${esc(grp.name)}</span>
+                <span class="rg-name" title="${esc(grp.name)}">${esc(grp.name)}</span>
                 <span class="rg-cnt">${grp.files.length}</span>
                 <span class="rg-caret">▾</span>
                 ${totalCounts(grp.files)}
@@ -4886,6 +5014,32 @@
             if (read && !chk) { chk = document.createElement('span'); chk.className = 'chk'; chk.textContent = '✓'; chip.append(chk) }
             else if (!read && chk) chk.remove()
           })
+        })
+        document.querySelectorAll('.ov-rail .rail-file[data-jump-file]').forEach((row) => {
+          const f = row.dataset.jumpFile
+          const read = !selectedCommit && isFileRead(f)
+          const stale = !selectedCommit && isFileStale(f)
+          let dot = $('.stale-dot', row)
+          let chk = $('.chk', row)
+          if (stale) {
+            if (chk) chk.remove()
+            if (!dot) {
+              dot = document.createElement('span')
+              dot.className = 'stale-dot'
+              dot.title = 'Modified after review'
+              row.append(dot)
+            }
+          } else {
+            if (dot) dot.remove()
+            if (read && !chk) {
+              chk = document.createElement('span')
+              chk.className = 'chk'
+              chk.textContent = '✓'
+              row.append(chk)
+            } else if (!read && chk) {
+              chk.remove()
+            }
+          }
         })
         const active = activeFiles()
         const readCount = active.filter(isFileRead).length
@@ -5253,6 +5407,7 @@
       function closePrPop() {
         if (!prPop) return
         prPop = ''
+        prPopError = ''
         renderPrActions()
       }
 
@@ -5260,15 +5415,19 @@
         prActionBusy = false
         if (isArchivedError(err)) {
           prPop = ''
+          prPopError = ''
           renderPrActions()
           await fetchState(true)
           toast(err.message || 'Repository is archived (read-only)', { duration: 4000 })
           return
         }
-        renderPrActions()
-        if (errElId) {
-          const errEl = $(errElId)
-          if (errEl) { errEl.textContent = err.message; return }
+        if (errElId && prPop) {
+          prPopError = err.message || 'Action failed'
+          renderPrActions()
+          if ($(errElId)) return
+        } else {
+          prPopError = ''
+          renderPrActions()
         }
         toast(err.message)
       }
@@ -5379,7 +5538,7 @@
       document.addEventListener('mouseover', (e) => {
         const opt = e.target.closest?.('#scopePop .scope-commit[data-pick-commit]')
         if (opt) { showCommitHoverCard(opt); return }
-        if (!e.target.closest?.('#scopePop')) hideCommitHoverCard()
+        hideCommitHoverCard()
 
         const prPill = e.target.closest?.('.pr-ref-pill[data-pr-repo]')
         if (prPill) { showPrHoverCard(prPill); return }
@@ -5398,10 +5557,14 @@
       document.addEventListener('focusin', (e) => {
         const opt = e.target.closest?.('#scopePop .scope-commit[data-pick-commit]')
         if (opt) showCommitHoverCard(opt)
+        else if (e.target.closest?.('#scopePop')) hideCommitHoverCard()
         const prPill = e.target.closest?.('.pr-ref-pill[data-pr-repo]')
         if (prPill) showPrHoverCard(prPill)
       })
       document.addEventListener('focusout', (e) => {
+        if (e.target.closest?.('#scopePop') && !e.relatedTarget?.closest?.('#scopePop .scope-commit[data-pick-commit]')) {
+          hideCommitHoverCard()
+        }
         if (e.target.closest?.('.pr-ref-pill')) hidePrHoverCard()
       })
 
@@ -5459,7 +5622,6 @@
         // Hub Sidebar
         if (t.closest('#hubMenuBtn')) { hubDrawerOpen = !hubDrawerOpen; updateShellModeClasses(); return }
         if (t.closest('#focusToggleBtn')) { hubSidebarCollapsed = !hubSidebarCollapsed; updateShellModeClasses(); return }
-        if (t.closest('#hubSearchToggle')) { $('#hubSearchInput')?.focus(); return }
         if (t.closest('#hubClearRepo')) { hubSelectedRepo = ''; renderHubSidebar(); return }
         const hubRepoFilter = t.closest('[data-hub-repo-filter]')
         if (hubRepoFilter) {
@@ -5491,6 +5653,13 @@
             pop.innerHTML = `<p>Sync failed for ${plural(failed.length, 'repository', 'repositories')}:</p><ul>${failed.map((n) => `<li>${esc(n)}</li>`).join('')}</ul><button type="button" id="hubRetrySyncBtn">Retry sync</button>`
             pop.hidden = false
             $('#hubPopBackdrop').hidden = false
+            const btnRect = $('#hubSyncBtn').getBoundingClientRect()
+            const pw = pop.offsetWidth || 244
+            const ph = pop.offsetHeight || 120
+            const left = Math.max(8, Math.min(btnRect.right - pw, window.innerWidth - pw - 8))
+            const top = Math.max(8, Math.min(btnRect.bottom + 6, window.innerHeight - ph - 8))
+            pop.style.left = `${Math.round(left)}px`
+            pop.style.top = `${Math.round(top)}px`
             return
           }
           triggerHubSync()
@@ -5514,17 +5683,19 @@
         // Topbar & PR Actions
         if (t.closest('#copyLinkBtn')) { copyText(location.href, 'Link copied'); return }
         if (t.closest('[data-close-pr-pop]')) { closePrPop(); return }
-        if (t.closest('#prMergeTrigger')) { prPop = prPop === 'merge-confirm' ? '' : 'merge-confirm'; renderPrActions(); return }
-        if (t.closest('#prMergeMenuBtn')) { prPop = prPop === 'merge-menu' ? '' : 'merge-menu'; renderPrActions(); return }
+        if (t.closest('#prMergeTrigger')) { prPop = prPop === 'merge-confirm' ? '' : 'merge-confirm'; prPopError = ''; renderPrActions(); return }
+        if (t.closest('#prMergeMenuBtn')) { prPop = prPop === 'merge-menu' ? '' : 'merge-menu'; prPopError = ''; renderPrActions(); return }
         const methodOpt = t.closest('[data-merge-method]')
         if (methodOpt) { prMergeMethod = methodOpt.dataset.mergeMethod; renderPrActions(); return }
-        if (t.closest('#prMergeNextBtn')) { prPop = 'merge-confirm'; renderPrActions(); return }
+        if (t.closest('#prMergeNextBtn')) { prPop = 'merge-confirm'; prPopError = ''; renderPrActions(); return }
         if (t.closest('#prMergeConfirmBtn')) {
           prActionBusy = true
+          prPopError = ''
           renderPrActions()
           try {
             const res = await apiPost('pr/merge', { method: prMergeMethod, delete_branch: prDeleteBranch })
             prPop = ''
+            prPopError = ''
             prActionBusy = false
             await applyPrActionResult(res)
             toast('PR merged')
@@ -5533,13 +5704,15 @@
           }
           return
         }
-        if (t.closest('#prCloseMenuBtn')) { prPop = 'close-confirm'; renderPrActions(); return }
+        if (t.closest('#prCloseMenuBtn')) { prPop = 'close-confirm'; prPopError = ''; renderPrActions(); return }
         if (t.closest('#prCloseConfirmBtn')) {
           prActionBusy = true
+          prPopError = ''
           renderPrActions()
           try {
             const res = await apiPost('pr/close', {})
             prPop = ''
+            prPopError = ''
             prActionBusy = false
             await applyPrActionResult(res)
             toast('PR closed')
@@ -5974,13 +6147,34 @@
               setTimeout(() => el.classList.remove('hit'), 1600)
             }
           } else {
-            view = 'outline'
-            prevView = 'outline'
-            renderView({ push: true })
-            requestAnimationFrame(() => {
-              const el = $(`.ov-general-threads .inline-thread[data-cid="${c.id}"]`)
-              el?.scrollIntoView({ block: 'center' })
-            })
+            const existing = view === 'outline' ? $(`#ovGeneralThreads .inline-thread[data-cid="${c.id}"]`) : null
+            if (c.resolved && !existing) {
+              if (view !== 'inbox') prevView = view
+              inboxFilter = 'resolved'
+              view = 'inbox'
+              renderView({ push: true })
+              requestAnimationFrame(() => {
+                $(`.inbox-card[data-cid="${c.id}"]`)?.scrollIntoView({ block: 'center' })
+              })
+            } else {
+              view = 'outline'
+              prevView = 'outline'
+              renderView({ push: true })
+              requestAnimationFrame(() => {
+                const el = $(`#ovGeneralThreads .inline-thread[data-cid="${c.id}"]`)
+                if (el) {
+                  el.scrollIntoView({ block: 'center' })
+                } else {
+                  prevView = 'outline'
+                  inboxFilter = c.resolved ? 'resolved' : 'open'
+                  view = 'inbox'
+                  renderView({ push: true })
+                  requestAnimationFrame(() => {
+                    $(`.inbox-card[data-cid="${c.id}"]`)?.scrollIntoView({ block: 'center' })
+                  })
+                }
+              })
+            }
           }
           return
         }

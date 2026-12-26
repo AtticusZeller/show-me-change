@@ -387,10 +387,16 @@ else:
                     if r.method == "POST" and r.url.endswith("/api/sync")
                     else None,
                 )
-                # 1st click opens failure popover without triggering sync
+                # 1st click opens failure popover dynamically anchored inside sidebar without triggering sync
                 desktop.locator("#hubSyncBtn").click()
                 expect(desktop.locator("#hubSyncPop")).to_be_visible()
                 expect(desktop.locator("#hubSyncPop")).to_contain_text("demo/beta")
+                sb_box = desktop.locator("#hubSidebar").bounding_box()
+                pop_box = desktop.locator("#hubSyncPop").bounding_box()
+                assert sb_box and pop_box and pop_box["x"] + pop_box["width"] <= sb_box["x"] + sb_box["width"] + 4, (
+                    sb_box,
+                    pop_box,
+                )
                 assert len(sync_posts) == 0, sync_posts
 
                 # 2nd click on Sync coordinates while popover is open closes popover and must NOT fire /api/sync
@@ -560,11 +566,17 @@ else:
                 expect(desktop.locator("#hubSyncBtn")).not_to_have_class(re.compile(r"\bspin\b"))
                 assert desktop.evaluate("() => window.__hubNoReload") == "yes"
 
+                # Manifest asset is linked and served with HTTP 200
+                expect(desktop.locator('head link[rel="manifest"]')).to_have_attribute("href", "/manifest.webmanifest")
+                assert desktop.request.get(url + "/manifest.webmanifest").status == 200
+
                 # 10. Mobile 390 / 320 / 844x390 drawer, frontmatter XSS, and zero overflow
                 phone = open_mobile_hub(390, 844)
                 phone.locator('.hub-pr-item[data-hub-repo="demo/beta"][data-hub-pr="12"]').tap()
                 expect(phone.locator("body")).not_to_have_class(re.compile(r"\bhub-list-only\b"))
+                expect(phone.locator('#viewSwitch button[data-view="outline"]')).to_have_attribute("aria-pressed", "true")
                 expect(phone.locator("#prTitle")).to_have_text("beta 关联 alpha 示例改动")
+                expect(phone.locator("#prTitle")).to_be_hidden()
                 expect(phone.locator("#hubMenuBtn")).to_be_visible()
                 assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
