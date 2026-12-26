@@ -13,10 +13,21 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock, Thread
 from time import time
-from urllib.parse import parse_qs, unquote
+from urllib.parse import parse_qs, quote, unquote
 
 from github_sync import sync
-from review import ASSETS, ERRORS, Handler, Review, db_stamp, run
+from review import (
+    ASSETS,
+    ERRORS,
+    Handler,
+    Review,
+    db_stamp,
+    diff_stats,
+    history,
+    project_reviewed,
+    revisions,
+    run,
+)
 
 
 def discover(root):
@@ -33,28 +44,96 @@ def discover(root):
 
 
 SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+PR_KEY_RE = re.compile(r"[1-9][0-9]{0,9}")
+
+
+def _review_progress(stored, source):
+    stored_reviewed = stored.get("reviewed")
+    stored_files = stored_reviewed.get("files") if isinstance(stored_reviewed, dict) else {}
+    if not isinstance(stored_files, dict):
+        stored_files = {}
+    file_cov = stored.get("file_coverage") if isinstance(stored.get("file_coverage"), dict) else {}
+    auto_reviewed = stored.get("auto_reviewed") if isinstance(stored.get("auto_reviewed"), dict) else {}
+
+    repo = source.get("repo")
+    base = head = None
+    if source.get("pr"):
+        last_pr = stored.get("last_pr")
+        if isinstance(last_pr, list) and len(last_pr) >= 2 and last_pr[0] and last_pr[1]:
+            base, head = last_pr[0], last_pr[1]
+    elif source.get("base") and source.get("head") and repo and Path(repo).is_dir():
+        try:
+            base, head, _ = revisions(source)
+        except ERRORS:
+            base = head = None
+
+    total_files = 0
+    reviewed_files = 0
+    if repo and base and head and Path(repo).is_dir():
+        try:
+            net_files = set(diff_stats(repo, base, head))
+            total_files = len(net_files)
+            if stored_files and net_files:
+                commits = list(history(repo, base, head, include_stats=False))
+                latest_files = {path: c["sha"] for c in commits for path in c["files"]}
+                state = {
+                    "commits": commits,
+                    "items": stored.get("items", []),
+                    "versions": {"files": latest_files, "items": {}},
+                }
+                eff_files = project_reviewed(stored_reviewed or {}, auto_reviewed, file_cov, state)["files"]
+                reviewed_files = sum(
+                    1 for p in net_files if p in latest_files and eff_files.get(p) == latest_files[p]
+                )
+        except ERRORS:
+            total_files = 0
+            reviewed_files = 0
+
+    if total_files == 0 and isinstance(stored.get("versions"), dict):
+        ver_files = stored["versions"].get("files")
+        if isinstance(ver_files, dict) and ver_files:
+            total_files = len(ver_files)
+            reviewed_files = sum(1 for p, sha in ver_files.items() if stored_files.get(p) == sha)
+
+    return reviewed_files, total_files
 
 
 def read_local_review(file):
     try:
+        updated_at = int(file.stat().st_mtime)
         with closing(sqlite3.connect(file.as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
             row = db.execute("SELECT data FROM review WHERE id=1").fetchone()
             if not row:
                 return None
             stored = json.loads(row[0])
             source = stored["source"]
+            comments = stored.get("comments", [])
+            open_comments = [c for c in comments if not c.get("resolved")]
+            notes = len(open_comments)
+            awaiting_human = sum(
+                1
+                for c in open_comments
+                if (c.get("replies") or []) and c["replies"][-1].get("author") == "agent"
+            )
+            awaiting_agent = notes - awaiting_human
+            reviewed_files, total_files = _review_progress(stored, source)
             return {
                 "title": source.get("title") or file.stem,
                 "pr": source.get("pr"),
                 "topics": len({i["group"] for i in stored["items"]}),
-                "notes": sum(not c.get("resolved") for c in stored["comments"]),
+                "notes": notes,
+                "awaiting_human": awaiting_human,
+                "awaiting_agent": awaiting_agent,
+                "reviewed_files": reviewed_files,
+                "total_files": total_files,
+                "updated_at": updated_at,
             }
     except (sqlite3.Error, ValueError, KeyError, OSError):
         return None
 
 
 class Hub:
-    def __init__(self, repos, directory, interval):
+    def __init__(self, repos, directory, interval, *, readonly=False):
         self.repos = repos
         self.stores = {}
         self.tops = {}
@@ -65,7 +144,8 @@ class Hub:
             self.stores[name] = Path(common) / "show-me-change"
             self.tops[name] = Path(top)
         self.directory = directory
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if not readonly:
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.interval = interval
         self.lock = Lock()
         self.reviews = {}
@@ -225,10 +305,27 @@ class Hub:
             entries.append(entry)
         return {"repositories": entries, "syncing": busy, "scope": scope}
 
+    def has_local_review(self, name, kind, key):
+        if name not in self.repos:
+            return False
+        if kind == "local":
+            return bool(SLUG_RE.fullmatch(key) and (self.stores[name] / f"{key}.sqlite3").is_file())
+        if kind != "pr" or not PR_KEY_RE.fullmatch(key):
+            return False
+        number = int(key)
+        with self.lock:
+            cached_slug = self._pr_slugs.get((name, number))
+        if cached_slug:
+            entry = self._read_single_local(name, cached_slug)
+            if entry and entry.get("pr") == number:
+                return True
+        existing = self.local_entries(name)
+        return any(v.get("pr") == number for v in existing.values())
+
     def open_review(self, name, kind, key):
         if name not in self.repos:
             raise LookupError
-        number = int(key) if kind == "pr" and re.fullmatch("[1-9][0-9]{0,9}", key) else None
+        number = int(key) if kind == "pr" and PR_KEY_RE.fullmatch(key) else None
         if kind == "pr" and not number:
             raise LookupError
         repo = self.repos[name]
@@ -278,6 +375,129 @@ class Hub:
         return review
 
 
+def _review_url(base_url, repo_name, kind, key):
+    if kind == "pr":
+        return f"{base_url}/r/{repo_name}/pr/{key}/"
+    return f"{base_url}/r/{repo_name}/local/{quote(str(key), safe='')}/"
+
+
+def cli_inbox(hub, *, base_url, awaiting=None):
+    items = []
+    for name, repo_path in hub.repos.items():
+        for slug, info in hub.local_entries(name).items():
+            if info["notes"] <= 0:
+                continue
+            if awaiting == "agent" and info["awaiting_agent"] <= 0:
+                continue
+            if awaiting == "human" and info["awaiting_human"] <= 0:
+                continue
+            kind = "pr" if info["pr"] else "local"
+            key = info["pr"] if info["pr"] else slug
+            items.append(
+                {
+                    "repo": name,
+                    "repo_path": str(repo_path),
+                    "kind": kind,
+                    "slug": slug,
+                    "pr": info["pr"],
+                    "title": info["title"],
+                    "url": _review_url(base_url, name, kind, key),
+                    "awaiting_agent": info["awaiting_agent"],
+                    "awaiting_human": info["awaiting_human"],
+                    "notes": info["notes"],
+                    "topics": info["topics"],
+                    "reviewed_files": info["reviewed_files"],
+                    "total_files": info["total_files"],
+                    "updated_at": info["updated_at"],
+                }
+            )
+    items.sort(key=lambda x: (x["updated_at"], x["notes"], x["repo"], x["slug"]), reverse=True)
+    return items
+
+
+def cli_list(hub, *, base_url):
+    result = []
+    for name, repo_path in hub.repos.items():
+        local_map = hub.local_entries(name)
+        by_pr = {}
+        standalone = []
+        for slug, info in local_map.items():
+            if info["pr"]:
+                by_pr[info["pr"]] = (slug, info)
+            else:
+                standalone.append((slug, info))
+        prs = []
+        seen_prs = set()
+        for pr in hub.pages.get(name, {}).get("prs", []):
+            if pr.get("state") != "OPEN":
+                continue
+            num = pr["number"]
+            seen_prs.add(num)
+            bound = by_pr.get(num)
+            loc_slug, loc_info = bound if bound else (None, {})
+            prs.append(
+                {
+                    "number": num,
+                    "title": pr.get("title") or loc_info.get("title") or f"#{num}",
+                    "isDraft": bool(pr.get("isDraft")),
+                    "author": pr.get("author") or "",
+                    "updatedAt": pr.get("updatedAt") or "",
+                    "slug": loc_slug,
+                    "url": _review_url(base_url, name, "pr", num),
+                    "notes": loc_info.get("notes", 0),
+                    "awaiting_agent": loc_info.get("awaiting_agent", 0),
+                    "awaiting_human": loc_info.get("awaiting_human", 0),
+                    "topics": loc_info.get("topics", 0),
+                    "reviewed_files": loc_info.get("reviewed_files", 0),
+                    "total_files": loc_info.get("total_files", 0),
+                }
+            )
+        for num, (loc_slug, loc_info) in sorted(by_pr.items()):
+            if num in seen_prs:
+                continue
+            prs.append(
+                {
+                    "number": num,
+                    "title": loc_info["title"],
+                    "isDraft": False,
+                    "author": "",
+                    "updatedAt": "",
+                    "slug": loc_slug,
+                    "url": _review_url(base_url, name, "pr", num),
+                    "notes": loc_info["notes"],
+                    "awaiting_agent": loc_info["awaiting_agent"],
+                    "awaiting_human": loc_info["awaiting_human"],
+                    "topics": loc_info["topics"],
+                    "reviewed_files": loc_info["reviewed_files"],
+                    "total_files": loc_info["total_files"],
+                }
+            )
+        local_list = [
+            {
+                "slug": slug,
+                "title": info["title"],
+                "url": _review_url(base_url, name, "local", slug),
+                "notes": info["notes"],
+                "awaiting_agent": info["awaiting_agent"],
+                "awaiting_human": info["awaiting_human"],
+                "topics": info["topics"],
+                "reviewed_files": info["reviewed_files"],
+                "total_files": info["total_files"],
+                "updated_at": info["updated_at"],
+            }
+            for slug, info in sorted(standalone, key=lambda pair: (-pair[1]["updated_at"], pair[0]))
+        ]
+        result.append(
+            {
+                "repo": name,
+                "repo_path": str(repo_path),
+                "prs": prs,
+                "local": local_list,
+            }
+        )
+    return result
+
+
 class Dashboard(Handler):
     def dispatch(self, path, query):
         hub = self.server.hub
@@ -287,7 +507,7 @@ class Dashboard(Handler):
             if "<!--BOOT-->" in html:
                 boot = json.dumps(hub.snapshot("open", slim=True), separators=(",", ":")).replace("</", "<\\/")
                 html = html.replace("<!--BOOT-->", f'<script id="boot" type="application/json">{boot}</script>', 1)
-                return self.respond(html.encode("utf-8"), 200, "text/html; charset=utf-8", etag=True)
+                return self.respond(html.encode("utf-8"), 200, "text/html; charset=utf-8", etag=False)
             return self.asset("hub.html")
         if path == "/manifest.webmanifest" and self.command == "GET":
             return self.asset("manifest.webmanifest", "application/manifest+json")
@@ -307,12 +527,41 @@ class Dashboard(Handler):
                 return self.send_error(403)
             hub.refresh(True)
             return self.respond({"syncing": True})
-        match = re.fullmatch(r"/r/([\w.-]+/[\w.-]+)/(pr|local)/([\w.-]+)(/.*)", unquote(path))
+        decoded = unquote(path)
+        bare = re.fullmatch(r"/r/([\w.-]+/[\w.-]+)/(pr|local)/([\w.-]+)", decoded)
+        if bare and self.command == "GET":
+            location = path + "/" + (f"?{query}" if query else "")
+            self.send_response(301)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
+        match = re.fullmatch(r"/r/([\w.-]+/[\w.-]+)/(pr|local)/([\w.-]+)(/.*)", decoded)
         if not match:
             return self.send_error(404)
         name, kind, key, tail = match.groups()
         if tail == "/" and self.command == "GET":
+            if name not in hub.repos:
+                return self.send_error(404, "未找到这份审阅")
+            if kind == "local" and not hub.has_local_review(name, kind, key):
+                return self.send_error(404, "未找到这份审阅")
+            if kind == "pr" and not PR_KEY_RE.fullmatch(key):
+                return self.send_error(404, "未找到这份审阅")
             return self.asset("index.html")
+        if tail == "/api/state" and self.command == "GET" and parse_qs(query).get("prefetch") == ["1"]:
+            if name not in hub.repos:
+                return self.send_error(404, "未找到这份审阅")
+            if kind == "pr" and not PR_KEY_RE.fullmatch(key):
+                return self.send_error(404, "未找到这份审阅")
+            if not hub.has_local_review(name, kind, key):
+                if kind == "local":
+                    return self.send_error(404, "未找到这份审阅")
+                self.send_response(204)
+                self.send_header("Content-Length", "0")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
         try:
             review = hub.open_review(name, kind, key)
         except LookupError:
@@ -329,7 +578,31 @@ def main():
     parser.add_argument("--interval", type=int, default=180)
     parser.add_argument("--cert", type=Path, help="HTTPS 证书链文件")
     parser.add_argument("--key", type=Path, help="HTTPS 私钥文件")
+    sub = parser.add_subparsers(dest="command")
+    inbox_cmd = sub.add_parser("inbox", help="跨仓库列出有未解决批注/待复核的审阅")
+    inbox_cmd.add_argument("--awaiting", choices=["agent", "human"])
+    inbox_cmd.add_argument("--root", type=Path, default=argparse.SUPPRESS)
+    inbox_cmd.add_argument("--cache", type=Path, default=argparse.SUPPRESS)
+    inbox_cmd.add_argument("--port", type=int, default=argparse.SUPPRESS)
+    list_cmd = sub.add_parser("list", help="跨仓库列出全部仓库的 OPEN PR 与本地审阅摘要")
+    list_cmd.add_argument("--root", type=Path, default=argparse.SUPPRESS)
+    list_cmd.add_argument("--cache", type=Path, default=argparse.SUPPRESS)
+    list_cmd.add_argument("--port", type=int, default=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.command in ("inbox", "list"):
+        repos = discover(args.root)
+        hub = Hub(repos, args.cache, args.interval, readonly=True) if repos else None
+        base_url = f"http://127.0.0.1:{args.port}"
+        if hub is None:
+            print("[]")
+            return
+        payload = (
+            cli_inbox(hub, base_url=base_url, awaiting=args.awaiting)
+            if args.command == "inbox"
+            else cli_list(hub, base_url=base_url)
+        )
+        print(json.dumps(payload, ensure_ascii=False))
+        return
     if bool(args.cert) != bool(args.key):
         parser.error("请同时指定 --cert 和 --key")
     if args.interval < 30:

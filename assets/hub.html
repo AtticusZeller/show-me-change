@@ -174,6 +174,12 @@
         background: var(--warn);
         box-shadow: 0 0 0 2px var(--bg);
       }
+      .pop-backdrop {
+        position: fixed;
+        inset: 0;
+        background: transparent;
+        z-index: 19;
+      }
       .popover {
         position: absolute;
         right: 0;
@@ -201,6 +207,41 @@
       }
       .popover button:hover { background: #eceef2; }
       main { padding-top: 8px; }
+      .filter-bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+      .filter-bar[hidden] { display: none; }
+      .filter-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 6px 3px 9px;
+        border-radius: 7px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: 12px;
+        font-weight: 500;
+      }
+      .filter-chip code {
+        font: 11.5px/1.2 var(--mono);
+      }
+      .filter-chip button {
+        border: none;
+        background: transparent;
+        color: var(--accent);
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        padding: 0;
+        line-height: 1;
+      }
+      .filter-chip button:hover { background: rgba(79, 70, 229, 0.14); }
       #list {
         background: var(--surface);
         border: 1px solid var(--border);
@@ -232,9 +273,18 @@
         flex-shrink: 0;
       }
       .st.draft { background: var(--faint); }
-      .st.local { background: var(--accent); }
       .st.merged { background: #7c3aed; }
       .st.closed { background: #d1d5db; }
+      .local-pill {
+        font-size: 11px;
+        line-height: 1.3;
+        padding: 1px 6px;
+        border-radius: 5px;
+        background: #e0f2fe;
+        color: #0369a1;
+        font-weight: 560;
+        flex-shrink: 0;
+      }
       .title {
         font-size: 14.5px;
         font-weight: 560;
@@ -262,6 +312,7 @@
         cursor: pointer;
       }
       .repo-tag:hover { background: #e5e7eb; color: var(--ink); }
+      .repo-tag.active { background: var(--accent-soft); color: var(--accent); }
       .signal {
         font-size: 11.5px;
         color: var(--accent);
@@ -269,6 +320,23 @@
         padding: 1px 6px;
         border-radius: 5px;
         font-weight: 500;
+      }
+      .signal-review {
+        background: #fef3c7;
+        color: #b45309;
+        font-weight: 600;
+      }
+      .signal-done {
+        background: #dcfce7;
+        color: #15803d;
+      }
+      .signal-prog {
+        background: #f3f4f6;
+        color: #4b5563;
+      }
+      .signal-topic {
+        background: #f3f4f6;
+        color: #6b7280;
       }
       .right-col {
         display: flex;
@@ -305,6 +373,7 @@
         .bar { flex-wrap: wrap; gap: 8px; padding: 8px 0; min-height: 48px; }
         .brand b { display: none; }
         .search-wrap { order: 3; flex: 1 0 100%; margin-left: 0; }
+        #q { font-size: 16px; height: 36px; }
         .sync-box { margin-left: auto; }
         #list { border-radius: 10px; }
         .row { flex-direction: column; align-items: stretch; gap: 5px; padding: 12px 13px; }
@@ -319,29 +388,33 @@
   </head>
   <body>
     <header id="hdr">
-      <div class="wrap bar">
-        <a class="brand" href="/">
-          <span class="mark"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h8M4 18h8m6-7v8m-4-4h8"/></svg></span>
-          <b>Show Me Change</b>
-        </a>
-        <nav class="tabs" aria-label="状态筛选">
-          <button type="button" data-tab="open" aria-pressed="true">进行中 <small id="openCount"></small></button>
-          <button type="button" data-tab="history" aria-pressed="false">历史 <small id="histCount"></small></button>
-        </nav>
-        <div class="search-wrap">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="q" type="search" placeholder="搜索 PR 或仓库…" aria-label="搜索" autocomplete="off" />
-        </div>
-        <div class="sync-box">
-          <button id="syncBtn" type="button" aria-label="同步" title="同步 GitHub">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8m0-5v5h-5"/></svg>
-            <span class="dot" id="failDot" hidden></span>
-          </button>
-          <div id="syncPop" class="popover" hidden></div>
+      <div class="wrap">
+        <div class="bar">
+          <a class="brand" href="/">
+            <span class="mark"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h8M4 18h8m6-7v8m-4-4h8"/></svg></span>
+            <b>Show Me Change</b>
+          </a>
+          <nav class="tabs" aria-label="状态筛选">
+            <button type="button" data-tab="open" aria-pressed="true">进行中 <small id="openCount"></small></button>
+            <button type="button" data-tab="history" aria-pressed="false">历史 <small id="histCount"></small></button>
+          </nav>
+          <div class="search-wrap">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="q" type="search" placeholder="搜索 PR 或仓库…" aria-label="搜索" autocomplete="off" />
+          </div>
+          <div class="sync-box">
+            <button id="syncBtn" type="button" aria-label="同步" title="同步 GitHub">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8m0-5v5h-5"/></svg>
+              <span class="dot" id="failDot" hidden></span>
+            </button>
+            <div id="syncPop" class="popover" hidden></div>
+          </div>
         </div>
       </div>
     </header>
+    <div id="popBackdrop" class="pop-backdrop" hidden></div>
     <main class="wrap">
+      <div id="filterBar" class="filter-bar" hidden></div>
       <div id="list"></div>
     </main>
     <!--BOOT-->
@@ -350,12 +423,16 @@
       const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
       const params = new URLSearchParams(location.search)
       let tab = params.get('state') === 'HISTORY' || params.get('state') === 'MERGED' || params.get('state') === 'CLOSED' ? 'history' : 'open'
-      let query = params.get('q') || (params.get('repo') ? params.get('repo').split('/').at(-1) : '')
+      let query = params.get('q') || ''
+      let selectedRepo = params.get('repo') || ''
       let limit = 60
       let openData = null
       let historyData = null
       let openEtag = ''
       let historyEtag = ''
+      let syncPollToken = 0
+      let hoverTimer = null
+      let hoverRow = null
       const prefetched = new Set()
 
       $('#q').value = query
@@ -400,11 +477,16 @@
               ts: pr.updatedAt ? Date.parse(pr.updatedAt) : 0,
               topics: loc?.topics || 0,
               notes: loc?.notes || 0,
+              awaitingHuman: loc?.awaiting_human || 0,
+              awaitingAgent: loc?.awaiting_agent || 0,
+              reviewedFiles: loc?.reviewed_files || 0,
+              totalFiles: loc?.total_files || 0,
               hay: `${repo.name} ${shortRepo} #${pr.number} ${pr.number} ${pr.title || ''} ${pr.author || ''}`.toLowerCase(),
             })
           }
           if (!isHistory) {
             for (const [slug, info] of standalone) {
+              const ts = info.updated_at ? info.updated_at * 1000 : 0
               rows.push({
                 kind: 'local',
                 href: `/r/${repo.name}/local/${encodeURIComponent(slug)}/`,
@@ -416,10 +498,14 @@
                 add: 0,
                 del: 0,
                 author: '',
-                updated: '',
-                ts: 0,
+                updated: ts ? new Date(ts).toISOString() : '',
+                ts,
                 topics: info.topics || 0,
                 notes: info.notes || 0,
+                awaitingHuman: info.awaiting_human || 0,
+                awaitingAgent: info.awaiting_agent || 0,
+                reviewedFiles: info.reviewed_files || 0,
+                totalFiles: info.total_files || 0,
                 hay: `${repo.name} ${shortRepo} ${slug} ${info.title || ''} 本地`.toLowerCase(),
               })
             }
@@ -435,8 +521,20 @@
         else u.searchParams.delete('state')
         if (query.trim()) u.searchParams.set('q', query.trim())
         else u.searchParams.delete('q')
-        u.searchParams.delete('repo')
+        if (selectedRepo) u.searchParams.set('repo', selectedRepo)
+        else u.searchParams.delete('repo')
         history.replaceState(null, '', u)
+      }
+
+      function renderFilterBar() {
+        const bar = $('#filterBar')
+        if (!selectedRepo) {
+          bar.hidden = true
+          bar.innerHTML = ''
+          return
+        }
+        bar.hidden = false
+        bar.innerHTML = `<span class="filter-chip">仓库 <code>${esc(selectedRepo)}</code><button type="button" id="clearRepo" aria-label="清除仓库筛选">×</button></span>`
       }
 
       function render() {
@@ -451,34 +549,54 @@
         $('#syncBtn').classList.toggle('spin', !!(openData?.syncing || historyData?.syncing))
         $('#syncBtn').title = failed.length ? `同步（${failed.length} 个仓库失败）` : '同步 GitHub'
 
+        renderFilterBar()
+
         const payload = tab === 'history' ? historyData : openData
         if (!payload) {
           $('#list').innerHTML = '<div class="empty">加载中…</div>'
           return
         }
         const all = buildRows(payload, tab === 'history')
+        const byRepo = selectedRepo
+          ? all.filter((r) => r.repo === selectedRepo || r.shortRepo === selectedRepo)
+          : all
         const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
-        const matched = terms.length ? all.filter((r) => terms.every((t) => r.hay.includes(t))) : all
+        const matched = terms.length ? byRepo.filter((r) => terms.every((t) => r.hay.includes(t))) : byRepo
         const authors = new Set(matched.map((r) => r.author).filter(Boolean))
         const showAuthor = authors.size > 1
 
         if (!matched.length) {
-          $('#list').innerHTML = `<div class="empty">${terms.length ? '没有匹配的 PR' : tab === 'history' ? '暂无历史 PR' : '暂无进行中的 PR'}</div>`
+          $('#list').innerHTML = `<div class="empty">${selectedRepo || terms.length ? '没有匹配的 PR' : tab === 'history' ? '暂无历史 PR' : '暂无进行中的 PR'}</div>`
           return
         }
         const shown = matched.slice(0, limit)
         const html = shown
           .map((r) => {
-            const dot = r.state !== 'open' ? `<span class="st ${r.state}" title="${r.state}"></span>` : ''
+            const lead = r.kind === 'local'
+              ? '<span class="local-pill">本地</span>'
+              : r.state !== 'open'
+                ? `<span class="st ${r.state}" title="${r.state}"></span>`
+                : ''
             const diff = `${r.add ? `<span class="add">+${r.add}</span>` : ''}${r.del ? `<span class="del">−${r.del}</span>` : ''}`
             const time = relTime(r.updated)
-            const signals = `${r.notes ? `<span class="signal">${r.notes} 批注</span>` : ''}${r.topics ? `<span class="signal">${r.topics} 主题</span>` : ''}`
-            return `<a class="row" href="${esc(r.href)}" data-prefetch="${esc(r.href)}api/state">
+            const parts = []
+            if (r.awaitingHuman > 0) parts.push(`<span class="signal signal-review">待复核 ${r.awaitingHuman}</span>`)
+            if (r.notes > 0) parts.push(`<span class="signal">${r.notes} 批注</span>`)
+            if (r.totalFiles > 0 && r.reviewedFiles > 0) {
+              parts.push(
+                r.reviewedFiles >= r.totalFiles
+                  ? '<span class="signal signal-done">✓ 已阅</span>'
+                  : `<span class="signal signal-prog">已阅 ${r.reviewedFiles}/${r.totalFiles}</span>`
+              )
+            }
+            if (r.topics > 0) parts.push(`<span class="signal signal-topic">${r.topics} 主题</span>`)
+            const repoActive = selectedRepo && (selectedRepo === r.repo || selectedRepo === r.shortRepo) ? ' active' : ''
+            return `<a class="row" href="${esc(r.href)}" data-prefetch="${esc(r.href)}api/state?prefetch=1">
               <div class="main-col">
-                <div class="title-line">${dot}<span class="title">${esc(r.title)}</span></div>
+                <div class="title-line">${lead}<span class="title">${esc(r.title)}</span></div>
                 <div class="meta">
-                  <span class="repo-tag" data-repo-filter="${esc(r.shortRepo)}">${esc(r.tag)}</span>
-                  ${signals}
+                  <span class="repo-tag${repoActive}" data-repo-filter="${esc(r.repo)}">${esc(r.tag)}</span>
+                  ${parts.join('')}
                   ${showAuthor && r.author ? `<span>${esc(r.author)}</span>` : ''}
                   <span class="m-stat">${diff}${time ? `<span class="time">${time}</span>` : ''}</span>
                 </div>
@@ -494,8 +612,11 @@
       async function fetchScope(scope) {
         const etag = scope === 'history' ? historyEtag : openEtag
         const headers = etag ? { 'If-None-Match': etag } : {}
-        const res = await fetch(`/api/pulls?scope=${scope}&slim=1`, { headers })
-        if (res.status === 304) return false
+        const res = await fetch(`/api/pulls?scope=${scope}&slim=1`, { headers, cache: 'no-cache' })
+        if (res.status === 304) {
+          const current = scope === 'history' ? historyData : openData
+          return !!current?.syncing
+        }
         if (!res.ok) return false
         const tag = res.headers.get('ETag') || ''
         const json = await res.json()
@@ -510,25 +631,54 @@
         return !!json.syncing
       }
 
+      async function pollUntilSynced() {
+        const token = ++syncPollToken
+        $('#syncBtn').classList.add('spin')
+        for (let i = 0; i < 20; i++) {
+          await new Promise((r) => setTimeout(r, 700))
+          if (token !== syncPollToken) return
+          const busy = await fetchScope('open')
+          if (tab === 'history') await fetchScope('history')
+          if (!busy) break
+        }
+        if (token === syncPollToken) {
+          $('#syncBtn').classList.toggle('spin', !!(openData?.syncing || historyData?.syncing))
+        }
+      }
+
       function prefetch(url) {
         if (!url || prefetched.has(url)) return
         prefetched.add(url)
         fetch(url, { priority: 'low' }).catch(() => prefetched.delete(url))
       }
 
-      async function triggerSync() {
+      function openSyncPop(html) {
+        $('#syncPop').innerHTML = html
+        $('#syncPop').hidden = false
+        $('#popBackdrop').hidden = false
+      }
+
+      function closeSyncPop() {
         $('#syncPop').hidden = true
+        $('#popBackdrop').hidden = true
+      }
+
+      async function triggerSync() {
+        closeSyncPop()
         $('#syncBtn').classList.add('spin')
         try {
           await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
         } catch {}
-        for (let i = 0; i < 12; i++) {
-          await new Promise((r) => setTimeout(r, 700))
-          const busy = await fetchScope('open')
-          if (tab === 'history') await fetchScope('history')
-          if (!busy) break
-        }
-        $('#syncBtn').classList.remove('spin')
+        await pollUntilSynced()
+      }
+
+      function syncSearchInput() {
+        const next = $('#q').value
+        if (next === query) return
+        query = next
+        limit = 60
+        updateUrl()
+        render()
       }
 
       // Boot synchronously from SSR inline JSON (0ms paint!)
@@ -537,7 +687,11 @@
         try { openData = JSON.parse(bootEl.textContent) } catch {}
       }
       render()
-      if (!openData) fetchScope('open')
+      if (!openData) {
+        fetchScope('open').then((busy) => { if (busy) pollUntilSynced() })
+      } else if (openData.syncing) {
+        pollUntilSynced()
+      }
       if (tab === 'history') fetchScope('history')
 
       document.querySelector('.tabs').addEventListener('click', (e) => {
@@ -550,19 +704,25 @@
         if (tab === 'history' && !historyData) fetchScope('history')
       })
 
-      $('#q').addEventListener('input', (e) => {
-        query = e.target.value
-        limit = 60
-        updateUrl()
-        render()
+      $('#q').addEventListener('input', syncSearchInput)
+      $('#q').addEventListener('search', syncSearchInput)
+
+      $('#filterBar').addEventListener('click', (e) => {
+        if (e.target.closest('#clearRepo')) {
+          selectedRepo = ''
+          limit = 60
+          updateUrl()
+          render()
+        }
       })
 
       $('#list').addEventListener('click', (e) => {
         const tag = e.target.closest('[data-repo-filter]')
         if (tag) {
           e.preventDefault()
-          query = tag.dataset.repoFilter
-          $('#q').value = query
+          const repoName = tag.dataset.repoFilter
+          selectedRepo = selectedRepo === repoName ? '' : repoName
+          limit = 60
           updateUrl()
           render()
           return
@@ -574,45 +734,85 @@
       })
 
       $('#list').addEventListener('pointerenter', (e) => {
+        if (e.pointerType === 'touch') return
         const row = e.target.closest('a[data-prefetch]')
-        if (row) prefetch(row.dataset.prefetch)
+        if (!row || row === hoverRow) return
+        clearTimeout(hoverTimer)
+        hoverRow = row
+        hoverTimer = setTimeout(() => {
+          hoverTimer = null
+          prefetch(row.dataset.prefetch)
+        }, 180)
       }, true)
-      $('#list').addEventListener('touchstart', (e) => {
-        const row = e.target.closest('a[data-prefetch]')
-        if (row) prefetch(row.dataset.prefetch)
-      }, { passive: true })
+
+      $('#list').addEventListener('pointerleave', (e) => {
+        if (hoverRow && e.target === hoverRow) {
+          clearTimeout(hoverTimer)
+          hoverTimer = null
+          hoverRow = null
+        }
+      }, true)
 
       $('#syncBtn').addEventListener('click', (e) => {
         e.stopPropagation()
         const failed = (openData?.repositories || []).filter((r) => r.failed).map((r) => r.name)
         const pop = $('#syncPop')
         if (failed.length && pop.hidden) {
-          pop.innerHTML = `<p>${failed.length} 个仓库同步失败：</p><ul>${failed.map((n) => `<li>${esc(n)}</li>`).join('')}</ul><button type="button" id="retrySync">立即重试同步</button>`
-          pop.hidden = false
+          openSyncPop(`<p>${failed.length} 个仓库同步失败：</p><ul>${failed.map((n) => `<li>${esc(n)}</li>`).join('')}</ul><button type="button" id="retrySync">立即重试同步</button>`)
           $('#retrySync').onclick = triggerSync
         } else {
-          pop.hidden = true
+          closeSyncPop()
           triggerSync()
         }
       })
 
-      document.addEventListener('click', (e) => {
-        if (!e.target.closest('.sync-box')) $('#syncPop').hidden = true
+      $('#popBackdrop').addEventListener('click', (e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        closeSyncPop()
       })
+
+      document.addEventListener('click', (e) => {
+        if (!$('#syncPop').hidden && !e.target.closest('.sync-box')) {
+          e.preventDefault()
+          e.stopPropagation()
+          closeSyncPop()
+        }
+      }, true)
 
       document.addEventListener('keydown', (e) => {
         if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.target.closest('input,textarea')) {
           e.preventDefault()
           $('#q').focus()
         } else if (e.key === 'Escape') {
-          $('#syncPop').hidden = true
-          if (document.activeElement === $('#q')) $('#q').blur()
+          if (!$('#syncPop').hidden) {
+            closeSyncPop()
+            return
+          }
+          if (document.activeElement === $('#q')) {
+            if ($('#q').value || query) {
+              $('#q').value = ''
+              query = ''
+              limit = 60
+              updateUrl()
+              render()
+            }
+            $('#q').blur()
+          }
+        }
+      })
+
+      window.addEventListener('pageshow', (e) => {
+        const nav = performance.getEntriesByType?.('navigation')?.[0]
+        if (e.persisted || nav?.type === 'back_forward') {
+          fetchScope('open').then((busy) => { if (busy) pollUntilSynced() })
+          if (tab === 'history') fetchScope('history')
         }
       })
 
       document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
-          fetchScope('open')
+          fetchScope('open').then((busy) => { if (busy) pollUntilSynced() })
           if (tab === 'history') fetchScope('history')
         }
       })

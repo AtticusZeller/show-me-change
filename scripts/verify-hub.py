@@ -3,12 +3,19 @@ import json
 import os
 import subprocess as sp
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 
 from playwright.sync_api import expect, sync_playwright
 
 APP = Path(__file__).resolve().parents[1]
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def main():
@@ -29,6 +36,9 @@ from pathlib import Path
 args=sys.argv[1:]
 if args[:2]==['api','graphql']:
  name=next(v[5:] for v in args if v.startswith('name='))
+ if (Path(__file__).parent/f'fail_{name}').exists():
+  sys.stderr.write('simulated sync failure\\n')
+  sys.exit(1)
  rows=json.loads((Path(__file__).parent/name/'prs.json').read_text())
  print(json.dumps({'data':{'repository':{'pullRequests':{'nodes':rows,'pageInfo':{'hasNextPage':False,'endCursor':None}}}}}))
 elif args[:2]==['pr','view']:print(Path('pr.json').read_text())
@@ -42,6 +52,11 @@ else:sys.exit(1)
         def cli(repo, *args):
             return json.loads(
                 cmd(repo, sys.executable, APP / "scripts/review.py", "--review", "pr-12", *args)
+            )
+
+        def hub_cli(*args):
+            return json.loads(
+                cmd(root, sys.executable, APP / "scripts/hub.py", "--root", str(root), "--cache", str(root / "cache"), *args)
             )
 
         for key in ("alpha", "beta"):
@@ -68,11 +83,12 @@ else:sys.exit(1)
             git("add", "-A")
             git("commit", "-qm", "更新说明")
             head = git("rev-parse", "HEAD")
+            title = "alpha 示例改动" if key == "alpha" else "beta 关联 alpha 示例改动"
             pr = {
                 "number": 12,
                 "state": "OPEN",
                 "isDraft": False,
-                "title": key + " 示例改动",
+                "title": title,
                 "url": f"https://github.com/demo/{key}/pull/12",
                 "headRefOid": head,
                 "baseRefOid": base,
@@ -107,6 +123,7 @@ else:sys.exit(1)
                 cli(repo, "update", "items.json")
             else:
                 cli(repo, "init", "--base", "main", "--head", "topic", "--title", "同名本地记录")
+
         with sp.Popen(
             [
                 sys.executable,
@@ -142,19 +159,47 @@ else:sys.exit(1)
                     page.screenshot(path=out / f"{width}x{height}.png")
                     return page
 
-                # Wait briefly for initial background sync to populate cache
+                # 1. Verify boot.syncing auto-stops spinning without manual click
                 desktop = b.new_page(viewport={"width": 1440, "height": 900})
                 desktop.set_default_timeout(6000)
                 desktop.on("pageerror", lambda e: errors.append(str(e)))
                 desktop.on("response", lambda r: errors.append([r.status, r.url]) if r.status >= 400 else None)
-                desktop.goto(url)
-                # Trigger sync wait
-                desktop.locator("#syncBtn").click()
+                resp_home = desktop.goto(url)
+                assert "no-store" in (resp_home.headers.get("cache-control") or ""), resp_home.headers
                 expect(desktop.locator("#list .row")).to_have_count(3)
                 expect(desktop.locator("#syncBtn")).not_to_have_class("spin")
                 assert desktop.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
-                # Verify SSR boot inline & ETag 304 on /api/pulls?scope=open
+                # Local review shows Chinese 本地 pill (not purple dot) and sorts ahead of old 2026-01-01 PRs
+                first_row = desktop.locator("#list .row").first
+                expect(first_row).to_contain_text("同名本地记录")
+                expect(first_row.locator(".local-pill")).to_have_text("本地")
+                expect(desktop.locator(".st.local")).to_have_count(0)
+
+                # 2. Verify ?prefetch=1 on uninitialized PR returns 204 and does NOT create sqlite on disk
+                beta_store = root / "beta/.git/show-me-change"
+                assert sorted(p.name for p in beta_store.iterdir()) == ["pr-12.sqlite3"]
+                pf = desktop.request.get(url + "/r/demo/beta/pr/12/api/state?prefetch=1")
+                assert pf.status == 204, pf.status
+                desktop.locator('#list .row[href="/r/demo/beta/pr/12/"]').hover()
+                desktop.wait_for_timeout(320)
+                assert sorted(p.name for p in beta_store.iterdir()) == ["pr-12.sqlite3"]
+
+                # 3. Verify routing robustness: missing trailing slash -> 301, missing local slug -> 404
+                opener = urllib.request.build_opener(NoRedirect)
+                try:
+                    opener.open(url + "/r/demo/alpha/pr/12?view=outline")
+                    raise AssertionError("expected 301 redirect")
+                except urllib.error.HTTPError as exc:
+                    assert exc.code == 301, exc.code
+                    assert exc.headers.get("Location") == "/r/demo/alpha/pr/12/?view=outline", exc.headers
+                try:
+                    opener.open(url + "/r/demo/alpha/local/not-a-real-review/")
+                    raise AssertionError("expected 404 for nonexistent local review")
+                except urllib.error.HTTPError as exc:
+                    assert exc.code == 404, exc.code
+
+                # 4. Verify SSR boot & ETag 304 on /api/pulls?scope=open
                 r1 = desktop.request.get(url + "/api/pulls?scope=open&slim=1")
                 assert r1.ok and r1.headers.get("etag")
                 j1 = r1.json()
@@ -163,25 +208,101 @@ else:sys.exit(1)
                 r2 = desktop.request.get(url + "/api/pulls?scope=open&slim=1", headers={"If-None-Match": r1.headers["etag"]})
                 assert r2.status == 304
 
-                # Verify history lazy load
+                # 5. Verify history lazy load
                 desktop.locator('.tabs button[data-tab="history"]').click()
                 expect(desktop.locator("#list .row")).to_have_count(2)
                 expect(desktop.locator("#list")).to_contain_text("alpha 历史合并")
                 desktop.locator('.tabs button[data-tab="open"]').click()
                 expect(desktop.locator("#list .row")).to_have_count(3)
 
-                # Verify search across repo + #number
-                desktop.get_by_role("searchbox").fill("alpha #12")
+                # 6. Verify exact repo capsule filter (must NOT match beta PR whose title mentions 'alpha')
+                desktop.locator('#list .row[href="/r/demo/alpha/pr/12/"] .repo-tag').click()
+                expect(desktop.locator("#filterBar")).to_be_visible()
+                expect(desktop.locator("#filterBar")).to_contain_text("demo/alpha")
                 expect(desktop.locator("#list .row")).to_have_count(1)
-                desktop.get_by_text("alpha 示例改动", exact=True).click()
+                expect(desktop.locator("#list .row")).to_contain_text("alpha 示例改动")
+                # Clicking same repo tag toggles filter off
+                desktop.locator('#list .row[href="/r/demo/alpha/pr/12/"] .repo-tag').click()
+                expect(desktop.locator("#filterBar")).to_be_hidden()
+                expect(desktop.locator("#list .row")).to_have_count(3)
+
+                # 7. Verify search + Esc clears ghost filter
+                search = desktop.get_by_role("searchbox")
+                search.fill("alpha #12")
+                expect(desktop.locator("#list .row")).to_have_count(2)
+                search.press("Escape")
+                expect(search).to_have_value("")
+                expect(desktop.locator("#list .row")).to_have_count(3)
+
+                # 8. Verify sync failure popover does NOT click-through onto PR rows
+                (root / "fail_beta").write_text("1")
+                desktop.locator("#syncBtn").click()
+                expect(desktop.locator("#failDot")).to_be_visible()
+                expect(desktop.locator("#syncBtn")).not_to_have_class("spin")
+                desktop.locator("#syncBtn").click()
+                expect(desktop.locator("#syncPop")).to_be_visible()
+                row_box = desktop.locator('#list .row[href="/r/demo/alpha/pr/12/"]').bounding_box()
+                desktop.mouse.click(row_box["x"] + row_box["width"] / 2, row_box["y"] + row_box["height"] / 2)
+                expect(desktop.locator("#syncPop")).to_be_hidden()
+                assert desktop.url.rstrip("/") == url.rstrip("/"), desktop.url
+                (root / "fail_beta").unlink()
+                desktop.locator("#syncBtn").click()
+                desktop.locator("#retrySync").click()
+                expect(desktop.locator("#failDot")).to_be_hidden()
+
+                # 9. Verify PR open -> mark reviewed + comment -> browser Back updates Hub badges immediately
+                desktop.locator('#list .row[href="/r/demo/alpha/pr/12/"]').click()
                 expect(desktop.locator("#diffBody")).to_contain_text("alpha 改后的全文")
                 expect(desktop.locator("#more")).to_have_count(0)
+                desktop.locator("#readBtn").click()
+                expect(desktop.locator("#readBtn")).to_have_attribute("aria-pressed", "true")
+                desktop.locator(".lno").first.click()
+                desktop.locator(".composer textarea").fill("请补一个金额示例。")
+                desktop.locator('.composer [type="submit"]').click()
+                expect(desktop.locator(".inline-thread")).to_contain_text("请补一个金额示例。")
                 desktop.locator('#viewSwitch button[data-view="outline"]').click()
                 expect(desktop.locator(".topic-card")).to_have_count(1)
                 expect(desktop.locator(".topic-card")).to_contain_text("首页增加一段例子。")
 
-                # Mobile 390 + 320 + landscape 844x390 checks
+                # Browser go_back MUST reflect 1 批注 and ✓ 已阅 immediately!
+                desktop.go_back()
+                alpha_row = desktop.locator('#list .row[href="/r/demo/alpha/pr/12/"]')
+                expect(alpha_row).to_contain_text("1 批注")
+                expect(alpha_row).to_contain_text("✓ 已阅")
+
+                # 10. Verify Agent reply surfaces 待复核 1 badge & hub CLI inbox/list subcommands
+                inbox_agent = hub_cli("inbox", "--awaiting", "agent")
+                assert len(inbox_agent) == 1 and inbox_agent[0]["slug"] == "pr-12" and inbox_agent[0]["awaiting_agent"] == 1, inbox_agent
+                assert hub_cli("inbox", "--awaiting", "human") == []
+
+                anchored = cli(root / "alpha", "comments")[0]
+                assert anchored["base"] and anchored["head"] == anchored["commit"]
+                cli(root / "alpha", "reply", str(anchored["id"]), "--body", "已补充金额示例，请复核。")
+
+                inbox_human = hub_cli("inbox", "--awaiting", "human")
+                assert len(inbox_human) == 1 and inbox_human[0]["awaiting_human"] == 1 and inbox_human[0]["reviewed_files"] == 1, inbox_human
+                assert hub_cli("inbox", "--awaiting", "agent") == []
+
+                listed = hub_cli("list")
+                assert {r["repo"] for r in listed} == {"demo/alpha", "demo/beta"}, listed
+                alpha_entry = next(r for r in listed if r["repo"] == "demo/alpha")
+                assert alpha_entry["prs"][0]["awaiting_human"] == 1 and alpha_entry["prs"][0]["reviewed_files"] == 1
+
+                desktop.reload()
+                alpha_row = desktop.locator('#list .row[href="/r/demo/alpha/pr/12/"]')
+                expect(alpha_row.locator(".signal-review")).to_have_text("待复核 1")
+                expect(alpha_row).to_contain_text("1 批注")
+                expect(alpha_row).to_contain_text("✓ 已阅")
+
+                # 11. Mobile 390 + 320 + landscape 844x390 checks (including header alignment & 16px search font)
                 phone = open_page(390, 844)
+                bar_box = phone.locator(".bar").bounding_box()
+                list_box = phone.locator("#list").bounding_box()
+                assert abs(bar_box["x"] - list_box["x"]) <= 1.0, (bar_box, list_box)
+                assert abs((bar_box["x"] + bar_box["width"]) - (list_box["x"] + list_box["width"])) <= 1.0, (bar_box, list_box)
+                q_font = phone.locator("#q").evaluate("el => getComputedStyle(el).fontSize")
+                assert q_font == "16px", q_font
+
                 phone.get_by_text("alpha 示例改动", exact=True).tap()
                 expect(phone.locator("#diffBody")).to_contain_text("alpha 改后的全文")
                 assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -192,13 +313,6 @@ else:sys.exit(1)
                 details.locator("summary").tap()
                 expect(details.locator("pre")).to_contain_text("<strong>示例</strong>")
                 expect(details.locator("strong")).to_have_count(0)
-                phone.locator("#mMode").tap()
-                phone.locator(".lno").first.tap()
-                phone.locator(".composer textarea").fill("请补一个金额示例。")
-                phone.locator('.composer [type="submit"]').tap()
-                expect(phone.locator(".inline-thread")).to_contain_text("请补一个金额示例。")
-                anchored = cli(root / "alpha", "comments")[0]
-                assert anchored["base"] and anchored["head"] == anchored["commit"]
 
                 compact = open_page(320, 568)
                 compact.close()
