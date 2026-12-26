@@ -68,6 +68,32 @@ const BLOCK_BOUNDARY_RE = /^(?:#{1,6}(?:\s|$)|>|```|~~~|(\*|-|_)(?:\s*\1){2,}$)/
 const CTRL_CHARS_RE = /[\u0000-\u001f\u007f]+/g
 const SCHEME_OR_PROTO_REL_RE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i
 const DANGEROUS_SCHEME_RE = /^(?:javascript|vbscript|data):/i
+const DIFF_MARK_SELECTOR = '.md-diff-add, .md-diff-mod, .md-diff-del'
+const FOLD_STYLE_ID = 'md-preview-fold-styles'
+const FOLD_PREVIEW_MAX_CHARS = 72
+const FOLD_DELIMITER_LINE_RE = /^(?:---+|\.\.\.+|\*\*\*+|___+|```.*|~~~.*)$/
+const TOP_BLOCK_CONTEXT = 1
+const TABLE_MIN_ROWS_FOR_FOLD = 9
+const TABLE_MIN_FOLD_RUN = 4
+const TABLE_ROW_CONTEXT = 2
+let nextFoldGroupId = 0
+
+function lookupHeading(headings, collapsedHeadings, rawHash) {
+  if (!rawHash) return null
+  let key = rawHash.startsWith('#') ? rawHash.slice(1) : rawHash
+  try {
+    key = decodeURIComponent(key)
+  } catch {}
+  const lower = key.toLowerCase()
+  const slugged = slug(key)
+  return (
+    headings.get(lower) ||
+    headings.get(slugged) ||
+    collapsedHeadings.get(collapseHyphens(lower)) ||
+    collapsedHeadings.get(collapseHyphens(slugged)) ||
+    null
+  )
+}
 
 function normalizeHref(href) {
   let decoded = href
@@ -334,22 +360,13 @@ export function render(body, source, currentPath = '', options = {}) {
   }
 
   const scrollToHash = (rawHash, { behavior = 'smooth' } = {}) => {
-    if (!rawHash) return false
-    let key = rawHash.startsWith('#') ? rawHash.slice(1) : rawHash
-    try {
-      key = decodeURIComponent(key)
-    } catch {}
-    const lower = key.toLowerCase()
-    const slugged = slug(key)
-    const heading =
-      headings.get(lower) ||
-      headings.get(slugged) ||
-      collapsedHeadings.get(collapseHyphens(lower)) ||
-      collapsedHeadings.get(collapseHyphens(slugged))
+    const heading = lookupHeading(headings, collapsedHeadings, rawHash)
     if (!heading) return false
     heading.scrollIntoView({ behavior, block: 'start' })
     return true
   }
+
+  const api = { scrollToHash, headings }
 
   const basePath = currentPath ? '/' + currentPath.split('/').map(encodeURIComponent).join('/') : '/'
   const baseUrl = new URL(basePath, ORIGIN)
@@ -360,7 +377,7 @@ export function render(body, source, currentPath = '', options = {}) {
     if (href.startsWith('#')) {
       anchor.onclick = (e) => {
         e.preventDefault()
-        scrollToHash(href)
+        api.scrollToHash(href)
       }
     } else if (/^https?:\/\//i.test(href)) {
       anchor.target = '_blank'
@@ -424,7 +441,7 @@ export function render(body, source, currentPath = '', options = {}) {
     enhancePrRefs(body, { currentRepo, resolvePr, onOpenPr })
   }
 
-  return { scrollToHash, headings }
+  return api
 }
 
 export const renderMarkdown = render
@@ -444,8 +461,10 @@ function parseUnifiedPatch(patch) {
       current = {
         hasHeader: true,
         oldStart,
+        oldCount: oldLeft,
         oldLeft,
         newStart,
+        newCount: newLeft,
         newLeft,
         oldLine: oldStart,
         newLine: newLeft === 0 ? newStart + 1 : newStart,
@@ -610,7 +629,11 @@ function extractPatchChanges(patch, sourceLines) {
     }
   }
 
-  return { addedLines, deletionGroups }
+  const isNewFile =
+    /^(?:new file mode\b|--- \/dev\/null(?:\s|$))/m.test(patch) ||
+    (hunks.length > 0 && hunks.every((h) => h.hasHeader && h.oldStart === 0 && h.oldCount === 0))
+
+  return { addedLines, deletionGroups, isNewFile }
 }
 
 function hasUnescapedPipeOutsideCodeSpans(text) {
@@ -780,6 +803,7 @@ function collectBlockMappings(body, mdSource, lineOffset, sourceLines) {
     p: [],
     pre: [],
     heading: [],
+    hr: [],
   }
 
   for (const token of tokens) {
@@ -792,6 +816,7 @@ function collectBlockMappings(body, mdSource, lineOffset, sourceLines) {
     else if (token.type === 'paragraph_open' && !token.hidden) tokenBuckets.p.push(token)
     else if (token.type === 'fence' || token.type === 'code_block') tokenBuckets.pre.push(token)
     else if (token.type === 'heading_open') tokenBuckets.heading.push(token)
+    else if (token.type === 'hr') tokenBuckets.hr.push(token)
   }
 
   const pair = (tks, els) => {
@@ -813,6 +838,7 @@ function collectBlockMappings(body, mdSource, lineOffset, sourceLines) {
   const paragraphs = pair(tokenBuckets.p, [...body.querySelectorAll('p')].filter(notFrontmatter))
   const codeBlocks = pair(tokenBuckets.pre, [...body.querySelectorAll('pre')].filter(notFrontmatter))
   const headings = pair(tokenBuckets.heading, [...body.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter(notFrontmatter))
+  const hrs = pair(tokenBuckets.hr, [...body.querySelectorAll('hr')].filter(notFrontmatter))
 
   const rowMap = new Map(rows.map((r) => [r.el, r]))
   for (const table of tables) {
@@ -836,7 +862,7 @@ function collectBlockMappings(body, mdSource, lineOffset, sourceLines) {
       .filter(Boolean)
   }
 
-  return { tables, rows, lists, listItems, blockquotes, paragraphs, codeBlocks, headings }
+  return { tables, rows, lists, listItems, blockquotes, paragraphs, codeBlocks, headings, hrs }
 }
 
 function isParagraphContinuationLine(line) {
@@ -973,6 +999,7 @@ function annotateRenderedBlocks(mappings, sourceLines, addedLines, deletionGroup
   apply(mappings.paragraphs, { skipAncestorSet: markedContainers, boundaryKind: 'paragraph' })
   apply(mappings.codeBlocks, { skipAncestorSet: markedContainers })
   apply(mappings.headings, { skipAncestorSet: fullyAddedContainers })
+  apply(mappings.hrs, { skipAncestorSet: markedContainers })
 }
 
 function insertDeletedTableRowsAndListItems(deletionGroups, tables, lists, addedLines) {
@@ -1088,17 +1115,401 @@ function insertDeletedTableRowsAndListItems(deletionGroups, tables, lists, added
   }
 }
 
+function ensurePreviewFoldStyles(body) {
+  const doc = body?.ownerDocument || document
+  const rootNode = typeof body?.getRootNode === 'function' ? body.getRootNode() : doc
+  const styleHost =
+    rootNode && rootNode !== doc && typeof rootNode.appendChild === 'function'
+      ? rootNode
+      : doc.head || doc.documentElement
+  if (!styleHost) return
+  if (typeof rootNode?.getElementById === 'function' && rootNode.getElementById(FOLD_STYLE_ID)) return
+  if (typeof styleHost.querySelector === 'function' && styleHost.querySelector(`#${FOLD_STYLE_ID}`)) return
+
+  const style = doc.createElement('style')
+  style.id = FOLD_STYLE_ID
+  style.textContent = `
+[data-md-fold-group][hidden] { display: none !important; }
+.md-preview-fold {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 100%;
+  margin: 14px 0;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--sub, #626a75);
+  font: 500 12px/1.3 var(--sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  text-align: left;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.md-preview-fold:first-child { margin-top: 0; }
+.md-preview-fold:last-child { margin-bottom: 0; }
+.md-preview-fold:focus-visible { outline: none; }
+.md-preview-fold-ctx {
+  font: 400 11.5px/1.3 var(--mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  color: var(--faint, #8c959f);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 40%;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.md-preview-fold-rule {
+  flex: 1 1 12px;
+  height: 1px;
+  min-width: 12px;
+  background: var(--hairline, #e5e7eb);
+  transition: background 0.12s ease;
+}
+.md-preview-fold-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--subtle, #f2f3f6);
+  color: var(--sub, #626a75);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+}
+.md-preview-fold:hover .md-preview-fold-pill,
+.md-preview-fold:focus-visible .md-preview-fold-pill,
+.md-preview-fold-row:hover .md-preview-fold-pill,
+.md-preview-fold-row-btn:focus-visible .md-preview-fold-pill {
+  background: #e5e8ee;
+  color: var(--ink-strong, #111827);
+}
+.md-preview-fold:focus-visible .md-preview-fold-pill,
+.md-preview-fold-row-btn:focus-visible .md-preview-fold-pill {
+  box-shadow: 0 0 0 2px var(--accent-soft, #eef0ff);
+}
+.md-preview-fold:hover .md-preview-fold-rule,
+.md-preview-fold-row:hover .md-preview-fold-rule {
+  background: var(--border, #d1d5db);
+}
+tr.md-preview-fold-row {
+  background: var(--hover, #f8f9fb);
+  cursor: pointer;
+}
+tr.md-preview-fold-row > td {
+  padding: 4px 10px;
+  text-align: center;
+  vertical-align: middle;
+  background: transparent;
+}
+.md-preview-fold-row-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--sub, #626a75);
+  font: 500 12px/1.3 var(--sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+  cursor: pointer;
+}
+.md-preview-fold-row-btn:focus-visible { outline: none; }
+`
+  styleHost.appendChild(style)
+}
+
+function hasDiffMarker(el) {
+  return Boolean(el && (el.matches(DIFF_MARK_SELECTOR) || el.querySelector(DIFF_MARK_SELECTOR)))
+}
+
+function buildTopBlockRanges(body, mappings, frontEl, lineOffset) {
+  const ranges = new Map()
+  if (frontEl && lineOffset > 0 && frontEl.parentElement === body) {
+    ranges.set(frontEl, { startLine: 1, endLine: lineOffset })
+  }
+  const register = (items, resolveHost = (el) => el) => {
+    for (const item of items) {
+      const host = resolveHost(item.el)
+      if (host && host.parentElement === body && !ranges.has(host)) {
+        ranges.set(host, { startLine: item.startLine, endLine: item.endLine })
+      }
+    }
+  }
+  register(mappings.tables, (el) => el.closest('.table-wrap') || el)
+  register(mappings.lists)
+  register(mappings.blockquotes)
+  register(mappings.paragraphs)
+  register(mappings.codeBlocks)
+  register(mappings.headings)
+  register(mappings.hrs)
+  return ranges
+}
+
+function computeHiddenRunMetrics(hiddenEls, topBlockRanges, sourceLines) {
+  let startLine = Infinity
+  let endLine = -Infinity
+  for (const el of hiddenEls) {
+    const range = topBlockRanges.get(el)
+    if (!range) continue
+    if (range.startLine < startLine) startLine = range.startLine
+    if (range.endLine > endLine) endLine = range.endLine
+  }
+
+  let lineCount = 0
+  if (Number.isFinite(startLine) && Number.isFinite(endLine) && endLine >= startLine) {
+    lineCount = endLine - startLine + 1
+  } else {
+    for (const el of hiddenEls) {
+      const lines = (el.textContent || '').split('\n').filter((line) => line.trim() !== '')
+      lineCount += Math.max(1, lines.length)
+    }
+  }
+  lineCount = Math.max(1, lineCount)
+
+  let previewText = ''
+  if (Number.isFinite(startLine) && Number.isFinite(endLine)) {
+    const hi = Math.min(endLine, sourceLines.length)
+    for (let ln = Math.max(1, startLine); ln <= hi; ln++) {
+      const candidate = (sourceLines[ln - 1] || '').trim()
+      if (!candidate) continue
+      if (FOLD_DELIMITER_LINE_RE.test(candidate) || TABLE_SEP_RE.test(candidate)) continue
+      previewText = candidate.replace(/\s+/g, ' ')
+      break
+    }
+  }
+  if (!previewText) {
+    for (const el of hiddenEls) {
+      const text = (el.textContent || '').replace(/\s+/g, ' ').trim()
+      if (text) {
+        previewText = text
+        break
+      }
+    }
+  }
+  if (previewText.length > FOLD_PREVIEW_MAX_CHARS) {
+    previewText = `${previewText.slice(0, FOLD_PREVIEW_MAX_CHARS - 1).trimEnd()}…`
+  }
+
+  return { lineCount, previewText }
+}
+
+function computeTableColSpan(tableEl, fallbackCount = 1) {
+  let maxCols = Math.max(1, fallbackCount || 1)
+  for (const tr of tableEl.querySelectorAll('tr')) {
+    let span = 0
+    for (const cell of tr.children) {
+      if (cell.tagName === 'TD' || cell.tagName === 'TH') {
+        span += Math.max(1, Number(cell.colSpan) || 1)
+      }
+    }
+    if (span > maxCols) maxCols = span
+  }
+  return maxCols
+}
+
+function createBlockFoldButton(groupId, lineCount, previewText, onExpand) {
+  const unit = lineCount === 1 ? 'line' : 'lines'
+  const label = `↕ ${lineCount} unchanged ${unit}`
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.className = 'md-preview-fold'
+  btn.dataset.mdFoldTarget = groupId
+  btn.title = `Expand ${lineCount} unchanged ${unit}`
+  btn.setAttribute('aria-label', `Expand ${lineCount} unchanged ${unit}`)
+
+  if (previewText) {
+    const ctx = document.createElement('span')
+    ctx.className = 'md-preview-fold-ctx'
+    ctx.textContent = previewText
+    btn.append(ctx)
+  }
+
+  const leftRule = document.createElement('span')
+  leftRule.className = 'md-preview-fold-rule'
+  leftRule.setAttribute('aria-hidden', 'true')
+
+  const pill = document.createElement('span')
+  pill.className = 'md-preview-fold-pill'
+  pill.textContent = label
+
+  const rightRule = document.createElement('span')
+  rightRule.className = 'md-preview-fold-rule'
+  rightRule.setAttribute('aria-hidden', 'true')
+
+  btn.append(leftRule, pill, rightRule)
+  btn.addEventListener('click', () => onExpand(groupId))
+  return btn
+}
+
+function createTableFoldRow(groupId, rowCount, colSpan, onExpand) {
+  const unit = rowCount === 1 ? 'row' : 'rows'
+  const label = `↕ ${rowCount} unchanged ${unit}`
+  const tr = document.createElement('tr')
+  tr.className = 'md-preview-fold-row'
+  tr.dataset.mdFoldTarget = groupId
+
+  const td = document.createElement('td')
+  td.colSpan = colSpan
+
+  const btn = document.createElement('button')
+  btn.type = 'button'
+  btn.className = 'md-preview-fold-row-btn'
+  btn.title = `Expand ${rowCount} unchanged ${unit}`
+  btn.setAttribute('aria-label', `Expand ${rowCount} unchanged ${unit}`)
+
+  const leftRule = document.createElement('span')
+  leftRule.className = 'md-preview-fold-rule'
+  leftRule.setAttribute('aria-hidden', 'true')
+
+  const pill = document.createElement('span')
+  pill.className = 'md-preview-fold-pill'
+  pill.textContent = label
+
+  const rightRule = document.createElement('span')
+  rightRule.className = 'md-preview-fold-rule'
+  rightRule.setAttribute('aria-hidden', 'true')
+
+  btn.append(leftRule, pill, rightRule)
+  td.append(btn)
+  tr.append(td)
+
+  tr.addEventListener('click', () => onExpand(groupId))
+  return tr
+}
+
+function foldUnchangedPreviewRegions(body, mappings, topBlockRanges, sourceLines, api) {
+  const blocks = [...body.children]
+  if (!blocks.length) return
+
+  const changedBlocks = blocks.map((el) => hasDiffMarker(el))
+  if (!changedBlocks.some(Boolean)) return
+
+  const foldGroups = new Map()
+  const expandFoldGroup = (groupId) => {
+    const group = foldGroups.get(groupId)
+    if (!group) return false
+    foldGroups.delete(groupId)
+    for (const el of group.elements) {
+      el.hidden = false
+      delete el.dataset.mdFoldGroup
+    }
+    group.separator.remove()
+    return true
+  }
+
+  const keepBlock = new Array(blocks.length).fill(false)
+  for (let i = 0; i < blocks.length; i++) {
+    if (!changedBlocks[i]) continue
+    const lo = Math.max(0, i - TOP_BLOCK_CONTEXT)
+    const hi = Math.min(blocks.length - 1, i + TOP_BLOCK_CONTEXT)
+    for (let j = lo; j <= hi; j++) keepBlock[j] = true
+  }
+
+  let idx = 0
+  while (idx < blocks.length) {
+    if (keepBlock[idx]) {
+      idx++
+      continue
+    }
+    const runStart = idx
+    while (idx < blocks.length && !keepBlock[idx]) idx++
+    const hiddenEls = blocks.slice(runStart, idx)
+    const { lineCount, previewText } = computeHiddenRunMetrics(hiddenEls, topBlockRanges, sourceLines)
+    const groupId = `md-fold-${++nextFoldGroupId}`
+    for (const el of hiddenEls) {
+      el.hidden = true
+      el.dataset.mdFoldGroup = groupId
+    }
+    const btn = createBlockFoldButton(groupId, lineCount, previewText, expandFoldGroup)
+    hiddenEls[0].before(btn)
+    foldGroups.set(groupId, { elements: hiddenEls, separator: btn })
+  }
+
+  for (const table of mappings.tables) {
+    const tbody = table.el.querySelector('tbody')
+    if (!tbody) continue
+    const trs = [...tbody.children].filter((el) => el.tagName === 'TR')
+    if (trs.length < TABLE_MIN_ROWS_FOR_FOLD) continue
+
+    const changedRows = trs.map((tr) => hasDiffMarker(tr))
+    if (!changedRows.some(Boolean)) continue
+
+    const keepRow = new Array(trs.length).fill(false)
+    for (let i = 0; i < trs.length; i++) {
+      if (!changedRows[i]) continue
+      const lo = Math.max(0, i - TABLE_ROW_CONTEXT)
+      const hi = Math.min(trs.length - 1, i + TABLE_ROW_CONTEXT)
+      for (let j = lo; j <= hi; j++) keepRow[j] = true
+    }
+
+    const colSpan = computeTableColSpan(table.el, table.colCount)
+    let r = 0
+    while (r < trs.length) {
+      if (keepRow[r]) {
+        r++
+        continue
+      }
+      const runStart = r
+      while (r < trs.length && !keepRow[r]) r++
+      const runLen = r - runStart
+      if (runLen < TABLE_MIN_FOLD_RUN) continue
+
+      const hiddenRows = trs.slice(runStart, r)
+      const groupId = `md-fold-${++nextFoldGroupId}`
+      for (const tr of hiddenRows) {
+        tr.hidden = true
+        tr.dataset.mdFoldGroup = groupId
+      }
+      const foldTr = createTableFoldRow(groupId, runLen, colSpan, expandFoldGroup)
+      hiddenRows[0].before(foldTr)
+      foldGroups.set(groupId, { elements: hiddenRows, separator: foldTr })
+    }
+  }
+
+  if (!foldGroups.size) return
+
+  ensurePreviewFoldStyles(body)
+
+  const collapsedHeadings = new Map()
+  for (const [key, heading] of api.headings.entries()) {
+    const collapsed = collapseHyphens(key)
+    if (!collapsedHeadings.has(collapsed)) collapsedHeadings.set(collapsed, heading)
+  }
+
+  const baseScrollToHash = api.scrollToHash
+  api.scrollToHash = (rawHash, scrollOpts) => {
+    const target = lookupHeading(api.headings, collapsedHeadings, rawHash)
+    if (target) {
+      let cur = target
+      while (cur && cur !== body) {
+        const groupId = cur.dataset?.mdFoldGroup
+        if (groupId) expandFoldGroup(groupId)
+        cur = cur.parentElement
+      }
+    }
+    return baseScrollToHash(rawHash, scrollOpts)
+  }
+}
+
 export function renderMarkdownDiffPreview(body, source, patch, currentPath = '', options = {}) {
   const api = render(body, source, currentPath, options)
   if (!patch || typeof patch !== 'string' || !patch.trim()) return api
 
   const { metadata, mdSource, lineOffset, normalized } = extractFrontmatter(source)
   const sourceLines = normalized.split('\n')
-  const { addedLines, deletionGroups } = extractPatchChanges(patch, sourceLines)
+  const { addedLines, deletionGroups, isNewFile } = extractPatchChanges(patch, sourceLines)
   if (!addedLines.size && !deletionGroups.length) return api
 
+  let frontEl = null
   if (metadata && lineOffset > 0) {
-    const frontEl = body.querySelector(':scope > details.frontmatter')
+    frontEl = body.querySelector(':scope > details.frontmatter')
     if (frontEl) {
       const cls = classifyBlockRange(1, lineOffset, sourceLines, addedLines, deletionGroups)
       if (cls) frontEl.classList.add(cls)
@@ -1108,6 +1519,11 @@ export function renderMarkdownDiffPreview(body, source, patch, currentPath = '',
   const mappings = collectBlockMappings(body, mdSource, lineOffset, sourceLines)
   annotateRenderedBlocks(mappings, sourceLines, addedLines, deletionGroups)
   insertDeletedTableRowsAndListItems(deletionGroups, mappings.tables, mappings.lists, addedLines)
+
+  if (!isNewFile) {
+    const topBlockRanges = buildTopBlockRanges(body, mappings, frontEl, lineOffset)
+    foldUnchangedPreviewRegions(body, mappings, topBlockRanges, sourceLines, api)
+  }
 
   return api
 }
