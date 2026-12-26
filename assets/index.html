@@ -2217,6 +2217,14 @@
         scroll-margin-top: 20px;
       }
 
+      .frontmatter summary {
+        font: 13px/2 var(--mono);
+        color: var(--sub);
+        cursor: pointer;
+      }
+      .patch .markdown .frontmatter + :is(h1, h2, h3) {
+        margin-top: 0.5em;
+      }
       .patch .markdown h1,
       .patch .markdown h2,
       .patch .markdown h3,
@@ -3213,8 +3221,17 @@
         .file-view .tree-reader .patch {
           margin-bottom: 0;
         }
-        .file-view .tree-reader .patch:has(+ .related) .reader-body {
-          max-height: calc(100dvh - 241px - env(safe-area-inset-bottom) - env(safe-area-inset-top));
+        .file-view .tree-reader .patch:has(.patch-tools select) {
+          --version-height: 33px;
+        }
+        .file-view .tree-reader .patch:has(+ .related) {
+          --related-height: 30px;
+        }
+        .file-view .tree-reader .patch .reader-body {
+          max-height: calc(
+            100dvh - 216px - var(--version-height, 0px) - var(--related-height, 0px) -
+              env(safe-area-inset-bottom) - env(safe-area-inset-top)
+          );
         }
         #panel.filtering #refresh,
         #panel.filtering #foldAll {
@@ -3387,7 +3404,7 @@
         home.setAttribute('aria-label', '返回审阅中心')
         if (back) {
           home.href = '/' + back
-          history.replaceState({ back }, '', location.href)
+          history.replaceState({ ...history.state, back }, '', location.href)
         }
       } else {
         home.removeAttribute('href')

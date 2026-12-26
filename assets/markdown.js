@@ -10,7 +10,19 @@ const slug = (text) =>
     .replace(/[^\p{L}\p{N}_\s-]/gu, '')
     .replace(/\s+/g, '-')
 export function render(body, source) {
-  body.innerHTML = parser.render(source)
+  const front = source.match(/^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/)
+  const metadata = front && /^[\w.-]+:(?:\s|$)/m.test(front[1])
+  body.innerHTML = parser.render(metadata ? source.slice(front[0].length) : source)
+  if (metadata) {
+    const details = document.createElement('details')
+    details.className = 'frontmatter'
+    const summary = document.createElement('summary')
+    summary.textContent = '文档属性'
+    const pre = document.createElement('pre')
+    pre.textContent = front[1]
+    details.append(summary, pre)
+    body.prepend(details)
+  }
   const headings = new Map()
   for (const heading of body.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
     const name = slug(heading.textContent)
