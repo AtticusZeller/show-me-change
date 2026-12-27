@@ -54,7 +54,6 @@
         font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
-        padding-bottom: max(40px, env(safe-area-inset-bottom));
       }
       body.is-hub { background: var(--shell-bg); padding-bottom: 0; }
       a, button { -webkit-tap-highlight-color: transparent; }
@@ -148,7 +147,7 @@
         min-height: 100dvh;
         display: flex;
         flex-direction: column;
-        padding-bottom: max(40px, env(safe-area-inset-bottom));
+        padding-bottom: env(safe-area-inset-bottom);
       }
 
       /* ===== Left Hub Reviews Sidebar ===== */
@@ -262,8 +261,8 @@
         font-weight: 400;
         max-width: 100%;
       }
-      .hub-filter-chip code { font: 11px/1.2 var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .hub-filter-chip button { border: none; background: transparent; color: var(--accent); width: 16px; height: 16px; border-radius: 4px; display: grid; place-items: center; padding: 0; line-height: 1; }
+      .hub-filter-chip code { font: 11px/1.2 var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .hub-filter-chip button { flex-shrink: 0; border: none; background: transparent; color: var(--accent); width: 16px; height: 16px; border-radius: 4px; display: grid; place-items: center; padding: 0; line-height: 1; }
       .hub-filter-chip button:hover { background: rgba(94, 106, 210, 0.16); }
 
       .hub-list { padding: 2px 8px 24px; flex: 1; }
@@ -337,7 +336,7 @@
         -webkit-backdrop-filter: blur(8px);
         border-bottom: 1px solid var(--hairline);
       }
-      .chrome-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
+      .chrome-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; overflow: hidden; }
       .icon-btn.chrome-menu-btn { display: none; }
       .chrome-status-ico { width: 16px; height: 16px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; }
       .chrome-status-ico svg { width: 15px; height: 15px; }
@@ -404,7 +403,7 @@
         z-index: 68;
         font-family: var(--sans);
       }
-      .pr-pill-menu { position: absolute; top: calc(100% + 6px); right: 0; width: 262px; }
+      .pr-pill-menu { position: absolute; top: calc(100% + 6px); right: 0; width: 262px; max-height: calc(100dvh - 60px); overflow-y: auto; }
       .ctx-menu { position: fixed; min-width: 192px; max-width: min(260px, calc(100vw - 16px)); }
       .menu-item {
         display: flex;
@@ -639,6 +638,9 @@
       .counts .add { color: var(--add); }
       .counts .del { color: var(--del); }
       .sync-banner {
+        position: sticky;
+        top: 92px;
+        z-index: 25;
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -650,6 +652,7 @@
         background: var(--accent-soft);
         color: var(--accent);
         font-size: 12.5px;
+        box-shadow: 0 2px 8px rgba(16, 24, 40, 0.08);
       }
       .sync-banner button { border: none; background: var(--accent); color: #fff; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 500; flex-shrink: 0; }
       .seg { display: inline-flex; background: var(--subtle); padding: 2px; border-radius: 7px; gap: 2px; flex-shrink: 0; }
@@ -1022,7 +1025,7 @@
       .chc-foot { margin-top: 8px; font-size: 11.5px; color: var(--faint); }
 
       /* ===== Diff Layout, Linear File Tree & File Cards ===== */
-      .files-layout { display: grid; grid-template-columns: 256px minmax(0, 1fr); gap: 16px; align-items: start; padding: 14px 16px 32px; }
+      .files-layout { display: grid; grid-template-columns: 256px minmax(0, 1fr); gap: 16px; align-items: start; padding: 14px 16px 14px; }
       .files-layout.is-tree-collapsed { grid-template-columns: minmax(0, 1fr); }
       .files-layout.is-tree-collapsed .sidebar { display: none; }
       .sidebar { position: sticky; top: 94px; max-height: calc(100dvh - 108px); overflow: auto; padding-right: 4px; }
@@ -1104,7 +1107,7 @@
       .tree-file.is-read .chk { color: var(--add); }
       .tree-empty { padding: 16px 8px; text-align: center; color: var(--faint); font-size: 12px; }
 
-      .file-stream { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+      .file-stream { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding-bottom: 48px; }
       .file-card { position: relative; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; overflow: clip; min-width: 0; scroll-margin-top: 90px; transition: border-color 0.15s, background 0.15s; }
       .file-card.is-active { border-color: #cfd5e2; }
       .file-card.is-active::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 2.5px; background: var(--accent); opacity: 0.78; z-index: 16; pointer-events: none; }
@@ -1232,6 +1235,7 @@
       }
       .file-card.is-collapsed .card-float-dock,
       .file-card.is-collapsed .card-float-tools { display: none; }
+      .file-card.is-error .card-float-dock { display: none !important; }
       @media (hover: none) {
         .file-card:not(.is-collapsed) .card-float-tools { opacity: 0.94; pointer-events: auto; transform: none; }
       }
@@ -1312,6 +1316,7 @@
       .float-back-diff:hover { background: var(--surface); border-color: #cfd4df; }
       .float-back-diff svg { width: 13px; height: 13px; }
       .file-card.is-full-mode .float-back-diff { display: inline-flex; }
+      .file-card.is-full-mode .float-mode-pill button[data-set-mode='diff'] { display: none; }
       .float-comment-btn {
         width: 32px;
         height: 32px;
@@ -1337,7 +1342,7 @@
 
       /* Stale / Commit Comments Banner */
       .stale-banner { margin: 10px 14px 6px; border: 1px solid var(--warn-border); border-radius: 9px; background: var(--warn-bg); overflow: visible; }
-      .stale-banner > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px; cursor: pointer; font-size: 12.5px; font-weight: 400; color: var(--warn); user-select: none; }
+      .stale-banner > summary { list-style: none; display: flex; align-items: center; gap: 8px; padding: 8px 44px 8px 12px; cursor: pointer; font-size: 12.5px; font-weight: 400; color: var(--warn); user-select: none; }
       .stale-banner > summary::-webkit-details-marker { display: none; }
       .stale-banner > summary::before { content: ''; width: 5px; height: 5px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform 0.12s; }
       .stale-banner[open] > summary::before { transform: rotate(45deg); }
@@ -1459,9 +1464,10 @@
         gap: 10px;
         padding: 0 14px 0 8px;
       }
-      .diff-inner > .hunk-sep:first-child .hunk-track { padding-right: 236px; }
+      .diff-inner > .hunk-sep:first-child .hunk-track { padding-right: 56px; }
+      .file-card:has(.float-mode-pill) .diff-inner > .hunk-sep:first-child .hunk-track { padding-right: 236px; }
       .diff-inner > .hunk-sep:first-child .hunk-rule:first-of-type { flex: 0 0 12px; min-width: 12px; }
-      .hunk-ctx-hint { font: 11.5px/1.3 var(--mono); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 38%; flex-shrink: 1; }
+      .hunk-ctx-hint { font: 11.5px/1.3 var(--mono); font-variant-ligatures: none; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 38%; flex-shrink: 1; }
       .hunk-rule { flex: 1; height: 1px; background: var(--hairline); min-width: 16px; }
       .hunk-expand-pill {
         display: inline-flex;
@@ -1519,8 +1525,8 @@
       .md-body a[href] { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
       .md-body a[href]:hover { opacity: 0.82; }
       .md-body a:not([href]) { color: var(--sub); border-bottom: 1px dashed var(--border); cursor: default; }
-      .md-body code { font: 0.87em var(--mono); background: #f1f3f7; border: 1px solid #e6e8ee; padding: 0 4px; border-radius: 4px; overflow-wrap: anywhere; }
-      .md-body pre { background: #f6f8fa; padding: 12px 14px; border-radius: 8px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; }
+      .md-body code { font: 0.87em var(--mono); font-variant-ligatures: none; background: #f1f3f7; border: 1px solid #e6e8ee; padding: 0 4px; border-radius: 4px; overflow-wrap: anywhere; }
+      .md-body pre { background: #f6f8fa; padding: 12px 14px; border-radius: 8px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; font-variant-ligatures: none; }
       .md-body pre code { background: none; border: none; padding: 0; overflow-wrap: normal; }
       .md-body blockquote { margin: 0.8em 0; padding: 2px 14px; border-left: 3px solid var(--border); color: var(--sub); }
       .md-body .table-wrap { overflow-x: auto; max-width: 100%; margin: 1em 0; border-radius: 8px; border: 1px solid var(--border); -webkit-overflow-scrolling: touch; }
@@ -1564,7 +1570,7 @@
       .md-body tr.md-diff-del td:first-child,
       .md-body thead tr.md-diff-del th:first-child,
       .md-body tr.md-diff-del th:first-child { box-shadow: inset 3px 0 0 #ef4444; }
-      .md-body .table-wrap.md-diff-table-mod { border-left: 3px solid #eab308; padding-left: 8px; }
+      .md-body .table-wrap.md-diff-table-mod { border-left: 3px solid #eab308; }
 
       /* ===== Linear Inline Comment Thread Cards & Draft Composer ===== */
       .c-avatar {
@@ -1747,6 +1753,9 @@
         body.is-hub.hub-collapsed .app-shell { display: block; }
         body.is-hub .icon-btn.chrome-menu-btn { display: inline-flex; }
         #focusToggleBtn { display: none !important; }
+        .menu-submenu { display: block; position: static; box-shadow: none; border: none; padding: 2px 0 2px 20px; min-width: 0; }
+        .menu-submenu::after { display: none; }
+        .menu-sub-wrap > .menu-item .m-arrow { display: none; }
         body.is-hub:not(.hub-list-only) .hub-sidebar {
           display: none;
           position: fixed;
@@ -1772,10 +1781,7 @@
         .pr-pill-link { padding: 0 7px; height: 26px; font-size: 11.5px; }
         .pr-pill-repo { display: none; }
         .pr-pill-tip { display: none; }
-        .pr-pill-menu { position: fixed; left: 12px; right: 12px; top: 48px; width: auto; }
-        .menu-submenu { display: block; position: static; box-shadow: none; border: none; padding: 2px 0 2px 20px; min-width: 0; }
-        .menu-submenu::after { display: none; }
-        .menu-sub-wrap > .menu-item .m-arrow { display: none; }
+        .pr-pill-menu { position: fixed; left: 12px; right: 12px; top: 48px; width: auto; max-height: calc(100dvh - 60px); overflow-y: auto; }
         .icon-btn { width: 26px; height: 26px; }
         .pr-split button { height: 26px; font-size: 11.5px; }
         .pr-split .pr-merge-main { padding: 0 8px; }
@@ -1789,15 +1795,14 @@
         .scope-pop { position: fixed; left: 12px; right: 12px; top: 90px; width: auto; max-width: none; }
         .files-layout { display: block; padding: 0 12px 24px; }
         .sidebar { display: none; }
-        .file-stream { gap: 8px; margin: 0 -12px; }
+        .file-stream { gap: 8px; margin: 0 -12px; padding-bottom: 0; }
         .file-card { border-left: none; border-right: none; border-radius: 0; box-shadow: none; scroll-margin-top: 90px; }
         .file-card:not(.is-collapsed) > .file-head { position: static; top: auto; z-index: auto; }
-        .file-head .fp-dir { display: none; }
         .file-head { padding: 6px 10px 6px 8px; gap: 6px; }
         .file-head-actions { gap: 4px; }
         .card-float-dock { padding: 8px 8px 8px 0; }
         .card-float-tools { top: 94px; }
-        .diff-inner > .hunk-sep:first-child .hunk-track { padding-right: 48px; }
+        .file-card .diff-inner > .hunk-sep:first-child .hunk-track { padding-right: 48px; }
         .float-mode-pill { display: none; }
         .float-comment-btn { width: 28px; height: 28px; }
         .stale-pill { font-size: 11px; padding: 1px 7px; }
@@ -1830,8 +1835,34 @@
         .narrow { padding: 10px 12px 36px; }
       }
 
+      @media (max-height: 500px) {
+        .pr-pop { padding: 10px 12px; }
+        .pr-pop-title { margin-bottom: 5px; }
+        .pr-method-list { gap: 2px; margin-bottom: 6px; }
+        .pr-method-opt { padding: 4px 8px; }
+        .pr-check-row { padding: 4px 2px; }
+        .pr-pop-foot { margin-top: 6px; }
+        .pr-pop-divider { margin: 5px 0; }
+        .pr-close-link { padding: 4px 8px; }
+      }
+
+      @media (min-width: 520px) and (max-height: 500px) {
+        .pr-pill-menu { left: auto; right: 12px; width: min(320px, calc(100vw - 24px)); }
+        .pr-pop { left: auto; right: 12px; width: min(380px, calc(100vw - 24px)); }
+      }
+
       @media (max-width: 780px) {
+        .chrome-bar { padding: 0 8px; gap: 4px; }
+        .chrome-right { gap: 3px; }
         .chrome-title { display: none; }
+        .chrome-bar:has(#prPillWrap:not([hidden])) .chrome-status-ico { display: none; }
+        .pr-pill-link { padding: 0 6px; gap: 3px; }
+        .pr-split .pr-merge-main { padding: 0 7px; }
+        .pr-split .pr-merge-caret { min-width: 28px; justify-content: center; }
+        .file-head .fp-dir { display: none; }
+        .hunk-step-btn { min-height: 24px; }
+        .card-float-dock { display: none !important; }
+        .file-card .diff-inner > .hunk-sep:first-child .hunk-track { padding-right: 14px; }
       }
     </style>
   </head>
@@ -3233,6 +3264,13 @@
       }
 
       function renderMobileDrawer(paths) {
+        const drawer = $('#mDrawer')
+        const wasCommitsOpen = Boolean(drawer.querySelector('details.m-commits')?.open)
+        const prevScrollTop = drawer.scrollTop
+        const prevCommitsScroll = drawer.querySelector('.m-commits-list')?.scrollTop || 0
+        const activeFilter = document.activeElement?.id === 'mFileFilterInput' ? document.activeElement : null
+        const prevSelStart = activeFilter ? activeFilter.selectionStart : null
+        const prevSelEnd = activeFilter ? activeFilter.selectionEnd : null
         const files = paths || activeFiles()
         const readCount = files.filter(isFileRead).length
         const readText = !selectedCommit && files.length ? `<span class="read-stat">${readCount}/${files.length} reviewed</span>` : ''
@@ -3240,12 +3278,12 @@
         if (data.commits.length >= 1 || selectedCommit) {
           const activeC = selectedCommit ? bySha.get(selectedCommit) : null
           const lbl = activeC ? `Commit: ${short(activeC.sha)} · ${activeC.subject}` : `Commits (${data.commits.length})`
-          commitPicker = `<details class="m-commits">
+          commitPicker = `<details class="m-commits"${wasCommitsOpen ? ' open' : ''}>
             <summary><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(lbl)}</span><span style="color:var(--faint);flex-shrink:0;margin-left:6px">Switch ▾</span></summary>
             <div class="m-commits-list">${renderCommitOptsHtml()}</div>
           </details>`
         }
-        $('#mDrawer').innerHTML = `
+        drawer.innerHTML = `
           <div class="m-drawer-head">
             <div class="m-drawer-title">${esc(data.title)}</div>
             <div class="m-drawer-meta">
@@ -3260,6 +3298,20 @@
             </div>
           </div>
           <div id="mDrawerTree">${renderTreeNodesHtml(files, fileFilterQuery)}</div>`
+        drawer.scrollTop = prevScrollTop
+        if (wasCommitsOpen && prevCommitsScroll) {
+          const commitsList = drawer.querySelector('.m-commits-list')
+          if (commitsList) commitsList.scrollTop = prevCommitsScroll
+        }
+        if (activeFilter) {
+          const nextInput = $('#mFileFilterInput')
+          if (nextInput) {
+            nextInput.focus({ preventScroll: true })
+            if (prevSelStart !== null && prevSelEnd !== null) {
+              try { nextInput.setSelectionRange(prevSelStart, prevSelEnd) } catch {}
+            }
+          }
+        }
       }
 
       // ===== Lightweight Syntax Highlighting & Diff / Expandable Hunks =====
@@ -6076,6 +6128,11 @@
         }
         if (t.closest('#mPick')) {
           const d = $('#mDrawer')
+          if (d.hidden) {
+            const top = Math.max(86, Math.round($('.m-bar')?.getBoundingClientRect().bottom || 86))
+            d.style.top = `${top}px`
+            d.style.maxHeight = `calc(100dvh - ${top + 14}px)`
+          }
           d.hidden = !d.hidden
           $('#mPick').setAttribute('aria-expanded', String(!d.hidden))
           return
