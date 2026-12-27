@@ -4,17 +4,22 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
 
+DEFAULT_LIVE_URL="http://127.0.0.1:42739"
 MODE="full"
+WITH_LIVE=0
+LIVE_URL="$DEFAULT_LIVE_URL"
 OUT_DIR=""
 
 usage() {
   cat <<'USAGE'
-Usage: run-verify.sh [--doctor] [--out <dir>]
+Usage: run-verify.sh [--doctor] [--live [URL]] [--live-only [URL]] [--out <dir>]
 
 Options:
-  --doctor      Run read-only preflight checks (toolchain, staged files, Chromium, port 42739 status).
-  --out <dir>   Directory for summary.json, step logs, and captured screenshots (default: /tmp/smc-verify-XXXXXX).
-  -h, --help    Show this help message.
+  --doctor           Run read-only preflight checks (toolchain, staged files, Chromium, port 42739 status).
+  --live [URL]       Run all isolated suites plus strictly GET-only live inspection (default URL: http://127.0.0.1:42739).
+  --live-only [URL]  Run only strictly GET-only live inspection (default URL: http://127.0.0.1:42739).
+  --out <dir>        Directory for summary.json, step logs, and evidence/ screenshots (default: /tmp/smc-verify-XXXXXX).
+  -h, --help         Show this help message.
 USAGE
 }
 
@@ -23,6 +28,27 @@ while [[ $# -gt 0 ]]; do
     --doctor)
       MODE="doctor"
       shift
+      ;;
+    --live)
+      WITH_LIVE=1
+      if [[ $# -ge 2 && "$2" != -* ]]; then
+        LIVE_URL="$2"
+        shift 2
+      else
+        LIVE_URL="$DEFAULT_LIVE_URL"
+        shift
+      fi
+      ;;
+    --live-only)
+      MODE="live-only"
+      WITH_LIVE=1
+      if [[ $# -ge 2 && "$2" != -* ]]; then
+        LIVE_URL="$2"
+        shift 2
+      else
+        LIVE_URL="$DEFAULT_LIVE_URL"
+        shift
+      fi
       ;;
     --out)
       [[ $# -ge 2 ]] || { echo "Missing value for --out" >&2; exit 2; }
@@ -82,7 +108,7 @@ from pathlib import Path
 step_tmp = Path(sys.argv[1]).resolve()
 log_file = Path(sys.argv[2])
 dest_arg = sys.argv[3]
-dest_dir = Path(dest_arg) if dest_arg else None
+dest_dir = Path(dest_arg).resolve() if dest_arg else None
 
 found = []
 seen = set()
@@ -93,6 +119,8 @@ def register(candidate: Path):
     except OSError:
         return
     if resolved in seen or not resolved.is_dir():
+        return
+    if dest_dir is not None and (resolved == dest_dir or dest_dir in resolved.parents or resolved in dest_dir.parents):
         return
     if not resolved.name.startswith("show-me-change-"):
         return
@@ -146,8 +174,10 @@ required = [
     "scripts/test-review.sh",
     "scripts/verify-hub.py",
     "scripts/verify-ui.py",
+    "scripts/verify-e2e.py",
+    "scripts/verify-perf.py",
+    "scripts/verify-live.py",
     "assets/index.html",
-    "assets/hub.html",
     "assets/markdown.js",
     "assets/review-tools.js",
     "assets/markdown-it.js",
@@ -218,7 +248,7 @@ else
   mkdir -p "$OUT_DIR"
 fi
 OUT_DIR="$(cd "$OUT_DIR" && pwd)"
-mkdir -p "$OUT_DIR/logs" "$OUT_DIR/evidence/hub" "$OUT_DIR/evidence/ui"
+mkdir -p "$OUT_DIR/logs" "$OUT_DIR/evidence"
 
 BEFORE_PIDS="$(snapshot_repo_pids)"
 check_doctor_basics | tee "$OUT_DIR/logs/doctor.log"
@@ -237,6 +267,7 @@ run_step() {
   t0="$(python3 -c 'import time; print(f"{time.monotonic():.3f}")')"
   echo "[verify] running ${name}..."
   if [[ -n "$ev_sub" ]]; then
+    mkdir -p "$OUT_DIR/evidence/$ev_sub"
     step_tmp="$(mktemp -d /tmp/smc-step-XXXXXX)"
     ACTIVE_STEP_TMP="$step_tmp"
     (
@@ -260,13 +291,29 @@ run_step() {
     ACTIVE_STEP_TMP=""
   fi
 
-  local dur
+  local dur status
   dur="$(python3 -c "print(round(float('$t1') - float('$t0'), 2))")"
-  python3 - "$STEPS_FILE" "$name" "$rc" "$dur" "logs/${name}.log" <<'PY'
+  if [[ $rc -eq 0 ]]; then
+    status="passed"
+  else
+    status="failed"
+  fi
+  python3 - "$STEPS_FILE" "$name" "$status" "$rc" "$dur" "logs/${name}.log" <<'PY'
 import json, sys
-path, name, rc, dur, log_rel = sys.argv[1:]
+path, name, status, rc, dur, log_rel = sys.argv[1:]
 with open(path, "a", encoding="utf-8") as fh:
-    fh.write(json.dumps({"name": name, "returncode": int(rc), "duration_s": float(dur), "log": log_rel}) + "\n")
+    fh.write(
+        json.dumps(
+            {
+                "name": name,
+                "status": status,
+                "returncode": int(rc),
+                "duration_s": float(dur),
+                "log": log_rel,
+            }
+        )
+        + "\n"
+    )
 PY
   if [[ $rc -ne 0 ]]; then
     echo "[verify] FAIL ${name} (rc=${rc}, ${dur}s) -> ${log_file}" >&2
@@ -276,10 +323,29 @@ PY
   fi
 }
 
-run_step "unittest" "" python3 -m unittest discover -s "$REPO_ROOT/scripts" -p "test_*.py" -v
-run_step "test-review" "" bash "$REPO_ROOT/scripts/test-review.sh"
-run_step "verify-hub" "hub" uv run --no-project --offline --with playwright==1.66.1 python "$REPO_ROOT/scripts/verify-hub.py"
-run_step "verify-ui" "ui" uv run --no-project --offline --with playwright==1.66.1 python "$REPO_ROOT/scripts/verify-ui.py"
+SUMMARY_MODE="$MODE"
+if [[ "$MODE" == "full" ]]; then
+  run_step "unittest" "" python3 -m unittest discover -s "$REPO_ROOT/scripts" -p "test_*.py" -v
+  run_step "test-review" "" bash "$REPO_ROOT/scripts/test-review.sh"
+  run_step "verify-hub" "hub" uv run --no-project --offline --with playwright==1.66.1 python "$REPO_ROOT/scripts/verify-hub.py"
+  run_step "verify-ui" "ui" uv run --no-project --offline --with playwright==1.66.1 python "$REPO_ROOT/scripts/verify-ui.py"
+  run_step "verify-e2e" "e2e" \
+    uv run --no-project --offline --with playwright==1.66.1 \
+    python "$REPO_ROOT/scripts/verify-e2e.py" --out "$OUT_DIR/evidence/e2e"
+  run_step "verify-perf" "perf" \
+    uv run --no-project --offline --with playwright==1.66.1 \
+    python "$REPO_ROOT/scripts/verify-perf.py" --out "$OUT_DIR/evidence/perf"
+  if [[ $WITH_LIVE -eq 1 ]]; then
+    SUMMARY_MODE="full+live"
+    run_step "verify-live" "live" \
+      uv run --no-project --offline --with playwright==1.66.1 \
+      python "$REPO_ROOT/scripts/verify-live.py" --url "$LIVE_URL" --out "$OUT_DIR/evidence/live"
+  fi
+elif [[ "$MODE" == "live-only" ]]; then
+  run_step "verify-live" "live" \
+    uv run --no-project --offline --with playwright==1.66.1 \
+    python "$REPO_ROOT/scripts/verify-live.py" --url "$LIVE_URL" --out "$OUT_DIR/evidence/live"
+fi
 
 AFTER_PIDS="$(snapshot_repo_pids)"
 LEAKED_PIDS="$(python3 - "$BEFORE_PIDS" "$AFTER_PIDS" <<'PY'
@@ -295,35 +361,83 @@ if [[ -n "$LEAKED_PIDS" ]]; then
   OVERALL_RC=1
 fi
 
-python3 - "$OUT_DIR" "$REPO_ROOT" "$BRANCH" "$HEAD_SHA" "$DIRTY" "$STEPS_FILE" "$LEAKED_PIDS" "$OVERALL_RC" <<'PY'
+LIVE_URL_OUT=""
+if [[ $WITH_LIVE -eq 1 ]]; then
+  LIVE_URL_OUT="$LIVE_URL"
+fi
+
+python3 - "$OUT_DIR" "$REPO_ROOT" "$SUMMARY_MODE" "$LIVE_URL_OUT" "$BRANCH" "$HEAD_SHA" "$DIRTY" "$STEPS_FILE" "$LEAKED_PIDS" "$OVERALL_RC" <<'PY'
 import json, sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 out_dir = Path(sys.argv[1])
-repo_root, branch, head_sha, dirty_s, steps_file, leaked_s, overall_rc = sys.argv[2:]
-steps = [json.loads(line) for line in Path(steps_file).read_text(encoding="utf-8").splitlines() if line.strip()]
+repo_root, mode, live_url, branch, head_sha, dirty_s, steps_file, leaked_s, overall_rc = sys.argv[2:]
+suites = [json.loads(line) for line in Path(steps_file).read_text(encoding="utf-8").splitlines() if line.strip()]
+
+evidence_root = out_dir / "evidence"
 evidence_files = sorted(
     str(p.relative_to(out_dir))
-    for p in (out_dir / "evidence").rglob("*")
+    for p in evidence_root.rglob("*")
     if p.is_file()
 )
+screenshot_files = [f for f in evidence_files if f.lower().endswith(".png")]
+
+def load_report(filename: str):
+    candidates = sorted(evidence_root.rglob(filename))
+    if not candidates:
+        top = out_dir / filename
+        if top.is_file():
+            candidates = [top]
+    if not candidates:
+        return None
+    try:
+        return json.loads(candidates[0].read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"error": f"failed to parse {candidates[0].relative_to(out_dir)}"}
+
+perf_report = load_report("perf-report.json")
+e2e_report = load_report("e2e-report.json")
+live_report = load_report("live-report.json")
 leaked = leaked_s.split() if leaked_s.strip() else []
+max_warm_state_ms = (
+    live_report.get("max_warm_state_ms")
+    if isinstance(live_report, dict)
+    else None
+)
+write_attempts = (
+    live_report.get("write_attempts", [])
+    if isinstance(live_report, dict)
+    else []
+)
+
 summary = {
     "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-    "mode": "full",
+    "mode": mode,
+    "live_url": live_url or None,
     "repo_root": repo_root,
     "branch": branch,
     "head_sha": head_sha,
     "dirty_entries": int(dirty_s),
-    "passed": int(overall_rc) == 0,
-    "steps": steps,
-    "evidence_files": evidence_files,
+    "passed": int(overall_rc) == 0 and len(leaked) == 0,
+    "suites": suites,
+    "max_warm_state_ms": max_warm_state_ms,
+    "write_attempts": write_attempts,
+    "perf_metrics": perf_report,
+    "e2e_report": e2e_report,
+    "live_report": live_report,
     "leaked_pids": leaked,
+    "screenshots": len(screenshot_files),
+    "screenshot_files": screenshot_files,
+    "evidence_files": evidence_files,
 }
 (out_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 print(f"[verify] summary: {out_dir / 'summary.json'}")
-print(f"[verify] head_sha={head_sha} screenshots={len(evidence_files)} leaked_pids={len(leaked)}")
+print(
+    f"[verify] mode={mode} head_sha={head_sha} suites={len(suites)} "
+    f"max_warm_state_ms={max_warm_state_ms} write_attempts={len(write_attempts)} "
+    f"screenshots={len(screenshot_files)} leaked_pids={len(leaked)}"
+)
 PY
 rm -f "$STEPS_FILE"
 

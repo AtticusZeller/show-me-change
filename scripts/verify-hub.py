@@ -4,6 +4,7 @@ import os
 import re
 import subprocess as sp
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -19,6 +20,25 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def wait_hub_ready(base_url: str, expected_repos: set[str], timeout: float = 10.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(f"{base_url}/api/pulls?scope=all", timeout=3) as resp:
+                data = json.loads(resp.read())
+            repos = {r["name"]: r for r in data.get("repositories", [])}
+            if (
+                not data.get("syncing")
+                and expected_repos <= set(repos)
+                and all(repos[name].get("prs") for name in expected_repos)
+            ):
+                return data
+        except (urllib.error.URLError, OSError, json.JSONDecodeError):
+            pass
+        time.sleep(0.05)
+    raise AssertionError("Hub did not finish initial sync in time")
+
+
 def main():
     out = Path(mkdtemp(prefix="show-me-change-hub-"))
     print(out, flush=True)
@@ -32,18 +52,51 @@ def main():
         )
         gh = root / "gh"
         gh.write_text("""#!/usr/bin/env python3
-import json,sys
+import json, sys
 from pathlib import Path
-args=sys.argv[1:]
-if args[:2]==['api','graphql']:
- name=next(v[5:] for v in args if v.startswith('name='))
- if (Path(__file__).parent/f'fail_{name}').exists():
-  sys.stderr.write('simulated sync failure\\n')
-  sys.exit(1)
- rows=json.loads((Path(__file__).parent/name/'prs.json').read_text())
- print(json.dumps({'data':{'repository':{'pullRequests':{'nodes':rows,'pageInfo':{'hasNextPage':False,'endCursor':None}}}}}))
-elif args[:2]==['pr','view']:print(Path('pr.json').read_text())
-else:sys.exit(1)
+
+args = sys.argv[1:]
+if args[:2] == ["api", "graphql"]:
+    name = next(v[5:] for v in args if v.startswith("name="))
+    if (Path(__file__).parent / f"fail_{name}").exists():
+        sys.stderr.write("simulated sync failure\\n")
+        sys.exit(1)
+    rows = json.loads((Path(__file__).parent / name / "prs.json").read_text())
+    print(
+        json.dumps(
+            {
+                "data": {
+                    "repository": {
+                        "isArchived": False,
+                        "pullRequests": {
+                            "nodes": rows,
+                            "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        },
+                    }
+                }
+            }
+        )
+    )
+elif args[:2] == ["pr", "view"]:
+    print(Path("pr.json").read_text())
+elif args[:2] == ["repo", "view"]:
+    print(json.dumps({"isArchived": False, "viewerPermission": "ADMIN"}))
+elif args[:2] in (["pr", "close"], ["pr", "reopen"], ["pr", "merge"]):
+    new_state = {"close": "CLOSED", "reopen": "OPEN", "merge": "MERGED"}[args[1]]
+    pr_num = int(args[2])
+    pr_file = Path("pr.json")
+    pr = json.loads(pr_file.read_text())
+    pr["state"] = new_state
+    pr_file.write_text(json.dumps(pr))
+    prs_file = Path("prs.json")
+    if prs_file.exists():
+        rows = json.loads(prs_file.read_text())
+        for row in rows:
+            if row.get("number") == pr_num:
+                row["state"] = new_state
+        prs_file.write_text(json.dumps(rows))
+else:
+    sys.exit(1)
 """)
         gh.chmod(0o755)
 
@@ -57,9 +110,19 @@ else:sys.exit(1)
 
         def hub_cli(*args):
             return json.loads(
-                cmd(root, sys.executable, APP / "scripts/hub.py", "--root", str(root), "--cache", str(root / "cache"), *args)
+                cmd(
+                    root,
+                    sys.executable,
+                    APP / "scripts/hub.py",
+                    "--root",
+                    str(root),
+                    "--cache",
+                    str(root / "cache"),
+                    *args,
+                )
             )
 
+        beta_base = beta_head = None
         for key in ("alpha", "beta"):
             repo = root / key
             repo.mkdir()
@@ -84,7 +147,10 @@ else:sys.exit(1)
             git("add", "-A")
             git("commit", "-qm", "更新说明")
             head = git("rev-parse", "HEAD")
+            if key == "beta":
+                beta_base, beta_head = base, head
             title = "alpha 示例改动" if key == "alpha" else "beta 关联 alpha 示例改动"
+            updated_at = "2026-01-01T01:00:00Z" if key == "alpha" else "2026-01-01T00:00:00Z"
             pr = {
                 "number": 12,
                 "state": "OPEN",
@@ -93,13 +159,21 @@ else:sys.exit(1)
                 "url": f"https://github.com/demo/{key}/pull/12",
                 "headRefOid": head,
                 "baseRefOid": base,
+                "baseRefName": "main",
+                "headRefName": "topic",
                 "author": {"login": "demo"},
-                "updatedAt": "2026-01-01T00:00:00Z",
+                "updatedAt": updated_at,
                 "additions": 1,
                 "deletions": 0,
                 "changedFiles": 1,
             }
-            merged = dict(pr, number=10, state="MERGED", title=key + " 历史合并", updatedAt="2025-12-01T00:00:00Z")
+            merged = dict(
+                pr,
+                number=10,
+                state="MERGED",
+                title=key + " 历史合并",
+                updatedAt="2025-12-01T00:00:00Z",
+            )
             (repo / "pr.json").write_text(json.dumps(pr))
             (repo / "prs.json").write_text(json.dumps([pr, merged]))
             if key == "alpha":
@@ -123,6 +197,7 @@ else:sys.exit(1)
                 )
                 cli(repo, "update", "items.json")
             else:
+                # Non-PR local review on disk must NOT appear in pure PR Hub
                 cli(repo, "init", "--base", "main", "--head", "topic", "--title", "同名本地记录")
 
         with sp.Popen(
@@ -142,10 +217,11 @@ else:sys.exit(1)
         ) as server:
             try:
                 url = server.stdout.readline().strip()
+                wait_hub_ready(url, {"demo/alpha", "demo/beta"})
                 b = pw.chromium.launch()
                 errors = []
 
-                def open_page(width, height=844):
+                def open_mobile_hub(width, height=844):
                     page = b.new_page(
                         viewport={"width": width, "height": height},
                         is_mobile=width < 780,
@@ -155,38 +231,95 @@ else:sys.exit(1)
                     page.on("pageerror", lambda e: errors.append(str(e)))
                     page.on("response", lambda r: errors.append([r.status, r.url]) if r.status >= 400 else None)
                     page.goto(url)
-                    expect(page.locator("#list .row")).to_have_count(3)  # 2 open PRs + 1 standalone local
+                    expect(page.locator("#hubSidebar")).to_be_visible()
+                    expect(page.locator("body")).to_have_class(re.compile(r"\bhub-list-only\b"))
+                    expect(page.locator("#hubList .hub-pr-item").first).to_be_visible()
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                     page.screenshot(path=out / f"{width}x{height}.png")
                     return page
 
-                # 1. Verify boot.syncing auto-stops spinning without manual click
+                # 1. Desktop '/' auto-loads left Reviews sidebar + first Open PR (demo/alpha#12), 0 Local cards
                 desktop = b.new_page(viewport={"width": 1440, "height": 900})
                 desktop.set_default_timeout(6000)
                 desktop.on("pageerror", lambda e: errors.append(str(e)))
                 desktop.on("response", lambda r: errors.append([r.status, r.url]) if r.status >= 400 else None)
                 resp_home = desktop.goto(url)
                 assert "no-store" in (resp_home.headers.get("cache-control") or ""), resp_home.headers
-                expect(desktop.locator("#list .row")).to_have_count(3)
-                expect(desktop.locator("#syncBtn")).not_to_have_class("spin")
+                expect(desktop.locator("#hubSidebar")).to_be_visible()
+                expect(desktop.locator('[data-hub-group="open"] .hub-pr-item')).to_have_count(2)
+                expect(desktop.locator('[data-hub-group="merged"] .hub-pr-item')).to_have_count(2)
+                expect(desktop.locator('[data-hub-group="closed"]')).to_have_class(re.compile(r"\bis-collapsed\b"))
+                expect(desktop.locator("#prTitle")).to_have_text("alpha 示例改动")
+                assert "/r/demo/alpha/pr/12/" in desktop.url, desktop.url
+                expect(
+                    desktop.locator('[data-hub-group="open"] .hub-pr-item[data-hub-repo="demo/alpha"][data-hub-pr="12"]')
+                ).to_have_class(re.compile(r"\bis-active\b"))
+                expect(desktop.locator("#hubSyncBtn")).not_to_have_class(re.compile(r"\bspin\b"))
+                expect(desktop.locator("#prActions button", has_text="Approve")).to_have_count(0)
+                expect(desktop.locator("#prGhBtn")).to_have_attribute("href", "https://github.com/demo/alpha/pull/12")
+                expect(desktop.locator('a[href*="/local/"]')).to_have_count(0)
+                expect(desktop.locator("#hubList")).not_to_contain_text("同名本地记录")
                 assert desktop.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                desktop.screenshot(path=out / "1440x900.png")
 
-                # Local review shows Chinese 本地 pill (not purple dot) and sorts ahead of old 2026-01-01 PRs
-                first_row = desktop.locator("#list .row").first
-                expect(first_row).to_contain_text("同名本地记录")
-                expect(first_row.locator(".local-pill")).to_have_text("本地")
-                expect(desktop.locator(".st.local")).to_have_count(0)
+                # PR pill dropdown menu opens & closes cleanly via Escape
+                desktop.locator("#prGhBtn").click()
+                expect(desktop.locator("#prPillMenu")).to_be_visible()
+                expect(desktop.locator("#prPillMenu")).to_contain_text("Open in GitHub")
+                expect(desktop.locator("#prPillMenu")).to_contain_text("Copy checkout command")
+                desktop.keyboard.press("Escape")
+                expect(desktop.locator("#prPillMenu")).to_have_count(0)
 
-                # 2. Verify ?prefetch=1 on uninitialized PR returns 204 and does NOT create sqlite on disk
+                # Focus toggle (⤢) collapses sidebar & expands workspace (>=95% width), then restores ~260px
+                before_sb = desktop.locator("#hubSidebar").bounding_box()
+                assert before_sb and 250 <= before_sb["width"] <= 270, before_sb
+                desktop.locator("#focusToggleBtn").click()
+                expect(desktop.locator("#hubSidebar")).to_be_hidden()
+                collapsed_ws = desktop.locator("#workspacePane").bounding_box()
+                assert collapsed_ws and collapsed_ws["width"] >= 1440 * 0.95, collapsed_ws
+                desktop.locator("#focusToggleBtn").click()
+                expect(desktop.locator("#hubSidebar")).to_be_visible()
+                restored_sb = desktop.locator("#hubSidebar").bounding_box()
+                assert restored_sb and 250 <= restored_sb["width"] <= 270, restored_sb
+
+                # 2. ?prefetch=1 on uninitialized beta#12 returns 204 and does NOT create sqlite on disk
                 beta_store = root / "beta/.git/show-me-change"
                 assert sorted(p.name for p in beta_store.iterdir()) == ["pr-12.sqlite3"]
                 pf = desktop.request.get(url + "/r/demo/beta/pr/12/api/state?prefetch=1")
                 assert pf.status == 204, pf.status
-                desktop.locator('#list .row[href="/r/demo/beta/pr/12/"]').hover()
+                desktop.locator('.hub-pr-item[data-hub-repo="demo/beta"][data-hub-pr="12"]').hover()
                 desktop.wait_for_timeout(320)
                 assert sorted(p.name for p in beta_store.iterdir()) == ["pr-12.sqlite3"]
 
-                # 3. Verify routing robustness: missing trailing slash -> 301, missing local slug -> 404
+                # 3. Clicking another PR switches workspace with ZERO full-page reload (pushState + popstate)
+                desktop.evaluate("() => { window.__hubShellToken = 'same-doc' }")
+                desktop.locator('.hub-pr-item[data-hub-repo="demo/beta"][data-hub-pr="12"]').click()
+                expect(desktop.locator("#prTitle")).to_have_text("beta 关联 alpha 示例改动")
+                assert "/r/demo/beta/pr/12/" in desktop.url, desktop.url
+                expect(
+                    desktop.locator('.hub-pr-item[data-hub-repo="demo/beta"][data-hub-pr="12"]')
+                ).to_have_class(re.compile(r"\bis-active\b"))
+                assert desktop.evaluate("() => window.__hubShellToken") == "same-doc"
+
+                desktop.go_back()
+                expect(desktop.locator("#prTitle")).to_have_text("alpha 示例改动")
+                assert "/r/demo/alpha/pr/12/" in desktop.url, desktop.url
+                assert desktop.evaluate("() => window.__hubShellToken") == "same-doc"
+
+                # Rapid 0ms consecutive PR switches settle cleanly without getting stuck on Loading...
+                beta_item = desktop.locator('.hub-pr-item[data-hub-repo="demo/beta"][data-hub-pr="12"]')
+                alpha_item = desktop.locator('.hub-pr-item[data-hub-repo="demo/alpha"][data-hub-pr="12"]')
+                beta_item.click()
+                alpha_item.click()
+                beta_item.click()
+                alpha_item.click()
+                expect(desktop.locator("#prTitle")).to_have_text("alpha 示例改动")
+                expect(desktop.locator(".overview-layout")).to_be_visible()
+                expect(desktop.locator("#root")).not_to_contain_text("Loading...")
+                assert "/r/demo/alpha/pr/12/" in desktop.url, desktop.url
+                assert desktop.evaluate("() => window.__hubShellToken") == "same-doc"
+
+                # 4. Routing robustness: missing trailing slash -> 301, ALL /local/ routes -> 404 (English)
                 opener = urllib.request.build_opener(NoRedirect)
                 try:
                     opener.open(url + "/r/demo/alpha/pr/12?view=outline")
@@ -194,91 +327,178 @@ else:sys.exit(1)
                 except urllib.error.HTTPError as exc:
                     assert exc.code == 301, exc.code
                     assert exc.headers.get("Location") == "/r/demo/alpha/pr/12/?view=outline", exc.headers
-                try:
-                    opener.open(url + "/r/demo/alpha/local/not-a-real-review/")
-                    raise AssertionError("expected 404 for nonexistent local review")
-                except urllib.error.HTTPError as exc:
-                    assert exc.code == 404, exc.code
+                for bad_url in (
+                    "/r/demo/alpha/local/not-a-real-review/",
+                    "/r/demo/beta/local/pr-12/",
+                    "/r/demo/beta/local/pr-12",
+                    "/r/demo/missing/pr/1/",
+                    "/r/demo/alpha/pr/99999/api/state",
+                ):
+                    try:
+                        opener.open(url + bad_url)
+                        raise AssertionError(f"expected 404 for {bad_url}")
+                    except urllib.error.HTTPError as exc:
+                        assert exc.code == 404, (bad_url, exc.code)
+                        err_body = exc.read().decode("utf-8")
+                        assert not re.search(r"[\u4e00-\u9fff]", err_body), (bad_url, err_body)
 
-                # 4. Verify SSR boot & ETag 304 on /api/pulls?scope=open
+                # 5. ETag 304 on /api/pulls?scope=open&slim=1 (no non-PR entries in local, counts present)
                 r1 = desktop.request.get(url + "/api/pulls?scope=open&slim=1")
                 assert r1.ok and r1.headers.get("etag")
                 j1 = r1.json()
                 assert all(p["state"] == "OPEN" for repo in j1["repositories"] for p in repo["prs"])
                 assert all("headRefOid" not in p for repo in j1["repositories"] for p in repo["prs"])
-                r2 = desktop.request.get(url + "/api/pulls?scope=open&slim=1", headers={"If-None-Match": r1.headers["etag"]})
+                assert all(
+                    "mergedCount" in repo and "closedCount" in repo and "historyCount" in repo
+                    for repo in j1["repositories"]
+                ), j1
+                assert all(
+                    info.get("pr") is not None
+                    for repo in j1["repositories"]
+                    for info in repo["local"].values()
+                ), j1
+                r2 = desktop.request.get(
+                    url + "/api/pulls?scope=open&slim=1",
+                    headers={"If-None-Match": r1.headers["etag"]},
+                )
                 assert r2.status == 304
 
-                # 5. Verify history lazy load
-                desktop.locator('.tabs button[data-tab="history"]').click()
-                expect(desktop.locator("#list .row")).to_have_count(2)
-                expect(desktop.locator("#list")).to_contain_text("alpha 历史合并")
-                desktop.locator('.tabs button[data-tab="open"]').click()
-                expect(desktop.locator("#list .row")).to_have_count(3)
+                # 6. Open / Merged / Closed groups + exact repo capsule filter + search/Esc
+                expect(desktop.locator('[data-hub-group="merged"]')).to_contain_text("alpha 历史合并")
+                desktop.locator('[data-hub-toggle-group="closed"]').click()
+                expect(desktop.locator('[data-hub-group="closed"]')).not_to_have_class(re.compile(r"\bis-collapsed\b"))
+                desktop.locator('[data-hub-toggle-group="closed"]').click()
+                expect(desktop.locator('[data-hub-group="closed"]')).to_have_class(re.compile(r"\bis-collapsed\b"))
 
-                # 6. Verify exact repo capsule filter (must NOT match beta PR whose title mentions 'alpha')
-                desktop.locator('#list .row[href="/r/demo/alpha/pr/12/"] .repo-tag').click()
-                expect(desktop.locator("#filterBar")).to_be_visible()
-                expect(desktop.locator("#filterBar")).to_contain_text("demo/alpha")
-                expect(desktop.locator("#list .row")).to_have_count(1)
-                expect(desktop.locator("#list .row")).to_contain_text("alpha 示例改动")
-                # Clicking same repo tag toggles filter off
-                desktop.locator('#list .row[href="/r/demo/alpha/pr/12/"] .repo-tag').click()
-                expect(desktop.locator("#filterBar")).to_be_hidden()
-                expect(desktop.locator("#list .row")).to_have_count(3)
+                desktop.locator('.hub-repo-pill[data-hub-repo-filter="demo/alpha"]').first.click()
+                expect(desktop.locator("#hubFilterBar")).to_be_visible()
+                expect(desktop.locator("#hubFilterBar")).to_contain_text("demo/alpha")
+                expect(desktop.locator('[data-hub-group="open"] .hub-pr-item')).to_have_count(1)
+                expect(desktop.locator('[data-hub-group="open"] .hub-pr-item')).to_contain_text("alpha 示例改动")
+                desktop.locator("#hubClearRepo").click()
+                expect(desktop.locator("#hubFilterBar")).to_be_hidden()
+                expect(desktop.locator('[data-hub-group="open"] .hub-pr-item')).to_have_count(2)
 
-                # 7. Verify search + Esc clears ghost filter
-                search = desktop.get_by_role("searchbox")
+                search = desktop.locator("#hubSearchInput")
                 search.fill("alpha #12")
-                expect(desktop.locator("#list .row")).to_have_count(2)
+                expect(desktop.locator('[data-hub-group="open"] .hub-pr-item')).to_have_count(2)
                 search.press("Escape")
                 expect(search).to_have_value("")
-                expect(desktop.locator("#list .row")).to_have_count(3)
+                expect(desktop.locator('[data-hub-group="open"] .hub-pr-item')).to_have_count(2)
 
-                # 8. Verify sync failure popover does NOT click-through onto PR rows
+                # 7. Sync failure popover: 2nd click on Sync does NOT misfire sync, outside click does not click-through
                 (root / "fail_beta").write_text("1")
-                desktop.locator("#syncBtn").click()
-                expect(desktop.locator("#failDot")).to_be_visible()
-                expect(desktop.locator("#syncBtn")).not_to_have_class("spin")
-                desktop.locator("#syncBtn").click()
-                expect(desktop.locator("#syncPop")).to_be_visible()
-                row_box = desktop.locator('#list .row[href="/r/demo/alpha/pr/12/"]').bounding_box()
-                desktop.mouse.click(row_box["x"] + row_box["width"] / 2, row_box["y"] + row_box["height"] / 2)
-                expect(desktop.locator("#syncPop")).to_be_hidden()
-                assert desktop.url.rstrip("/") == url.rstrip("/"), desktop.url
-                (root / "fail_beta").unlink()
-                desktop.locator("#syncBtn").click()
-                desktop.locator("#retrySync").click()
-                expect(desktop.locator("#failDot")).to_be_hidden()
+                desktop.locator("#hubSyncBtn").click()
+                expect(desktop.locator("#hubFailDot")).to_be_visible()
+                expect(desktop.locator("#hubSyncBtn")).not_to_have_class(re.compile(r"\bspin\b"))
 
-                # 9. Verify PR open -> mark reviewed + comment -> browser Back updates Hub badges immediately
-                desktop.locator('#list .row[href="/r/demo/alpha/pr/12/"]').click()
+                sync_posts = []
+                desktop.on(
+                    "request",
+                    lambda r: sync_posts.append(r.url)
+                    if r.method == "POST" and r.url.endswith("/api/sync")
+                    else None,
+                )
+                # 1st click opens failure popover dynamically anchored inside sidebar without triggering sync
+                desktop.locator("#hubSyncBtn").click()
+                expect(desktop.locator("#hubSyncPop")).to_be_visible()
+                expect(desktop.locator("#hubSyncPop")).to_contain_text("demo/beta")
+                sb_box = desktop.locator("#hubSidebar").bounding_box()
+                pop_box = desktop.locator("#hubSyncPop").bounding_box()
+                assert sb_box and pop_box and pop_box["x"] + pop_box["width"] <= sb_box["x"] + sb_box["width"] + 4, (
+                    sb_box,
+                    pop_box,
+                )
+                assert len(sync_posts) == 0, sync_posts
+
+                # 2nd click on Sync coordinates while popover is open closes popover and must NOT fire /api/sync
+                sync_box = desktop.locator("#hubSyncBtn").bounding_box()
+                desktop.mouse.click(sync_box["x"] + sync_box["width"] / 2, sync_box["y"] + sync_box["height"] / 2)
+                expect(desktop.locator("#hubSyncPop")).to_be_hidden()
+                desktop.wait_for_timeout(150)
+                assert len(sync_posts) == 0, f"Second click on Sync misfired /api/sync: {sync_posts}"
+
+                # Keyboard 2nd Enter on focused #hubSyncBtn closes #hubSyncPop with 0 POST /api/sync
+                desktop.locator("#hubSyncBtn").focus()
+                desktop.keyboard.press("Enter")
+                expect(desktop.locator("#hubSyncPop")).to_be_visible()
+                desktop.keyboard.press("Enter")
+                expect(desktop.locator("#hubSyncPop")).to_be_hidden()
+                desktop.wait_for_timeout(150)
+                assert len(sync_posts) == 0, f"Keyboard 2nd Enter on Sync misfired /api/sync: {sync_posts}"
+
+                # Outside click over another PR row closes popover without switching PR
+                desktop.locator("#hubSyncBtn").click()
+                expect(desktop.locator("#hubSyncPop")).to_be_visible()
+                beta_box = desktop.locator('.hub-pr-item[data-hub-repo="demo/beta"][data-hub-pr="12"]').bounding_box()
+                desktop.mouse.click(beta_box["x"] + beta_box["width"] / 2, beta_box["y"] + beta_box["height"] / 2)
+                expect(desktop.locator("#hubSyncPop")).to_be_hidden()
+                assert "/r/demo/alpha/pr/12/" in desktop.url, desktop.url
+                assert len(sync_posts) == 0, sync_posts
+
+                # Remove failure, click Retry sync inside popover -> succeeds and clears fail dot
+                (root / "fail_beta").unlink()
+                desktop.locator("#hubSyncBtn").click()
+                expect(desktop.locator("#hubSyncPop")).to_be_visible()
+                desktop.locator("#hubRetrySyncBtn").click()
+                expect(desktop.locator("#hubFailDot")).to_be_hidden()
+                expect(desktop.locator("#hubSyncBtn")).not_to_have_class(re.compile(r"\bspin\b"))
+                assert len(sync_posts) == 1, sync_posts
+
+                # 8. Hover-only Markdown diff preview toggle + left-gutter 💬 Draft comment + Reviewed + CLI regression
+                desktop.locator('#viewSwitch button[data-view="files"]').click()
                 doc_card = desktop.locator('.file-card[data-file="doc.md"]')
                 expect(doc_card.locator(".file-body")).to_contain_text("alpha 改后的全文")
-                expect(desktop.locator("#more")).to_have_count(0)
-                doc_card.locator(".lno").first.click()
+                desktop.mouse.move(10, 10)
+                desktop.wait_for_timeout(200)
+                hub_float_off = doc_card.locator(".card-float-tools").evaluate(
+                    "el => ({ opacity: getComputedStyle(el).opacity, pe: getComputedStyle(el).pointerEvents })"
+                )
+                assert hub_float_off == {"opacity": "0", "pe": "none"}, hub_float_off
+                doc_card.hover()
+                desktop.wait_for_timeout(180)
+                expect(
+                    doc_card.locator('.float-mode-pill[data-card-mode="doc.md"] button[data-set-mode="diff"]')
+                ).to_have_attribute("data-tip", "Show source diff")
+                expect(
+                    doc_card.locator('.float-mode-pill[data-card-mode="doc.md"] button[data-set-mode="preview"]')
+                ).to_have_attribute("data-tip", "Show Markdown preview")
+                doc_card.locator('.float-mode-pill[data-card-mode="doc.md"] button[data-set-mode="preview"]').click()
+                expect(doc_card.locator(".md-body.is-md-preview h1")).to_have_text("alpha 改后的全文")
+                doc_card.hover()
+                doc_card.locator('.float-mode-pill[data-card-mode="doc.md"] button[data-set-mode="diff"]').click()
+                expect(doc_card.locator(".diff-body")).to_contain_text("alpha 改后的全文")
+                expect(doc_card.locator('[data-card-read="doc.md"]')).to_contain_text("Reviewed")
+                # Clicking diff code text must NOT open Draft composer; left gutter hover 💬 triggers Draft card
+                doc_card.locator(".diff-body .dline .code").first.click()
+                expect(doc_card.locator(".composer")).to_have_count(0)
+                first_dline = doc_card.locator(".diff-body .dline").first
+                first_dline.hover()
+                expect(first_dline.locator(".line-comment-btn")).to_be_visible()
+                first_dline.locator(".lno").click()
+                expect(doc_card.locator(".composer")).to_be_visible()
+                expect(doc_card.locator(".composer .composer-mode-pill")).to_contain_text("Comment")
+                expect(doc_card.locator('.composer [type="submit"]')).to_be_disabled()
                 doc_card.locator(".composer textarea").fill("请补一个金额示例。")
+                expect(doc_card.locator('.composer [type="submit"]')).to_be_enabled()
                 doc_card.locator('.composer [type="submit"]').click()
                 expect(doc_card.locator(".inline-thread")).to_contain_text("请补一个金额示例。")
                 doc_card.locator('[data-card-read="doc.md"]').click()
                 expect(doc_card.locator('[data-card-read="doc.md"]')).to_have_attribute("aria-pressed", "true")
                 expect(doc_card).to_have_class(re.compile(r"\bis-collapsed\b"))
+                expect(doc_card.locator(".card-float-tools")).to_be_hidden()
                 desktop.locator('#viewSwitch button[data-view="outline"]').click()
                 expect(desktop.locator(".topic-card")).to_have_count(1)
                 expect(desktop.locator(".topic-card")).to_contain_text("首页增加一段例子。")
 
-                # First go_back returns from outline -> files (in-PR pushState), second returns to Hub!
-                desktop.go_back()
-                expect(desktop.locator('.file-card[data-file="doc.md"]')).to_be_visible()
-                desktop.go_back()
-                alpha_row = desktop.locator('#list .row[href="/r/demo/alpha/pr/12/"]')
-                expect(alpha_row).to_contain_text("1 批注")
-                expect(alpha_row).to_contain_text("✓ 已阅")
-
-                # 10. Verify Agent reply surfaces 待复核 1 badge & hub CLI inbox/list subcommands
                 inbox_agent = hub_cli("inbox", "--awaiting", "agent")
-                assert len(inbox_agent) == 1 and inbox_agent[0]["slug"] == "pr-12" and inbox_agent[0]["awaiting_agent"] == 1, inbox_agent
+                assert (
+                    len(inbox_agent) == 1
+                    and inbox_agent[0]["slug"] == "pr-12"
+                    and inbox_agent[0]["awaiting_agent"] == 1
+                ), inbox_agent
                 assert inbox_agent[0]["title"] == "alpha 示例改动", inbox_agent
+                assert inbox_agent[0]["state"] == "OPEN" and inbox_agent[0]["repoArchived"] is False, inbox_agent
                 assert hub_cli("inbox", "--awaiting", "human") == []
 
                 anchored = cli(root / "alpha", "comments")[0]
@@ -286,12 +506,18 @@ else:sys.exit(1)
                 cli(root / "alpha", "reply", str(anchored["id"]), "--body", "已补充金额示例，请复核。")
 
                 inbox_human = hub_cli("inbox", "--awaiting", "human")
-                assert len(inbox_human) == 1 and inbox_human[0]["awaiting_human"] == 1 and inbox_human[0]["reviewed_files"] == 1, inbox_human
+                assert (
+                    len(inbox_human) == 1
+                    and inbox_human[0]["awaiting_human"] == 1
+                    and inbox_human[0]["reviewed_files"] == 1
+                ), inbox_human
                 assert inbox_human[0]["title"] == "alpha 示例改动", inbox_human
+                assert inbox_human[0]["state"] == "OPEN" and inbox_human[0]["repoArchived"] is False, inbox_human
                 assert hub_cli("inbox", "--awaiting", "agent") == []
 
                 listed = hub_cli("list")
                 assert {r["repo"] for r in listed} == {"demo/alpha", "demo/beta"}, listed
+                assert all("local" not in r for r in listed), listed
                 alpha_entry = next(r for r in listed if r["repo"] == "demo/alpha")
                 assert alpha_entry["prs"][0]["state"] == "OPEN", alpha_entry
                 assert alpha_entry["prs"][0]["awaiting_human"] == 1 and alpha_entry["prs"][0]["reviewed_files"] == 1
@@ -300,103 +526,162 @@ else:sys.exit(1)
                 # Ephemeral file old.txt must be excluded consistently across status --summary, review list, and Hub
                 alpha_sum = cli(root / "alpha", "status", "--summary")
                 assert alpha_sum["files"] == {"total": 1, "read": ["doc.md"], "unread": [], "stale": []}, alpha_sum
+                assert alpha_sum["pr"] == 12 and alpha_sum["pr_meta"]["state"] == "OPEN", alpha_sum
+                assert alpha_sum["pr_meta"]["isArchived"] is False, alpha_sum
                 alpha_rev_list = json.loads(cmd(root / "alpha", sys.executable, APP / "scripts/review.py", "list"))
                 assert alpha_rev_list[0]["reviewed_files"] == 1 and alpha_rev_list[0]["total_files"] == 1, alpha_rev_list
 
                 desktop.reload()
-                alpha_row = desktop.locator('#list .row[href="/r/demo/alpha/pr/12/"]')
-                expect(alpha_row.locator(".signal-review")).to_have_text("待复核 1")
-                expect(alpha_row).to_contain_text("1 批注")
-                expect(alpha_row).to_contain_text("✓ 已阅")
+                alpha_row = desktop.locator('[data-hub-group="open"] .hub-pr-item[data-hub-repo="demo/alpha"][data-hub-pr="12"]')
+                expect(alpha_row.locator(".hub-sig.is-review")).to_have_text("Needs review")
+                expect(alpha_row).to_contain_text("1 comment")
+                expect(alpha_row).to_contain_text("✓ Reviewed")
 
-                # 11. Mobile 390 + 320 + landscape 844x390 checks (including header alignment & 16px search font)
-                phone = open_page(390, 844)
-                bar_box = phone.locator(".bar").bounding_box()
-                list_box = phone.locator("#list").bounding_box()
-                assert abs(bar_box["x"] - list_box["x"]) <= 1.0, (bar_box, list_box)
-                assert abs((bar_box["x"] + bar_box["width"]) - (list_box["x"] + list_box["width"])) <= 1.0, (bar_box, list_box)
-                q_font = phone.locator("#q").evaluate("el => getComputedStyle(el).fontSize")
-                assert q_font == "16px", q_font
-
-                phone.get_by_text("alpha 示例改动", exact=True).tap()
-                p_card = phone.locator('.file-card[data-file="doc.md"]')
-                expect(p_card).to_have_class(re.compile(r"\bis-collapsed\b"))
-                p_card.locator('[data-toggle-card="doc.md"]').tap()
-                expect(p_card.locator(".file-body")).to_contain_text("alpha 改后的全文")
-                assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
-                p_card.locator('[data-card-mode="doc.md"] button[data-set-mode="full"]').tap()
-                expect(p_card.locator(".md-body h1")).to_have_text("alpha 改后的全文")
-                details = p_card.locator(".frontmatter")
-                expect(details.locator("pre")).not_to_be_visible()
-                details.locator("summary").tap()
-                expect(details.locator("pre")).to_contain_text("<strong>示例</strong>")
-                expect(details.locator("strong")).to_have_count(0)
-
-                compact = open_page(320, 568)
-                compact.close()
-                land = open_page(844, 390)
-                land.get_by_text("alpha 示例改动", exact=True).click()
-                l_card = land.locator('.file-card[data-file="doc.md"]')
-                expect(l_card).to_be_visible()
-                l_card.locator('[data-toggle-card="doc.md"]').click()
-                expect(l_card.locator(".file-body")).to_contain_text("alpha 改后的全文")
-                expect(land.locator(".m-bar")).to_be_visible()  # Landscape uses compact bar!
-                assert land.evaluate("document.documentElement.scrollWidth <= innerWidth")
-                land.close()
-
-                # 12. Wave 4 Hub regressions: ready=true after resolve, merged PR excluded from hub list,
-                #     local branch commit cache invalidation, and SSR <!-- <script> escaping
+                # Verify ready=true after resolve & merged PR excluded from hub list
                 cli(root / "alpha", "resolve", str(anchored["id"]))
                 alpha_ready = cli(root / "alpha", "status", "--summary")
                 assert alpha_ready["ready"] is True and alpha_ready["files"]["unread"] == [], alpha_ready
 
-                # Opening a local review for MERGED PR #10 must NOT mix it into hub list's OPEN prs
                 merged_pr_json = json.loads((root / "alpha/prs.json").read_text())[1]
                 (root / "alpha/pr.json").write_text(json.dumps(merged_pr_json))
                 cmd(root / "alpha", sys.executable, APP / "scripts/review.py", "--review", "pr-10", "init", "--pr", "10")
                 listed_after_merged = hub_cli("list")
                 alpha_prs_after = next(r for r in listed_after_merged if r["repo"] == "demo/alpha")["prs"]
                 assert [p["number"] for p in alpha_prs_after] == [12], alpha_prs_after
+                alpha_pr12 = json.loads((root / "alpha/prs.json").read_text())[0]
+                (root / "alpha/pr.json").write_text(json.dumps(alpha_pr12))
 
-                # Local branch new commit must invalidate Hub _local_cache immediately
-                before_pulls = desktop.request.get(url + "/api/pulls?scope=open").json()
-                beta_before = next(r for r in before_pulls["repositories"] if r["name"] == "demo/beta")["local"]["pr-12"]
-                assert beta_before["total_files"] == 1, beta_before
-                (root / "beta/extra.txt").write_text("new file\n")
-                cmd(root / "beta", "git", "add", "extra.txt")
-                cmd(root / "beta", "git", "commit", "-qm", "add extra file")
-                after_pulls = desktop.request.get(url + "/api/pulls?scope=open").json()
-                beta_after = next(r for r in after_pulls["repositories"] if r["name"] == "demo/beta")["local"]["pr-12"]
-                assert beta_after["total_files"] == 2, beta_after
+                # 9. Close / Reopen / Merge immediately move PR across left Reviews sidebar groups (NO manual reload!)
+                desktop.evaluate("() => { window.__hubNoReload = 'yes' }")
+                desktop.locator("#prMergeMenuBtn").click()
+                expect(desktop.locator("#prMergePop")).to_be_visible()
+                desktop.locator("#prCloseMenuBtn").click()
+                expect(desktop.locator("#prCloseConfirmPop")).to_be_visible()
+                desktop.locator("#prCloseConfirmBtn").click()
+                expect(desktop.locator("#ovStatusValue")).to_contain_text("Closed")
+                expect(desktop.locator("#prReopenBtn")).to_be_visible()
+                expect(
+                    desktop.locator('[data-hub-group="open"] .hub-pr-item[data-hub-repo="demo/alpha"][data-hub-pr="12"]')
+                ).to_have_count(0)
+                desktop.locator('[data-hub-toggle-group="closed"]').click()
+                expect(
+                    desktop.locator('[data-hub-group="closed"] .hub-pr-item[data-hub-repo="demo/alpha"][data-hub-pr="12"]')
+                ).to_be_visible()
+                assert desktop.evaluate("() => window.__hubNoReload") == "yes"
 
-                # SSR <!--BOOT--> escapes '<' to '\u003c' for titles containing '<!-- <script>'
+                desktop.locator("#prReopenBtn").click()
+                expect(desktop.locator("#ovStatusValue")).to_contain_text("Open")
+                expect(desktop.locator("#prMergeTrigger")).to_be_visible()
+                expect(
+                    desktop.locator('[data-hub-group="open"] .hub-pr-item[data-hub-repo="demo/alpha"][data-hub-pr="12"]')
+                ).to_be_visible()
+                expect(
+                    desktop.locator('[data-hub-group="closed"] .hub-pr-item[data-hub-repo="demo/alpha"][data-hub-pr="12"]')
+                ).to_have_count(0)
+                assert desktop.evaluate("() => window.__hubNoReload") == "yes"
+
+                desktop.locator("#prMergeTrigger").click()
+                expect(desktop.locator("#prMergeConfirmPop")).to_be_visible()
+                desktop.locator("#prMergeConfirmBtn").click()
+                expect(desktop.locator("#ovStatusValue")).to_contain_text("Merged")
+                expect(
+                    desktop.locator('[data-hub-group="open"] .hub-pr-item[data-hub-repo="demo/alpha"][data-hub-pr="12"]')
+                ).to_have_count(0)
+                expect(
+                    desktop.locator('[data-hub-group="merged"] .hub-pr-item[data-hub-repo="demo/alpha"][data-hub-pr="12"]')
+                ).to_be_visible()
+                expect(desktop.locator("#hubSyncBtn")).not_to_have_class(re.compile(r"\bspin\b"))
+                assert desktop.evaluate("() => window.__hubNoReload") == "yes"
+
+                # Manifest asset is linked and served with HTTP 200
+                expect(desktop.locator('head link[rel="manifest"]')).to_have_attribute("href", "/manifest.webmanifest")
+                assert desktop.request.get(url + "/manifest.webmanifest").status == 200
+
+                # 10. Mobile 390 / 320 / 844x390 drawer, frontmatter XSS, and zero overflow
+                phone = open_mobile_hub(390, 844)
+                phone.locator('.hub-pr-item[data-hub-repo="demo/beta"][data-hub-pr="12"]').tap()
+                expect(phone.locator("body")).not_to_have_class(re.compile(r"\bhub-list-only\b"))
+                expect(phone.locator('#viewSwitch button[data-view="outline"]')).to_have_attribute("aria-pressed", "true")
+                expect(phone.locator("#prTitle")).to_have_text("beta 关联 alpha 示例改动")
+                expect(phone.locator("#prTitle")).to_be_hidden()
+                expect(phone.locator("#hubMenuBtn")).to_be_visible()
+                assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+                # Open & close mobile Reviews drawer
+                phone.locator("#hubMenuBtn").tap()
+                expect(phone.locator("body")).to_have_class(re.compile(r"\bhub-drawer-open\b"))
+                expect(phone.locator("#hubSidebar")).to_be_visible()
+                expect(phone.locator("#hubBackdrop")).to_be_visible()
+                assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                phone.screenshot(path=out / "390x844-drawer.png")
+                phone.locator("#hubBackdrop").tap(position={"x": 360, "y": 400})
+                expect(phone.locator("body")).not_to_have_class(re.compile(r"\bhub-drawer-open\b"))
+
+                # Diff -> Markdown Preview + YAML frontmatter XSS escaping on mobile
+                phone.locator('#viewSwitch button[data-view="files"]').tap()
+                p_card = phone.locator('.file-card[data-file="doc.md"]')
+                expect(p_card.locator(".file-body")).to_contain_text("beta 改后的全文")
+                assert phone.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                expect(phone.locator("#mMode")).to_have_text("Source")
+                expect(phone.locator("#mMode")).to_have_attribute("aria-pressed", "false")
+                phone.locator("#mMode").tap()
+                expect(phone.locator("#mMode")).to_have_text("Preview")
+                expect(phone.locator("#mMode")).to_have_attribute("aria-pressed", "true")
+                expect(p_card.locator(".md-body h1")).to_have_text("beta 改后的全文")
+                details = p_card.locator(".frontmatter")
+                expect(details.locator("pre")).not_to_be_visible()
+                details.locator("summary").tap()
+                expect(details.locator("pre")).to_contain_text("<strong>示例</strong>")
+                expect(details.locator("strong")).to_have_count(0)
+                phone.close()
+
+                compact = open_mobile_hub(320, 568)
+                compact.close()
+
+                land = open_mobile_hub(844, 390)
+                land.locator('.hub-pr-item[data-hub-repo="demo/beta"][data-hub-pr="12"]').click()
+                expect(land.locator("#prTitle")).to_have_text("beta 关联 alpha 示例改动")
+                land.locator('#viewSwitch button[data-view="files"]').click()
+                expect(land.locator('.file-card[data-file="doc.md"] .file-body')).to_contain_text("beta 改后的全文")
+                expect(land.locator(".m-bar")).to_be_visible()
+                assert land.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                land.locator("#hubMenuBtn").click()
+                expect(land.locator("body")).to_have_class(re.compile(r"\bhub-drawer-open\b"))
+                land.keyboard.press("Escape")
+                expect(land.locator("body")).not_to_have_class(re.compile(r"\bhub-drawer-open\b"))
+                land.close()
+
+                # 11. SSR <!--HUB_BOOT--> escapes '<' to '\u003c' for PR titles containing '<!-- <script>'
                 xss_title = "安全标题 <!-- <script>alert(1)</script>"
-                cmd(
-                    root / "beta",
-                    sys.executable,
-                    APP / "scripts/review.py",
-                    "--review",
-                    "xss-local",
-                    "init",
-                    "--base",
-                    "main",
-                    "--head",
-                    "topic",
-                    "--title",
-                    xss_title,
+                beta_prs = json.loads((root / "beta/prs.json").read_text())
+                beta_prs.append(
+                    {
+                        "number": 13,
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "title": xss_title,
+                        "url": "https://github.com/demo/beta/pull/13",
+                        "headRefOid": beta_head,
+                        "baseRefOid": beta_base,
+                        "author": {"login": "demo"},
+                        "updatedAt": "2026-01-02T00:00:00Z",
+                        "additions": 1,
+                        "deletions": 0,
+                        "changedFiles": 1,
+                    }
                 )
+                (root / "beta/prs.json").write_text(json.dumps(beta_prs))
+                desktop.locator("#hubSyncBtn").click()
+                expect(desktop.locator("#hubList")).to_contain_text(xss_title)
                 raw_home = desktop.request.get(url + "/").text()
-                boot_prefix = '<script id="boot" type="application/json">'
+                boot_prefix = '<script id="hubBoot" type="application/json">'
                 b_start = raw_home.index(boot_prefix) + len(boot_prefix)
                 b_end = raw_home.index("</script>", b_start)
                 boot_raw = raw_home[b_start:b_end]
                 assert "<" not in boot_raw, boot_raw
                 assert r"\u003c!-- \u003cscript>alert(1)\u003c/script>" in boot_raw, boot_raw
-                desktop.reload()
-                expect(desktop.locator("#list")).to_contain_text(xss_title)
 
                 desktop.close()
-                phone.close()
                 b.close()
                 assert not errors, errors
                 print("hub ok")

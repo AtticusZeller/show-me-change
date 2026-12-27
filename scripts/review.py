@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address, IPv4Network
 from itertools import takewhile
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
 from time import monotonic
 from urllib.parse import parse_qs
 
@@ -102,14 +102,80 @@ DEFAULT_PR_META = {
     "mergeable": None,
     "mergeStateStatus": None,
     "reviewDecision": None,
+    "isArchived": False,
+    "viewerPermission": None,
 }
+
+ARCHIVED_REPO_ERROR = "Repository is archived (read-only)"
+_ARCHIVED_ERROR_RE = re.compile(r"archived|read-only", re.IGNORECASE)
+_PR_URL_REPO_RE = re.compile(
+    r"^https://github\.com/([A-Za-z0-9][A-Za-z0-9._-]*/(?!\.{1,2}(?:/|$))[A-Za-z0-9._][A-Za-z0-9._-]*)/pull/[1-9][0-9]*(?:[/?#].*)?$"
+)
+_REPO_FLAGS_LOCK = Lock()
+_REPO_FLAGS_CACHE = OrderedDict()
+_REPO_FLAGS_TTL = 600.0
 
 
 def _opt_str(value):
     return value if isinstance(value, str) and value else None
 
 
-def _extract_pr_info(pr):
+def _pr_github_slug(source, pr_meta=None):
+    slug = _opt_str(source.get("github")) if isinstance(source, dict) else None
+    if slug:
+        return slug
+    url = _opt_str(pr_meta.get("url")) if isinstance(pr_meta, dict) else None
+    if url:
+        match = _PR_URL_REPO_RE.match(url)
+        if match:
+            return match.group(1)
+    return None
+
+
+def _repo_flags(repo, github_slug=None):
+    key = (str(repo), github_slug or "")
+    now = monotonic()
+    with _REPO_FLAGS_LOCK:
+        cached = _REPO_FLAGS_CACHE.get(key)
+        if cached is not None and now < cached[0]:
+            _REPO_FLAGS_CACHE.move_to_end(key)
+            return dict(cached[1])
+    cmd = ["gh", "repo", "view"]
+    if github_slug:
+        cmd.append(github_slug)
+    cmd.extend(["--json", "isArchived,viewerPermission"])
+    flags = {}
+    try:
+        data = json.loads(run(repo, *cmd))
+        if isinstance(data, dict):
+            if isinstance(data.get("isArchived"), bool):
+                flags["isArchived"] = data["isArchived"]
+            perm = _opt_str(data.get("viewerPermission"))
+            if perm is not None:
+                flags["viewerPermission"] = perm
+    except (OSError, RuntimeError, ValueError, TypeError, subprocess.TimeoutExpired):
+        flags = {}
+    with _REPO_FLAGS_LOCK:
+        _REPO_FLAGS_CACHE[key] = (monotonic() + _REPO_FLAGS_TTL, dict(flags))
+        _REPO_FLAGS_CACHE.move_to_end(key)
+        while len(_REPO_FLAGS_CACHE) > 256:
+            _REPO_FLAGS_CACHE.popitem(last=False)
+    return flags
+
+
+def _mark_repo_archived(repo, github_slug=None):
+    expires = monotonic() + _REPO_FLAGS_TTL
+    with _REPO_FLAGS_LOCK:
+        for key in {(str(repo), github_slug or ""), (str(repo), "")}:
+            cached = _REPO_FLAGS_CACHE.get(key)
+            flags = dict(cached[1]) if cached is not None else {}
+            flags["isArchived"] = True
+            _REPO_FLAGS_CACHE[key] = (expires, flags)
+            _REPO_FLAGS_CACHE.move_to_end(key)
+
+
+def _extract_pr_info(pr, repo_flags=None):
+    flags = repo_flags if isinstance(repo_flags, dict) else {}
     raw_author = pr.get("author")
     if isinstance(raw_author, dict):
         author = raw_author.get("login") or raw_author.get("name") or None
@@ -118,6 +184,13 @@ def _extract_pr_info(pr):
     else:
         author = None
     body = pr.get("body") if isinstance(pr.get("body"), str) else ""
+    if isinstance(flags.get("isArchived"), bool):
+        is_archived = flags["isArchived"]
+    elif isinstance(pr.get("isArchived"), bool):
+        is_archived = pr["isArchived"]
+    else:
+        is_archived = False
+    viewer_permission = _opt_str(flags.get("viewerPermission")) or _opt_str(pr.get("viewerPermission"))
     meta = {
         "state": _opt_str(pr.get("state")),
         "isDraft": pr.get("isDraft") if isinstance(pr.get("isDraft"), bool) else None,
@@ -128,6 +201,8 @@ def _extract_pr_info(pr):
         "mergeable": _opt_str(pr.get("mergeable")),
         "mergeStateStatus": _opt_str(pr.get("mergeStateStatus")),
         "reviewDecision": _opt_str(pr.get("reviewDecision")),
+        "isArchived": is_archived,
+        "viewerPermission": viewer_permission,
     }
     return body, meta
 
@@ -191,7 +266,8 @@ def _resolve_revisions(source):
                 *missing,
             )
         title = source["title"] or pr["title"]
-        pr_body, pr_meta = _extract_pr_info(pr)
+        repo_flags = _repo_flags(repo, _pr_github_slug(source, pr))
+        pr_body, pr_meta = _extract_pr_info(pr, repo_flags)
         return _merge_base(repo, base, head), head, title, pr_body, pr_meta
     base, head = _resolve_local_refs(repo, source["base"], source["head"])
     return base, head, source["title"], "", None
@@ -314,29 +390,12 @@ def update(state, payload, *, replace=False, expected_head=None):
         kept = {key: row for key, row in orig_items.items() if key not in remove_ids}
         removed_ids = (set(orig_items) - set(kept)) - set(pending)
         state["items"] = list((kept | pending).values())
-    if removed_ids and "stored_reviewed" in state:
-        stored = state["stored_reviewed"]
-        auto = state["auto_reviewed"]
-        partial = stored.get("partial", {})
-        for key in removed_ids:
-            stored["items"].pop(key, None)
-            auto.pop(key, None)
-            partial.pop(key, None)
-        set_partial(stored, partial)
-    new_items = [row for key, row in pending.items() if key not in orig_items]
-    if new_items and state["reviewed"]["files"]:
-        state["versions"] = versions(state["commits"], state["items"])
-        sync_file_reviews(state, new_items)
     return {"head": state["head"], "updated": len(pending), "removed": len(removed_ids)}
 
 
-def item_version(item, files, *, legacy=False):
+def item_version(item, files):
     paths = [(path, files.get(path)) for path in item["files"]]
-    fields = (
-        [item["text"], item["commits"], paths]
-        if legacy
-        else [item["group"], item["section"], item["text"], item["commits"], paths]
-    )
+    fields = [item["group"], item["section"], item["text"], item["commits"], paths]
     return sha256(json.dumps(fields).encode()).hexdigest()
 
 
@@ -349,72 +408,11 @@ def versions(commits, items, *, latest_files=None):
     return {"files": files, "items": {item["id"]: item_version(item, files) for item in items}}
 
 
-def migrate_versions(record, state):
-    if record.get("versioned_topics"):
-        return False
-    versions = state["versions"]
-    stored = record.get("reviewed", {})
-    stored_items = stored.get("items", {}) if isinstance(stored, dict) else {}
-    stored_partial = stored.get("partial", {}) if isinstance(stored, dict) else {}
-    auto = record.get("auto_reviewed", {})
-    notes = {}
-    for note in state["comments"]:
-        if note.get("item") and "file" not in note:
-            notes.setdefault(note["item"], []).append(note)
-    for item in state["items"]:
-        key = item["id"]
-        old = item_version(item, versions["files"], legacy=True)
-        new = versions["items"][key]
-        for marks in (stored_items, auto):
-            if marks.get(key) == old:
-                marks[key] = new
-        entry = stored_partial.get(key)
-        if isinstance(entry, dict) and entry.get("version") == old:
-            entry["version"] = new
-        for note in notes.get(key, ()):
-            if note.get("item_version") == old:
-                note["item_version"] = new
-    record["versioned_topics"] = True
-    return True
-
-
-def set_partial(reviewed, partial):
-    if partial:
-        reviewed["partial"] = partial
-    else:
-        reviewed.pop("partial", None)
-
-
-def record_file_coverage(stored_files, file_cov, path, token, active_touches, in_scope_order, in_scope):
-    prior_cov = file_cov.get(path, {})
-    prior_list = prior_cov.get("commits", ()) if prior_cov.get("version") == token else ()
-    merged_set = set(prior_list) | set(active_touches)
-    merged = [sha for sha in prior_list if sha not in in_scope] + [
-        sha for sha in in_scope_order if sha in merged_set
-    ]
-    stored_files[path] = token
-    file_cov[path] = {"version": token, "commits": merged}
-
-
-def project_reviewed(stored, auto_reviewed, file_coverage, state, *, touches=None):
-    stored_items = stored.get("items", {})
-    stored_files = stored.get("files", {})
-    stored_partial = stored.get("partial", {})
-    commits = state.get("commits")
-    if commits is None:
-        result = {"items": dict(stored_items), "files": dict(stored_files)}
-        if stored_partial:
-            result["partial"] = {k: dict(v) for k, v in stored_partial.items()}
-        return result, {}
-    in_scope_order = [c["sha"] for c in commits]
-    ver_items = state["versions"]["items"]
+def project_reviewed(stored, state):
+    stored_files = stored.get("files", {}) if isinstance(stored, dict) else {}
+    if "commits" not in state:
+        return {"files": dict(stored_files)}, {}
     ver_files = state["versions"]["files"]
-    items_by_id = {item["id"]: item for item in state["items"]}
-    if touches is None:
-        touches = {}
-        for commit in commits:
-            for path in commit["files"]:
-                touches.setdefault(path, set()).add(commit["sha"])
     eff_files = {}
     stale_files = {}
     for path, sha in stored_files.items():
@@ -423,203 +421,42 @@ def project_reviewed(stored, auto_reviewed, file_coverage, state, *, touches=Non
             continue
         if sha != cur_ver:
             stale_files[path] = sha
-            continue
-        cov = file_coverage.get(path)
-        if cov and cov.get("version") == sha:
-            path_touches = touches.get(path)
-            if path_touches and path_touches <= set(cov.get("commits", ())):
-                eff_files[path] = sha
         else:
             eff_files[path] = sha
-    eff_items = {}
-    for key, token in stored_items.items():
-        if auto_reviewed.get(key) == token and token == ver_items.get(key):
-            item = items_by_id.get(key)
-            if (
-                item
-                and item["files"]
-                and all(p in ver_files and eff_files.get(p) == ver_files[p] for p in item["files"])
-            ):
-                eff_items[key] = token
-        else:
-            eff_items[key] = token
-    eff_partial = {}
-    for key, entry in stored_partial.items():
-        item = items_by_id.get(key)
-        cur_ver = ver_items.get(key)
-        if not item or not cur_ver or eff_items.get(key) == cur_ver or entry.get("version") != cur_ver:
-            continue
-        active = [sha for sha in in_scope_order if sha in item["commits"]]
-        seen = [sha for sha in active if sha in entry.get("commits", ())]
-        if not active or not seen:
-            continue
-        if len(seen) == len(active):
-            eff_items[key] = cur_ver
-        else:
-            eff_partial[key] = {"version": cur_ver, "commits": seen}
-    result = {"items": eff_items, "files": eff_files}
-    if eff_partial:
-        result["partial"] = eff_partial
-    return result, stale_files
+    return {"files": eff_files}, stale_files
 
 
 def mark_reviewed(state, changes):
-    candidates = changes.pop("coverage", {})
-    scope = changes.pop("scope", None)
     expected = changes.pop("expected", {})
-    if not changes or changes.keys() - {"items", "files"} or not isinstance(candidates, dict):
-        raise ValueError("请提供 items 或 files")
-    versions = state["versions"]
-    in_scope_order = [c["sha"] for c in state["commits"]]
-    in_scope = set(in_scope_order)
-    if scope is not None and (
-        not isinstance(scope, list)
-        or not scope
-        or not all(isinstance(s, str) and s in in_scope for s in scope)
-    ):
-        raise ValueError("请选择当前范围内的提交")
+    changes.pop("items", None)
+    if changes.keys() != {"files"}:
+        raise ValueError("请提供 files")
+    entries = changes["files"]
+    if not isinstance(entries, dict):
+        raise TypeError("审阅记录需要键值对")
     if (
         not isinstance(expected, dict)
-        or expected.keys() - {"items", "files"}
-        or any(not isinstance(v, dict) for v in expected.values())
+        or expected.keys() - {"files", "items"}
+        or not isinstance(expected.get("files", {}), dict)
     ):
         raise ValueError("请提供要撤销的版本")
-    for kind, entries in expected.items():
-        for key, token in entries.items():
-            if not text(token) or versions[kind].get(key) != token:
-                raise ValueError("条目或文件不存在，或版本已变化，请刷新")
-    stored = state["stored_reviewed"]
-    auto = state["auto_reviewed"]
-    file_cov = state["file_coverage"]
-    before_eff_items = state["reviewed"]["items"]
-    before_eff_files = state["reviewed"]["files"]
-    items = {i["id"]: i for i in state["items"]}
-    partial = dict(stored.get("partial", {}))
-    changed_files = set()
-    unchecked_paths = set()
-    for kind, entries in changes.items():
-        if not isinstance(entries, dict):
-            raise TypeError("审阅记录需要键值对")
-        marks = stored[kind]
-        for key, token in entries.items():
-            version = versions[kind].get(key)
-            supplied = token if token is not None else expected.get(kind, {}).get(key)
-            if not version or supplied != version:
-                raise ValueError("条目或文件不存在，或版本已变化，请刷新")
-            if kind == "files":
-                if before_eff_files.get(key) != token:
-                    changed_files.add(key)
-                if token is None:
-                    marks.pop(key, None)
-                    file_cov.pop(key, None)
-                else:
-                    active_touches = [c["sha"] for c in state["commits"] if key in c["files"]]
-                    record_file_coverage(
-                        marks, file_cov, key, token, active_touches, in_scope_order, in_scope
-                    )
-            else:
-                auto.pop(key, None)
-                if token is None:
-                    unchecked_paths.update(items[key]["files"])
-                declared = list(dict.fromkeys(items[key]["commits"]))
-                declared_set = set(declared)
-                active = in_scope.intersection(declared_set)
-                if scope is not None:
-                    target = active.intersection(scope)
-                    if not target:
-                        raise ValueError("条目不在当前筛选范围内")
-                else:
-                    target = active
-                prior = partial.pop(key, {})
-                if not active:
-                    if token is None:
-                        marks.pop(key, None)
-                    else:
-                        marks[key] = version
-                else:
-                    covered = (
-                        set(declared_set)
-                        if marks.get(key) == version and before_eff_items.get(key) == version
-                        else set()
-                    )
-                    if not covered and prior.get("version") == version:
-                        covered = declared_set.intersection(prior.get("commits", ()))
-                    covered = covered | target if token is not None else covered - target
-                    if declared_set <= covered:
-                        marks[key] = version
-                    else:
-                        marks.pop(key, None)
-                        if covered:
-                            partial[key] = {
-                                "version": version,
-                                "commits": [sha for sha in declared if sha in covered],
-                            }
-    for path in unchecked_paths:
-        if file_cov.get(path, {}).get("derived"):
-            file_cov.pop(path)
-            stored["files"].pop(path, None)
-            changed_files.add(path)
-    set_partial(stored, partial)
-    state["reviewed"], state["stale_files"] = project_reviewed(stored, auto, file_cov, state)
-    eff_items = state["reviewed"]["items"]
-    stored_files = stored["files"]
-    for path, token in candidates.items():
-        if not token or versions["files"].get(path) != token:
-            raise ValueError("文件版本已变化，请刷新")
-        refs = [
-            item
-            for item in state["items"]
-            if path in item["files"] and not in_scope.isdisjoint(item["commits"])
-        ]
-        if not any(token in item["commits"] and changes.get("items", {}).get(item["id"]) for item in refs):
-            raise ValueError("文件不属于本次审阅的版本")
-        if all(eff_items.get(item["id"]) == versions["items"][item["id"]] for item in refs):
-            active_touches = [c["sha"] for c in state["commits"] if path in c["files"]]
-            covered_by_refs = {sha for item in refs for sha in item["commits"] if sha in in_scope}
-            if (
-                before_eff_files.get(path) != token
-                and active_touches
-                and all(sha in covered_by_refs for sha in active_touches)
-            ):
-                record_file_coverage(
-                    stored_files, file_cov, path, token, active_touches, in_scope_order, in_scope
-                )
-                file_cov[path]["derived"] = True
-    state["reviewed"], state["stale_files"] = project_reviewed(stored, auto, file_cov, state)
-    if changed_files:
-        sync_file_reviews(
-            state,
-            (
-                item
-                for item in state["items"]
-                if item["id"] not in changes.get("items", {}) and not changed_files.isdisjoint(item["files"])
-            ),
-        )
+    exp_files = expected.get("files", {})
+    ver_files = state["versions"]["files"]
+    for path, token in exp_files.items():
+        if not text(token) or ver_files.get(path) != token:
+            raise ValueError("文件不存在，或版本已变化，请刷新")
+    marks = state["stored_reviewed"].setdefault("files", {})
+    for path, token in entries.items():
+        version = ver_files.get(path)
+        supplied = token if token is not None else exp_files.get(path)
+        if not version or supplied != version:
+            raise ValueError("文件不存在，或版本已变化，请刷新")
+        if token is None:
+            marks.pop(path, None)
+        else:
+            marks[path] = token
+    state["reviewed"], state["stale_files"] = project_reviewed(state["stored_reviewed"], state)
     return state["reviewed"]
-
-
-def sync_file_reviews(state, items):
-    auto = state["auto_reviewed"]
-    stored = state["stored_reviewed"]
-    stored_items = stored["items"]
-    eff_items = state["reviewed"]["items"]
-    current = state["versions"]["files"]
-    seen = state["reviewed"]["files"]
-    files = {c["sha"]: c["files"] for c in state["commits"]}
-    for item in items:
-        key = item["id"]
-        token = state["versions"]["items"][key]
-        if item["files"] and all(
-            path in current
-            and seen.get(path) == current[path]
-            and any(path in files.get(sha, ()) for sha in item["commits"])
-            for path in item["files"]
-        ):
-            if eff_items.get(key) != token:
-                stored_items[key] = auto[key] = token
-        elif key in auto and stored_items.get(key) == auto.pop(key):
-            stored_items.pop(key, None)
-    state["reviewed"], state["stale_files"] = project_reviewed(stored, auto, state["file_coverage"], state)
 
 
 def _last_author(note):
@@ -627,36 +464,22 @@ def _last_author(note):
     return replies[-1]["author"] if replies else "user"
 
 
-def refresh_threads(repo, state):
+def refresh_threads(state):
     shas = {c["sha"] for c in state["commits"]}
     items = {i["id"]: i for i in state["items"]}
     tokens = state["versions"]
-    migrated = False
     for note in state["comments"]:
         sha, key = note["commit"], note["item"]
         note["last_author"] = _last_author(note)
         reason = None
         if "file" in note:
             path = note["file"]
-            if "base" in note:
-                if note["base"] != state["base"]:
-                    reason = "base_changed"
-                elif sha not in shas:
-                    reason = "commit_dropped"
-                elif tokens["files"].get(path) != sha:
-                    reason = "file_changed"
-            else:
-                if sha not in shas:
-                    reason = "commit_dropped"
-                else:
-                    if "line" in note and "source_line" not in note:
-                        try:
-                            note.update(source_range(file_diff(repo, state, sha, path), note))
-                            migrated = True
-                        except ValueError:
-                            reason = "file_changed"
-                    if reason is None and tokens["files"].get(path) != sha:
-                        reason = "file_changed"
+            if "base" in note and note["base"] != state["base"]:
+                reason = "base_changed"
+            elif sha not in shas:
+                reason = "commit_dropped"
+            elif tokens["files"].get(path) != sha:
+                reason = "file_changed"
         elif key:
             if sha not in shas:
                 reason = "commit_dropped"
@@ -666,21 +489,13 @@ def refresh_threads(repo, state):
                     not item
                     or sha not in item["commits"]
                     or note.get("item_text", item["text"]) != item["text"]
+                    or ("item_version" in note and note["item_version"] != tokens["items"][key])
                 ):
                     reason = "item_changed"
-                else:
-                    token = tokens["items"][key]
-                    if "item_version" not in note:
-                        note["item_version"] = token
-                        migrated = True
-                    if note["item_version"] != token:
-                        reason = "item_changed"
-        else:
-            if sha not in shas:
-                reason = "commit_dropped"
+        elif sha not in shas:
+            reason = "commit_dropped"
         note["outdated"] = reason is not None
         note["outdated_reason"] = reason
-    return migrated
 
 
 SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -693,8 +508,12 @@ def _repo_dirs(repo):
     return Path(common), Path(toplevel)
 
 
+BATCH_DIFF_MAX_FILE_BYTES = 512 * 1024
+BATCH_DIFF_MAX_TOTAL_BYTES = 4 * 1024 * 1024
+
+
 class Review:
-    _CACHE_MAX_ITEMS = 128
+    _CACHE_MAX_ITEMS = 512
     _CACHE_MAX_BYTES = 12 * 1024 * 1024
 
     def __init__(self, repo, slug, *, common_dir=None, toplevel=None):
@@ -705,6 +524,8 @@ class Review:
         self.head_lock = Lock()
         self.range_lock = Lock()
         self.cache_lock = Lock()
+        self._bg_refresh_lock = Lock()
+        self._bg_refreshing = False
         self.last_head = None
         self.cached_range = None
         self.cached_source = None
@@ -718,9 +539,7 @@ class Review:
             common = str(common_dir)
             self.repo = str(toplevel)
         else:
-            common, self.repo = run(
-                repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"
-            ).splitlines()[:2]
+            common, self.repo = map(str, _repo_dirs(repo))
         self.path = Path(common) / "show-me-change" / f"{slug}.sqlite3"
 
     def _read_raw(self):
@@ -728,20 +547,15 @@ class Review:
         if stamp is not None:
             cached = self._db_cache
             if cached and cached[0] == stamp:
-                return cached[1], cached[2], cached[3], cached[4]
+                return cached[1]
         with closing(sqlite3.connect(self.path, timeout=65)) as db:
             row = db.execute("SELECT data FROM review WHERE id=1").fetchone()
-        raw = row[0] if row else None
-        if raw is None:
-            return None, None, None, None
-        parsed = json.loads(raw)
-        source = parsed.get("source")
-        last_pr = parsed.get("last_pr")
-        pr_meta = parsed.get("pr_meta")
-        stamp2 = db_stamp(self.path)
-        if stamp is not None and stamp2 == stamp:
-            self._db_cache = (stamp, raw, source, last_pr, pr_meta)
-        return raw, source, last_pr, pr_meta
+        if not row:
+            return None
+        parsed = json.loads(row[0])
+        if stamp is not None:
+            self._db_cache = (stamp, parsed)
+        return parsed
 
     def _pr_fresh(self, source, last_pr, pr_meta, refresh):
         if refresh or not source or not source.get("pr") or not last_pr:
@@ -780,8 +594,32 @@ class Review:
             self.cached_source = source
             self.expires = monotonic() + 30
 
-    def _ensure_pr_synced(self, source, last_pr, pr_meta, refresh):
+    def _trigger_bg_sync_pr(self):
+        with self._bg_refresh_lock:
+            if self._bg_refreshing:
+                return False
+            self._bg_refreshing = True
+
+        def worker():
+            try:
+                if not self.path.is_file():
+                    return
+                with closing(sqlite3.connect(self.path, timeout=65)) as db, db:
+                    self.sync_pr(db, refresh=False)
+            except ERRORS:
+                pass
+            finally:
+                with self._bg_refresh_lock:
+                    self._bg_refreshing = False
+
+        Thread(target=worker, daemon=True).start()
+        return True
+
+    def _ensure_pr_synced(self, source, last_pr, pr_meta, refresh, *, swr=False):
         if not source or not source.get("pr") or self._pr_fresh(source, last_pr, pr_meta, refresh):
+            return False
+        if swr and not refresh and last_pr:
+            self._trigger_bg_sync_pr()
             return False
         with closing(sqlite3.connect(self.path, timeout=65)) as db, db:
             self.sync_pr(db, refresh)
@@ -809,23 +647,18 @@ class Review:
             stats = diff_stats(self.repo, base, head) if include_stats else None
             commit_files = {c["sha"]: frozenset(c["files"]) for c in commits}
             latest_files = {path: c["sha"] for c in commits for path in c["files"]}
-            touches = {}
-            for commit in commits:
-                sha = commit["sha"]
-                for path in commit["files"]:
-                    touches.setdefault(path, set()).add(sha)
-            touches = {path: frozenset(shas) for path, shas in touches.items()}
-            entry = (base, head, commits, stats, commit_files, latest_files, touches)
+            entry = (base, head, commits, stats, commit_files, latest_files)
             self.cached_range = entry
             return entry
 
     def active_range(self):
         if not self.path.is_file() or not self.path.stat().st_size:
             raise ValueError("请先运行 init")
-        raw, source, last_pr, _ = self._read_raw()
-        if raw is None or not source:
+        record = self._read_raw()
+        source = record.get("source") if record else None
+        if not source:
             raise ValueError("请先运行 init")
-        tip = last_pr if source["pr"] else revisions(source)
+        tip = record.get("last_pr") if source["pr"] else revisions(source)
         if not tip:
             raise ValueError("无效的提交或文件")
         return tip[0], tip[1]
@@ -836,6 +669,14 @@ class Review:
         if path not in commit_files.get(sha, ()):
             raise ValueError("无效的提交或文件")
 
+    def validate_active_blob(self, sha, path):
+        base, head = self.active_range()
+        _, _, _, stats, commit_files, latest_files = self.range_index(base, head, include_stats=False)
+        if sha not in (base, head) and sha not in commit_files:
+            raise ValueError("无效的提交或文件")
+        if path not in latest_files and (stats is None or path not in stats):
+            raise ValueError("无效的提交或文件")
+
     def _lru_get(self, cache, key):
         with self.cache_lock:
             val = cache.get(key)
@@ -843,19 +684,25 @@ class Review:
                 cache.move_to_end(key)
             return val
 
-    def _lru_put(self, cache, bytes_attr, key, val, size):
-        if size > self._CACHE_MAX_BYTES // 2:
-            return
+    def _lru_put_many(self, cache, bytes_attr, items):
+        limit = self._CACHE_MAX_BYTES // 2
         with self.cache_lock:
-            if key in cache:
-                cache.move_to_end(key)
-                return
-            cache[key] = (val, size)
-            total = getattr(self, bytes_attr) + size
+            total = getattr(self, bytes_attr)
+            for key, val, size in items:
+                if size > limit:
+                    continue
+                if key in cache:
+                    cache.move_to_end(key)
+                    continue
+                cache[key] = (val, size)
+                total += size
             while len(cache) > self._CACHE_MAX_ITEMS or total > self._CACHE_MAX_BYTES:
                 _, (_, old_size) = cache.popitem(last=False)
                 total -= old_size
             setattr(self, bytes_attr, total)
+
+    def _lru_put(self, cache, bytes_attr, key, val, size):
+        self._lru_put_many(cache, bytes_attr, ((key, val, size),))
 
     def validate_active_range_file(self, base, head, path):
         if self.active_range() != (base, head):
@@ -864,8 +711,7 @@ class Review:
         if path not in stats:
             raise ValueError("无效的范围或文件")
 
-    def cached_diff(self, sha, path):
-        self.validate_active_file(sha, path)
+    def _cached_diff_raw(self, sha, path):
         key = (sha, path)
         hit = self._lru_get(self._diff_cache, key)
         if hit is not None:
@@ -876,8 +722,7 @@ class Review:
         )
         return patch
 
-    def cached_range_diff(self, base, head, path):
-        self.validate_active_range_file(base, head, path)
+    def _cached_range_diff_raw(self, base, head, path):
         key = ("range", base, head, path)
         hit = self._lru_get(self._diff_cache, key)
         if hit is not None:
@@ -888,8 +733,91 @@ class Review:
         )
         return patch
 
-    def cached_blob(self, sha, path):
+    def cached_diff(self, sha, path):
         self.validate_active_file(sha, path)
+        return self._cached_diff_raw(sha, path)
+
+    def cached_range_diff(self, base, head, path):
+        self.validate_active_range_file(base, head, path)
+        return self._cached_range_diff_raw(base, head, path)
+
+    def cached_range_diffs(self, base, head):
+        if self.active_range() != (base, head):
+            raise ValueError("范围已变化，请刷新")
+        stats = self.range_index(base, head, include_stats=True)[3]
+        target = list(stats)
+        hits = {}
+        missing = []
+        with self.cache_lock:
+            for path in target:
+                key = ("range", base, head, path)
+                hit = self._diff_cache.get(key)
+                if hit is not None:
+                    self._diff_cache.move_to_end(key)
+                    hits[path] = hit
+                else:
+                    missing.append(path)
+        if missing:
+            use_all = len(missing) == len(stats)
+            raw = _raw_range_diffs(self.repo, base, head, None if use_all else missing)
+            parsed = _split_git_diff(raw, allowed=stats)
+            to_put = []
+            for path in missing:
+                patch = parsed.get(path, "")
+                size = len(patch.encode("utf-8", errors="replace"))
+                to_put.append((("range", base, head, path), patch, size))
+                hits[path] = (patch, size)
+            self._lru_put_many(self._diff_cache, "_diff_bytes", to_put)
+        result = {}
+        total_bytes = 0
+        for path in target:
+            patch, size = hits[path]
+            if size <= BATCH_DIFF_MAX_FILE_BYTES and total_bytes + size <= BATCH_DIFF_MAX_TOTAL_BYTES:
+                result[path] = patch
+                total_bytes += size
+        return result
+
+    def cached_commit_diffs(self, sha):
+        base, head = self.active_range()
+        _, _, commits, _, commit_files, _ = self.range_index(base, head, include_stats=False)
+        allowed = commit_files.get(sha)
+        if allowed is None:
+            raise ValueError("无效的提交或文件")
+        commit_obj = next(c for c in commits if c["sha"] == sha)
+        target = list(commit_obj["files"])
+        hits = {}
+        missing = []
+        with self.cache_lock:
+            for path in target:
+                key = (sha, path)
+                hit = self._diff_cache.get(key)
+                if hit is not None:
+                    self._diff_cache.move_to_end(key)
+                    hits[path] = hit
+                else:
+                    missing.append(path)
+        if missing:
+            use_all = len(missing) == len(allowed)
+            raw = _raw_commit_diffs(self.repo, sha, None if use_all else missing)
+            parsed = _split_git_diff(raw, allowed=allowed)
+            to_put = []
+            for path in missing:
+                patch = parsed.get(path, "")
+                size = len(patch.encode("utf-8", errors="replace"))
+                to_put.append(((sha, path), patch, size))
+                hits[path] = (patch, size)
+            self._lru_put_many(self._diff_cache, "_diff_bytes", to_put)
+        result = {}
+        total_bytes = 0
+        for path in target:
+            patch, size = hits[path]
+            if size <= BATCH_DIFF_MAX_FILE_BYTES and total_bytes + size <= BATCH_DIFF_MAX_TOTAL_BYTES:
+                result[path] = patch
+                total_bytes += size
+        return result
+
+    def cached_blob(self, sha, path):
+        self.validate_active_blob(sha, path)
         key = (sha, path)
         hit = self._lru_get(self._blob_cache, key)
         if hit is not None:
@@ -900,22 +828,23 @@ class Review:
         return blob
 
     def _build_state(self, record, source, *, write, initial, local, include_stats, initial_pr=None):
-        comments = record["comments"]
+        comments = record["comments"] if write else [dict(note) for note in record["comments"]]
         for note in comments:
             note.setdefault("replies", [])
             note.setdefault("outdated", False)
             note.setdefault("outdated_reason", None)
             note["last_author"] = _last_author(note)
-        stored_reviewed = record.get("reviewed", {"items": {}, "files": {}})
-        if isinstance(stored_reviewed.get("partial"), dict) and not stored_reviewed["partial"]:
-            stored_reviewed.pop("partial", None)
-        file_coverage = record.get("file_coverage", {})
+        raw_reviewed = record.get("reviewed")
+        stored_files = (
+            dict(raw_reviewed["files"])
+            if isinstance(raw_reviewed, dict) and isinstance(raw_reviewed.get("files"), dict)
+            else {}
+        )
+        stored_reviewed = {"files": stored_files}
         state = {"items": record["items"], "comments": comments}
         if write:
             state["next_id"] = record.get("next_id", max((c["id"] for c in comments), default=0) + 1)
             state["stored_reviewed"] = stored_reviewed
-            state["auto_reviewed"] = record.get("auto_reviewed", {})
-            state["file_coverage"] = file_coverage
         if initial is not None:
             if source["pr"]:
                 record["last_pr"] = list(initial)
@@ -934,12 +863,11 @@ class Review:
         else:
             state["pr_body"] = ""
             state["pr_meta"] = None
-        migrated = False
         try:
             tip = record.get("last_pr") if source["pr"] else initial or revisions(source)
             if tip:
                 base, head, title = tip
-                _, _, commits, stats, _, latest_files, touches = self.range_index(
+                _, _, commits, stats, _, latest_files = self.range_index(
                     base, head, include_stats=include_stats
                 )
                 state.update(review=self.slug, title=title, base=base, head=head, commits=commits)
@@ -947,26 +875,18 @@ class Review:
                     state["stats"] = stats
                     state["pr"] = source["pr"]
                 state["versions"] = versions(commits, state["items"], latest_files=latest_files)
-                migrated = migrate_versions(record, state)
-                state["reviewed"], state["stale_files"] = project_reviewed(
-                    stored_reviewed, record.get("auto_reviewed", {}), file_coverage, state, touches=touches
-                )
-                if refresh_threads(self.repo, state):
-                    migrated = True
+                state["reviewed"], state["stale_files"] = project_reviewed(stored_reviewed, state)
+                refresh_threads(state)
             else:
-                state["reviewed"], state["stale_files"] = project_reviewed(
-                    stored_reviewed, record.get("auto_reviewed", {}), file_coverage, {}
-                )
+                state["reviewed"], state["stale_files"] = project_reviewed(stored_reviewed, {})
         except (OSError, RuntimeError, subprocess.TimeoutExpired):
             if not local:
                 raise
-            state["reviewed"], state["stale_files"] = project_reviewed(
-                stored_reviewed, record.get("auto_reviewed", {}), file_coverage, {}
-            )
-        return state, migrated
+            state["reviewed"], state["stale_files"] = project_reviewed(stored_reviewed, {})
+        return state
 
     @contextmanager
-    def state(self, *, write=False, source=None, local=False, refresh=False, include_stats=False):
+    def state(self, *, write=False, source=None, local=False, refresh=False, swr=False, include_stats=False):
         resolved = _resolve_revisions(source) if source else None
         initial = resolved[:3] if resolved else None
         initial_pr = resolved[3:] if resolved and source["pr"] else None
@@ -975,18 +895,15 @@ class Review:
         elif not self.path.is_file() or not self.path.stat().st_size:
             raise ValueError("请先运行 init")
         if not write and not source:
-            raw, rec_source, last_pr, pr_meta = self._read_raw()
-            if not local and self._ensure_pr_synced(rec_source, last_pr, pr_meta, refresh):
-                raw, rec_source, last_pr, pr_meta = self._read_raw()
-            record = json.loads(raw) if raw else {"items": [], "comments": []}
-            state, migrated = self._build_state(
+            record = self._read_raw()
+            rec_source = record.get("source") if record else None
+            last_pr = record.get("last_pr") if record else None
+            pr_meta = record.get("pr_meta") if record else None
+            if not local and self._ensure_pr_synced(rec_source, last_pr, pr_meta, refresh, swr=swr):
+                record = self._read_raw()
+            yield self._build_state(
                 record, record["source"], write=False, initial=None, local=local, include_stats=include_stats
             )
-            yield state
-            if migrated and raw is not None:
-                with closing(sqlite3.connect(self.path, timeout=65)) as db, db:
-                    db.execute("UPDATE review SET data=? WHERE id=1 AND data=?", (json.dumps(record), raw))
-                self._db_cache = None
             return
 
         with closing(sqlite3.connect(self.path, timeout=65)) as db, db:
@@ -999,7 +916,7 @@ class Review:
             row = db.execute("SELECT data FROM review WHERE id=1").fetchone()
             record = json.loads(row[0]) if row else {"items": [], "comments": []}
             source = source or record["source"]
-            state, migrated = self._build_state(
+            state = self._build_state(
                 record,
                 source,
                 write=write,
@@ -1010,27 +927,17 @@ class Review:
             )
             yield state
             if write:
-                stored_reviewed = state.pop("stored_reviewed")
-                file_coverage = state.pop("file_coverage")
                 record.update(
                     source=source,
                     next_id=state.pop("next_id"),
                     items=state["items"],
-                    reviewed=stored_reviewed,
-                    auto_reviewed=state.pop("auto_reviewed"),
+                    reviewed=state.pop("stored_reviewed"),
                 )
-                if file_coverage:
-                    record["file_coverage"] = file_coverage
-                else:
-                    record.pop("file_coverage", None)
                 db.execute("REPLACE INTO review VALUES (1, ?)", (json.dumps(record),))
                 self._db_cache = None
                 if initial and source["pr"]:
                     self.cached_source = source
                     self.expires = monotonic() + 30
-            elif migrated:
-                db.execute("UPDATE review SET data=? WHERE id=1 AND data=?", (json.dumps(record), row[0]))
-                self._db_cache = None
 
 
 def validate_commit_file(state, sha, path):
@@ -1051,11 +958,6 @@ def _raw_file_diff(repo, sha, path):
         f":(literal){path}",
         f":(literal,exclude){path}/",
     )
-
-
-def file_diff(repo, state, sha, path):
-    validate_commit_file(state, sha, path)
-    return _raw_file_diff(repo, sha, path)
 
 
 def _raw_range_diff(repo, base, head, path):
@@ -1081,9 +983,99 @@ def validate_range_file(repo, state, base, head, path):
         raise ValueError("无效的范围或文件")
 
 
-def range_diff(repo, state, base, head, path):
-    validate_range_file(repo, state, base, head, path)
-    return _raw_range_diff(repo, base, head, path)
+def _unquote_git_path(quoted):
+    out = bytearray()
+    i = 0
+    n = len(quoted)
+    escapes = {
+        "a": 7,
+        "b": 8,
+        "t": 9,
+        "n": 10,
+        "v": 11,
+        "f": 12,
+        "r": 13,
+        '"': 34,
+        "\\": 92,
+    }
+    while i < n:
+        ch = quoted[i]
+        if ch == "\\" and i + 1 < n:
+            nxt = quoted[i + 1]
+            if nxt in escapes:
+                out.append(escapes[nxt])
+                i += 2
+                continue
+            if i + 3 < n and all(c in "01234567" for c in quoted[i + 1 : i + 4]):
+                out.append(int(quoted[i + 1 : i + 4], 8))
+                i += 4
+                continue
+        out.extend(ch.encode("utf-8"))
+        i += 1
+    return out.decode("utf-8", errors="replace")
+
+
+def _parse_diff_git_path(header_line, allowed=None):
+    rest = header_line[len("diff --git ") :].rstrip("\r\n")
+    if rest.startswith('"'):
+        i = 1
+        while i < len(rest):
+            if rest[i] == "\\":
+                i += 2
+                continue
+            if rest[i] == '"':
+                first = _unquote_git_path(rest[1:i])
+                return first.removeprefix("a/")
+            i += 1
+        return None
+    if rest.startswith("a/") and len(rest) >= 5 and (len(rest) - 5) % 2 == 0:
+        half = (len(rest) - 5) // 2
+        mid = 2 + half
+        if rest[mid : mid + 3] == " b/" and rest[2:mid] == rest[mid + 3 :]:
+            return rest[2:mid]
+    if allowed:
+        for path in allowed:
+            if rest == f"{path} {path}" or rest.endswith(f"/{path}"):
+                return path
+    return None
+
+
+def _split_git_diff(raw, allowed=None):
+    patches = {}
+    if not raw:
+        return patches
+    pos = 0
+    if not raw.startswith("diff --git "):
+        idx = raw.find("\ndiff --git ")
+        if idx == -1:
+            return patches
+        pos = idx + 1
+    n = len(raw)
+    while pos < n:
+        nxt = raw.find("\ndiff --git ", pos)
+        end = n if nxt == -1 else nxt + 1
+        chunk = raw[pos:end]
+        nl = chunk.find("\n")
+        header = chunk if nl == -1 else chunk[:nl]
+        path = _parse_diff_git_path(header, allowed=allowed)
+        if path is not None:
+            patches[path] = patches.get(path, "") + chunk
+        pos = end
+    return patches
+
+
+def _raw_range_diffs(repo, base, head, paths=None):
+    cmd = ["git", "--no-literal-pathspecs", "diff", *DIFF_OPTIONS, base, head, "--"]
+    if paths is not None:
+        cmd.extend(f":(literal){p}" for p in paths)
+    return run(repo, *cmd)
+
+
+def _raw_commit_diffs(repo, sha, paths=None):
+    cmd = ["git", "--no-literal-pathspecs", "show", "--format=", *COMMIT_DIFF_OPTIONS, sha, "--"]
+    if paths is not None:
+        cmd.extend(f":(literal){p}" for p in paths)
+    return run(repo, *cmd)
 
 
 def _decode_blob(raw):
@@ -1160,7 +1152,7 @@ def source_range(patch, data):
     raise ValueError("差异标题不对应源码行")
 
 
-def add_comment(repo, state, data):
+def add_comment(repo, state, data, *, review=None):
     required = {"item", "commit", "body"}
     optional = {"file", "line", "end_line", "quote", "expected_item_version", "base", "head"}
     if not required <= data.keys() <= required | optional or not text(data["body"]):
@@ -1208,11 +1200,23 @@ def add_comment(repo, state, data):
         if has_range:
             if not isinstance(path, str) or state["versions"]["files"].get(path) != sha:
                 raise ValueError("范围批注的提交须为文件最新版本")
-            note.update(source_range(range_diff(repo, state, data["base"], data["head"], path), data))
+            validate_range_file(repo, state, data["base"], data["head"], path)
+            patch = (
+                review._cached_range_diff_raw(data["base"], data["head"], path)
+                if review is not None
+                else _raw_range_diff(repo, data["base"], data["head"], path)
+            )
+            note.update(source_range(patch, data))
             note["outdated"] = False
             note["outdated_reason"] = None
         else:
-            note.update(source_range(file_diff(repo, state, sha, path), data))
+            validate_commit_file(state, sha, path)
+            patch = (
+                review._cached_diff_raw(sha, path)
+                if review is not None
+                else _raw_file_diff(repo, sha, path)
+            )
+            note.update(source_range(patch, data))
             is_old = state["versions"]["files"][path] != sha
             note["outdated"] = is_old
             note["outdated_reason"] = "file_changed" if is_old else None
@@ -1232,14 +1236,19 @@ def edit_comment(state, number, data, author):
         note["replies"].append(
             {"author": author, "body": data["reply"], "created": datetime.now(timezone.utc).isoformat()}
         )
-        note["last_author"] = author
-    elif set(data) == {"delete"} and data["delete"] is True:
-        if not note["resolved"]:
+    elif set(data) == {"body"} and text(data["body"]):
+        note["body"] = data["body"]
+        note["edited"] = datetime.now(timezone.utc).isoformat()
+    elif data.get("delete") is True and set(data) <= {"delete", "force"}:
+        force = data.get("force", False)
+        if not isinstance(force, bool):
+            raise ValueError("force 必须为布尔值")
+        if not note["resolved"] and not (force and author == "user"):
             raise ValueError("只能删除已解决的批注")
         comments.remove(note)
         return {"deleted": number}
     else:
-        raise ValueError("请提供 resolved、非空 reply 或 delete: true")
+        raise ValueError("请提供 resolved、非空 body、非空 reply 或 delete: true")
     note["last_author"] = _last_author(note)
     return note
 
@@ -1259,11 +1268,7 @@ def batch_comments(state, payload, author="agent"):
     for name, values in (("resolve", resolve_ids), ("reopen", reopen_ids), ("delete", delete_ids)):
         if not isinstance(values, list) or not all(type(x) is int for x in values):
             raise ValueError(f"{name} 必须为整数 ID 数组")
-    replied = []
-    resolved = []
-    reopened = []
-    deleted = []
-    touched = set()
+    reply_resolve_ids = set()
     for entry in replies:
         if (
             not isinstance(entry, dict)
@@ -1273,6 +1278,27 @@ def batch_comments(state, payload, author="agent"):
             or ("resolve" in entry and not isinstance(entry["resolve"], bool))
         ):
             raise ValueError("replies 条目须包含整数 id、非空 body 及可选布尔 resolve")
+        if entry.get("resolve"):
+            reply_resolve_ids.add(entry["id"])
+    resolve_set = set(resolve_ids) | reply_resolve_ids
+    reopen_set = set(reopen_ids)
+    delete_set = set(delete_ids)
+    conflict_res_reopen = sorted(resolve_set & reopen_set)
+    if conflict_res_reopen:
+        raise ValueError(
+            f"Conflicting batch operations (resolve and reopen) for comment IDs: {conflict_res_reopen}"
+        )
+    conflict_delete = sorted(delete_set & (resolve_set | reopen_set))
+    if conflict_delete:
+        raise ValueError(
+            f"Conflicting batch operations (delete with resolve/reopen) for comment IDs: {conflict_delete}"
+        )
+    replied = []
+    resolved = []
+    reopened = []
+    deleted = []
+    touched = set()
+    for entry in replies:
         cid = entry["id"]
         edit_comment(state, cid, {"reply": entry["body"]}, author)
         replied.append(cid)
@@ -1325,6 +1351,27 @@ def range_diff_api(review, query):
     return {"diff": review.cached_range_diff(base, head, path)}
 
 
+def diffs_params(query):
+    params = parse_qs(query, strict_parsing=True, max_num_fields=2)
+    keys = set(params)
+    if any(len(v) != 1 for v in params.values()):
+        raise ValueError("参数重复")
+    if keys == {"base", "head"}:
+        return "range", (params["base"][0], params["head"][0])
+    if keys == {"commit"}:
+        return "commit", (params["commit"][0],)
+    raise ValueError("需要 base 和 head，或 commit")
+
+
+def diffs_api(review, query):
+    mode, ref = diffs_params(query)
+    if mode == "range":
+        base, head = ref
+        return {"base": base, "head": head, "diffs": review.cached_range_diffs(base, head)}
+    (sha,) = ref
+    return {"commit": sha, "diffs": review.cached_commit_diffs(sha)}
+
+
 def file_content(review, query):
     sha, path = file_params(query)
     return review.cached_blob(sha, path)
@@ -1348,19 +1395,13 @@ PUBLIC_ASSETS = {
 def static_asset(name, compressed):
     body = (ASSETS / name).read_bytes()
     if compressed:
-        body = gzip.compress(body, compresslevel=1, mtime=0)
+        body = gzip.compress(body, compresslevel=6, mtime=0)
     return body, '"' + sha256(body).hexdigest() + '"'
 
 
 class UpstreamError(RuntimeError):
     pass
 
-
-PR_REVIEW_FLAGS = {
-    "approve": "--approve",
-    "request_changes": "--request-changes",
-    "comment": "--comment",
-}
 
 PR_MERGE_FLAGS = {
     "squash": "--squash",
@@ -1372,12 +1413,30 @@ PR_MERGE_FLAGS = {
 def _require_pr_source(review):
     if not review.path.is_file() or not review.path.stat().st_size:
         raise ValueError("请先运行 init")
-    raw, source, _, _ = review._read_raw()
-    if raw is None or not isinstance(source, dict):
+    record = review._read_raw()
+    source = record.get("source") if record else None
+    if record is None or not isinstance(source, dict):
         raise ValueError("请先运行 init")
     if not source.get("pr"):
         raise ValueError("仅 GitHub PR 支持此操作")
-    return source
+    return source, record.get("pr_meta")
+
+
+def _persist_pr_archived(review):
+    with closing(sqlite3.connect(review.path, timeout=65)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT data FROM review WHERE id=1").fetchone()
+        if not row:
+            return
+        record = json.loads(row[0])
+        raw_meta = record.get("pr_meta")
+        if isinstance(raw_meta, dict) and raw_meta.get("isArchived") is True:
+            return
+        meta = {**DEFAULT_PR_META, **raw_meta} if isinstance(raw_meta, dict) else dict(DEFAULT_PR_META)
+        meta["isArchived"] = True
+        record["pr_meta"] = meta
+        db.execute("UPDATE review SET data=? WHERE id=1", (json.dumps(record),))
+    review._db_cache = None
 
 
 def _run_gh_action(repo, *command):
@@ -1392,30 +1451,17 @@ def _run_gh_action(repo, *command):
 
 
 def pr_action(review, action_type, data):
-    source = _require_pr_source(review)
+    source, pr_meta = _require_pr_source(review)
     pr_num = source["pr"]
     if type(pr_num) is not int or pr_num < 1:
         raise ValueError("无效的 PR 编号")
+    if isinstance(pr_meta, dict) and pr_meta.get("isArchived"):
+        raise ValueError(ARCHIVED_REPO_ERROR)
+    github_slug = _pr_github_slug(source, pr_meta)
     cmd = ["gh", "pr", action_type, str(pr_num)]
-    if source.get("github"):
-        cmd.extend(["-R", source["github"]])
-    if action_type == "review":
-        if data.keys() - {"action", "body"}:
-            raise ValueError("包含不支持的字段")
-        action = data.get("action")
-        if not isinstance(action, str) or action not in PR_REVIEW_FLAGS:
-            raise ValueError("无效的审阅操作，仅支持 approve、request_changes、comment")
-        body = data.get("body", "")
-        if body is None:
-            body = ""
-        if not isinstance(body, str):
-            raise ValueError("body 必须为字符串")
-        if action in ("request_changes", "comment") and not body.strip():
-            raise ValueError("request_changes 和 comment 操作需要填写审阅意见")
-        cmd.append(PR_REVIEW_FLAGS[action])
-        if body.strip():
-            cmd.extend(["--body", body])
-    elif action_type == "merge":
+    if github_slug:
+        cmd.extend(["-R", github_slug])
+    if action_type == "merge":
         if data.keys() - {"method", "delete_branch"}:
             raise ValueError("包含不支持的字段")
         method = data.get("method")
@@ -1432,7 +1478,14 @@ def pr_action(review, action_type, data):
             raise ValueError("包含不支持的字段")
     else:
         raise ValueError("不支持的 PR 操作")
-    _run_gh_action(review.repo, *cmd)
+    try:
+        _run_gh_action(review.repo, *cmd)
+    except UpstreamError as exc:
+        if _ARCHIVED_ERROR_RE.search(str(exc)):
+            _persist_pr_archived(review)
+            _mark_repo_archived(review.repo, github_slug)
+            raise ValueError(ARCHIVED_REPO_ERROR) from exc
+        raise
     try:
         with review.head_lock, review.state(refresh=True, include_stats=True) as state:
             if review.last_head and state["head"] != review.last_head:
@@ -1444,6 +1497,10 @@ def pr_action(review, action_type, data):
 
 
 class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = 60
+    disable_nagle_algorithm = True
+
     def allowed_host(self, host):
         address, _, port = host.partition(":")
         if port != str(self.server.server_port):
@@ -1462,9 +1519,12 @@ class Handler(BaseHTTPRequestHandler):
             return False
 
     def accepts_gzip(self):
+        headers = getattr(self, "headers", None)
+        if not headers:
+            return False
         return any(
             re.fullmatch(r"gzip(?:\s*;\s*q=(?:1(?:\.0*)?|0\.\d*[1-9]\d*))?", item.strip(), re.IGNORECASE)
-            for item in self.headers.get("Accept-Encoding", "").split(",")
+            for item in headers.get("Accept-Encoding", "").split(",")
         )
 
     def asset(self, name, content_type="text/html; charset=utf-8"):
@@ -1501,6 +1561,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
         if use_gzip:
             self.send_header("Content-Encoding", "gzip")
         if tag:
@@ -1515,12 +1577,22 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
-        self.wfile.write(body)
+        if getattr(self, "command", None) != "HEAD":
+            self.wfile.write(body)
 
     def send_error(self, code, message=None, explain=None):
-        self.respond({"error": message or self.responses[code][0]}, code)
+        headers = getattr(self, "headers", None)
+        if headers is None or (
+            getattr(self, "command", None) == "POST"
+            and not getattr(self, "_body_read", False)
+            and (headers.get("Content-Length", "0") != "0" or "Transfer-Encoding" in headers)
+        ):
+            self.close_connection = True
+        default_msg = self.responses.get(code, ("Error",))[0]
+        self.respond({"error": message or default_msg}, int(code))
 
     def handle_api(self):
+        self._body_read = False
         host = self.headers.get("Host", "")
         scheme = "https" if isinstance(self.connection, ssl.SSLSocket) else "http"
         origin = f"{scheme}://{host}"
@@ -1547,18 +1619,20 @@ class Handler(BaseHTTPRequestHandler):
     def dispatch(self, path, query):
         return self.panel(self.server.review, path, query)
 
-    def panel(self, review, path, query):
+    def panel(self, review, path, query, *, on_post=None):
         if self.command == "POST":
-            return self.post(review, path)
+            return self.post(review, path, on_result=on_post)
         if path == "/":
             return self.asset("index.html")
         if path == "/api/state":
             refresh = parse_qs(query).get("refresh") == ["1"]
-            with review.head_lock, review.state(refresh=refresh, include_stats=True) as state:
+            with review.state(refresh=refresh, swr=not refresh, include_stats=True) as state, review.head_lock:
                 if review.last_head and state["head"] != review.last_head:
                     print("SHOW_ME_CHANGE_HEAD", state["head"], flush=True)
                 review.last_head = state["head"]
             return self.respond(state, etag=True)
+        if path == "/api/diffs":
+            return self.respond(diffs_api(review, query), etag=True, immutable=True)
         if path == "/api/diff":
             return self.respond(diff(review, query), etag=True, immutable=True)
         if path == "/api/range":
@@ -1567,27 +1641,26 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(file_content(review, query), etag=True, immutable=True)
         self.send_error(404)
 
-    def post(self, review, path):
+    def post(self, review, path, *, on_result=None):
         if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
             return self.send_error(403, "禁止跨站写入")
         if self.headers.get_content_type() != "application/json":
             return self.send_error(415, "需要 application/json")
         size = int(self.headers.get("Content-Length", "0"))
-        if size == 0 and path in ("/api/pr/close", "/api/pr/reopen"):
-            data = {}
-        else:
-            if not 0 < size <= 1048576:
-                raise ValueError("请求长度无效")
-            data = json.loads(self.rfile.read(size))
-            if not isinstance(data, dict):
-                return self.send_error(400, "需要 JSON 对象")
+        if not 0 < size <= 1048576:
+            raise ValueError("请求长度无效")
+        raw_body = self.rfile.read(size)
+        self._body_read = True
+        data = json.loads(raw_body)
+        if not isinstance(data, dict):
+            return self.send_error(400, "需要 JSON 对象")
         if path == "/api/reviewed":
             with review.state(write=True) as state:
                 result = mark_reviewed(state, data)
         elif path == "/api/comments":
             with review.state(write=True, include_stats=("base" in data or "head" in data)) as state:
-                result = add_comment(review.repo, state, data)
-        elif path in ("/api/pr/review", "/api/pr/merge", "/api/pr/close", "/api/pr/reopen"):
+                result = add_comment(review.repo, state, data, review=review)
+        elif path in ("/api/pr/merge", "/api/pr/close", "/api/pr/reopen"):
             result = pr_action(review, path.rsplit("/", 1)[1], data)
         else:
             match = re.fullmatch(r"/api/comments/([1-9][0-9]*)", path)
@@ -1598,7 +1671,10 @@ class Handler(BaseHTTPRequestHandler):
                     result = edit_comment(state, int(match[1]), data, "user")
             except LookupError as exc:
                 return self.send_error(404, str(exc))
+        if on_result is not None:
+            on_result(result)
         self.respond(result)
+        return result
 
     do_GET = do_POST = handle_api
 
@@ -1686,32 +1762,19 @@ def _stored_file_progress(stored, repo, base, head):
     if not (repo and base and head and Path(repo).is_dir()):
         return 0, 0
     stored_reviewed = stored.get("reviewed")
-    if not isinstance(stored_reviewed, dict):
-        stored_reviewed = {}
-    stored_files = stored_reviewed.get("files")
-    if not isinstance(stored_files, dict):
-        stored_files = {}
-    file_cov = stored.get("file_coverage") if isinstance(stored.get("file_coverage"), dict) else {}
-    auto_reviewed = stored.get("auto_reviewed") if isinstance(stored.get("auto_reviewed"), dict) else {}
+    stored_files = stored_reviewed.get("files") if isinstance(stored_reviewed, dict) else None
+    if not isinstance(stored_files, dict) or not stored_files:
+        return 0, 0
     try:
         stats = diff_stats(repo, base, head)
         if not stats:
             return 0, 0
-        if not stored_files:
-            return 0, len(stats)
         commits = list(history(repo, base, head, include_stats=False))
         latest_files = {path: c["sha"] for c in commits for path in c["files"]}
-        mini_state = {
-            "commits": commits,
-            "items": stored.get("items", []),
-            "stats": stats,
-            "versions": {"files": latest_files, "items": {}},
-        }
-        mini_state["reviewed"], mini_state["stale_files"] = project_reviewed(
-            stored_reviewed, auto_reviewed, file_cov, mini_state
+        reviewed = sum(
+            1 for path in stats if latest_files.get(path) and stored_files.get(path) == latest_files[path]
         )
-        progress = file_progress(mini_state)
-        return len(progress["read"]), progress["total"]
+        return reviewed, len(stats)
     except ERRORS:
         return 0, 0
 
@@ -1739,6 +1802,7 @@ def read_review_summary(file, *, fallback_repo=None):
     )
     raw_meta = stored.get("pr_meta")
     pr_state = _opt_str(raw_meta.get("state")) if isinstance(raw_meta, dict) else None
+    pr_archived = bool(raw_meta.get("isArchived")) if isinstance(raw_meta, dict) else False
     raw_repo = source.get("repo")
     repo = raw_repo if raw_repo and Path(raw_repo).is_dir() else fallback_repo
     base_ref = None if pr_num else source.get("base")
@@ -1757,10 +1821,7 @@ def read_review_summary(file, *, fallback_repo=None):
         "title": source.get("title") or (last_pr_title if pr_num else None) or file.stem,
         "pr": pr_num,
         "pr_state": pr_state,
-        "repo": repo,
-        "base_ref": base_ref,
-        "head_ref": head_ref,
-        "base": base,
+        "pr_archived": pr_archived,
         "head": head,
         "topics": len({i["group"] for i in items if isinstance(i, dict) and "group" in i}),
         "notes": counts["open"],
@@ -1773,12 +1834,15 @@ def read_review_summary(file, *, fallback_repo=None):
     }
 
 
+_SUMMARY_PR_META_KEYS = ("state", "isDraft", "isArchived", "mergeable", "reviewDecision")
+
+
 def summarize_state(state):
     files = file_progress(state)
     covered_commits = {sha for item in state.get("items", []) for sha in item.get("commits", ())}
     uncovered_commits = [c["sha"] for c in state.get("commits", []) if c["sha"] not in covered_commits]
     counts = comment_counts(state.get("comments", []))
-    return {
+    summary = {
         "review": state["review"],
         "title": state["title"],
         "base": state["base"],
@@ -1791,6 +1855,13 @@ def summarize_state(state):
         "comments": counts,
         "ready": not files["unread"] and not files["stale"] and not counts["open"],
     }
+    pr_num = state.get("pr")
+    if pr_num is not None:
+        raw_meta = state.get("pr_meta")
+        meta = raw_meta if isinstance(raw_meta, dict) else {}
+        summary["pr"] = pr_num
+        summary["pr_meta"] = {key: meta.get(key, DEFAULT_PR_META[key]) for key in _SUMMARY_PR_META_KEYS}
+    return summary
 
 
 def _read_db_source(file):

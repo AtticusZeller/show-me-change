@@ -1,170 +1,102 @@
 # Show Me Change 分主题实战验证手册（By-Theme Playbook）
 
-本手册按 7 大主题沉淀历史实测与线上漏测教训，供开发者（改完代码自检）与独立验证者（PR 验收与日常巡检）按改动面路由使用。面向用户的 `show-me-change` 工作流技能位于独立的 `skills` 仓库，本仓库内技能为 `.agents/skills/verify-show-me-change/SKILL.md`。
-
-**全局安全边界**：
-- 所有写入类测试与 GitHub PR 操作栏测试（`Approve` / `Request changes` / `Merge` / `Close`）一律在隔离临时仓 + `--port 0` + mock `gh` 环境下执行，严禁对真实 GitHub PR 发起写请求。
-- 线上 `http://127.0.0.1:42739/` 仅限只读抽样（Playwright 必须拦截非 `GET` 请求），禁止重启系统服务。
+环境要求、7 合一门禁命令、隔离边界与 `42739` 只读铁律统一见 [SKILL.md](../SKILL.md)。本手册按 7 大主题沉淀现役回归契约与历史漏测教训，供按改动面路由使用。
 
 ---
 
-## 主题 1：首页 Hub、协作信号、多仓库同步与返回刷新
+## 主题 1：单壳 `Reviews` 边栏、纯 PR Hub、同步浮层与 SWR 传输层
 
-### 历史漏测教训
-1. **后退命中旧 SSR 缓存导致批注角标消失**：进入 PR 写批注后点击浏览器后退，命中 `GET /` 的历史/SSR 旧状态，刚新增的批注数不更新。
-2. **冷开 PR 与 30s TTL 同步 `gh pr view` 阻塞**：`Review.state()` 与 `active_range()` 在 30s 过期后同步调 `gh pr view`，导致冷开 PR（甚至已合并 PR）首屏卡顿 0.85–1.81s，阅读满 30s 切文件突发 ~650ms 延迟。
-3. **无尾斜杠路由 404 与不存在 slug 首页 200**：访问 `/r/OWNER/REPO/local/KEY` 缺 `/` 直接 404；访问不存在的 `/r/OWNER/REPO/local/NONEXISTENT/` 首页仍返 200 HTML，直到请求 `/api/state` 才暴露 404。
-4. **手机端同步失败浮层 `#syncPop` 点击穿透**：浮层无全屏遮罩，点外部空白关闭时直接穿透误触底部 PR 卡片或仓库胶囊。
-5. **Hover 预热副作用**：仅悬停未打开的 PR 卡片就在磁盘创建了 `pr-<N>.sqlite3`。
+### 回归防线与教训
+1. **单壳零刷新切换与聚焦铺满**：`assets/index.html` 通过 SSR `<script id="hubBoot">` 注入首屏数据，左侧 `#hubSidebar` 支持 `pushState` 零整页刷新切换 PR 与 `popstate` 前进/后退，连续 0ms 快切多条 PR 必须稳定落定最终 PR（不得卡死在 `Loading...`）；点击 `#focusToggleBtn`（`⤢` / `[`）折叠边栏时 `#workspacePane` 必须展开至 `>= 95%` 视口宽度，不得被 CSS Grid 挤压。
+2. **同步失败浮层 `#hubSyncPop` 防遮挡与防穿透**：`#hubSyncPop` 必须位于 `#hubPopBackdrop` 之上确保 `#hubRetrySyncBtn` 可点；二次点击或聚焦 `#hubSyncBtn` 二次按 `Enter` 仅关闭浮层不发 `POST /api/sync`，点击外侧 PR 行不可穿透切换 PR。
+3. **纯 GitHub PR 路由与归档分组**：仅展示 GitHub PR（`/r/OWNER/REPO/pr/N/`；缺尾斜杠 `301` 补全，`/local/` 路由返 `404` 英文错误体）；归档仓库 PR 归入 `Closed` 并标示 `Archived`，不得混入 `Open`。
+4. **Hover 预热零副作用与暖态 SLA**：悬停未打开 PR 触发 `/api/state?prefetch=1` 须返 `204` 且零磁盘 `.sqlite3` 落盘；HTTP/1.1 Keep-Alive + `gzip` + SWR 暖态 `/api/state < 150ms`。
 
-### 验证手法
-- 启动隔离 `hub.py --port 0 --root <tmp> --cache <tmp>/cache`（含 mock `gh`，至少 2 个仓库、含 `OPEN`/`MERGED` PR 与同名本地审阅）。
-- 核对首屏 SSR 注入、`/api/pulls?scope=open&slim=1` ETag + `If-None-Match` 返回 `304`、「进行中 / 历史」双栏懒加载、搜索与仓库胶囊精确筛选，以及列表行协作信号（`待复核` / 未解决批注 / `已阅 k/n` / `✓ 已阅` / `本地`）。
-- 实测「首页 → 进 PR 留批注并标已阅 → 点击返回箭头 & 浏览器 `go_back()` → 检查首页协作信号与批注角标是否自动校准」。
-- 实测带/不带尾斜杠 URL、不存在的 local/PR slug、手机 `390×844` 下点击 `#syncBtn` 浮层外侧防穿透，以及只读命令 `hub.py inbox [--awaiting agent|human]` 和 `hub.py list`。
-
-### 真实证据要求
-- 截图：`hub-1440.png`、`hub-390.png`、`hub-sync-pop-390.png`（确认无溢出且无误跳转）。
-- 指标：首屏与 `304` 命中状态码、`go_back()` 后首页批注与已阅计数与磁盘 SQLite 一致、`pageerror=0`、`console.error=0`、非预期 HTTP `>=400 = 0`。
+### 验证手法与证据
+- 隔离 Hub（含 mock `gh`、≥2 仓库、`OPEN`/`MERGED` 与归档 PR）+ `verify-live.py` 4 视口只读巡检：核对零刷新切 PR 与 0ms 连续快切（`window.__hubShellToken` 不变）、`#focusToggleBtn` 折叠/恢复宽度、三分组展开、仓库胶囊精确筛选、`#hubSearchInput`/`Esc`、Sync 失败浮层（含键盘二次 `Enter`）与手机 `#hubMenuBtn` 抽屉。
+- 证据：`hub-1440x900.png`、`hub-390x844.png`、`hub-360x740.png`、`hub-844x390.png`、`390x844-drawer.png`；HTTP/1.1 + `gzip` + ETag `304`、`max_warm_state_ms < 150`、`/local/ -> 404`、`pageerror=0`。
 
 ---
 
-## 主题 2：Linear 多文件纵向 Diff 流、已阅自动折叠、`Diff` 术语与 Markdown 全文
+## 主题 2：多文件 `Diff` 流、悬停 Markdown 预览折叠、上下文展开与三态阅读
 
-### 历史漏测教训
-1. **`README.md` 相对链接崩溃（线上漏测 `72e2e9d`）**：新版阅读器重构 DOM 后，未在真实含相对链接的 Markdown 上验证，`markdown.js` 找不到旧选择器导致整篇全文无法渲染。
-2. **Markdown 表格挤成“单字竖条”**：`.md-body` 全局 `overflow-wrap: anywhere` + `table { display: block }`，导致宽表格在桌面与手机被压成单字竖排且无法自然横向滚动。
-3. **文档内所有链接完全“隐身”**：全局 `a { color: inherit; text-decoration: none; }` 覆盖了 `.md-body`，手机端无 hover 完全看不出链接可点。
-4. **锚点遮挡与跨文件 `#锚点` 丢失**：目录锚点跳完被吸顶栏盖住；点击 `other.md#section` 切文件后丢弃 `#section`。
-5. **Frontmatter 截断、长文件退化与术语混用**：展开 YAML frontmatter 时长 `description` 单行横滚；`>1500` 行源码切「全文」后行号消失；长行横滚时短行背景与 hunk 栏截断；旧版界面混用「差异」「原文」「预览」文案，在移动端单按钮上与激活态反向误导。
+### 回归防线与教训
+1. **三态模式（`diff` / `preview` / `full`）与仅 `.md` 悬停切换**：`.card-float-tools` 默认隐藏（`opacity: 0; pointer-events: none`），仅卡片悬停或 `:focus-visible` 显现（点击离开即隐藏）；纯图标 `[</>|doc]` `.float-mode-pill` **仅渲染在 `.md` 卡片**（`diff` / `preview` 切换，tooltip `Show source diff` / `Show Markdown preview`），非 `.md` 源码卡片 0 个 `.float-mode-pill`（仅保留悬停 `.float-comment-btn`）；所有文件的 `full` 完整阅读统一由卡片 `⋯` 菜单 `View full file` 进入，并配悬停 `.float-back-diff` 返回 `diff`。
+2. **Markdown `preview` 折叠与差异高亮边界**：`preview` 复用 `assets/markdown.js` `renderMarkdownDiffPreview`，未改块与未改表格行折叠为 `.md-preview-fold`（点击展开），单行替换段落标记 `.md-diff-mod`，修改表格带琥珀色左边框 `.table-wrap.md-diff-table-mod` 与 `thead` 差异底色；真实含相对链接、YAML frontmatter（HTML 转义防 XSS）、同文件/跨文件 `#锚点`（`rect.top >= headBottom`）与 8+ 列宽表格（`.table-wrap` 横滚）零崩溃。
+3. **单 RTT `/api/diffs`、`↕ N unchanged lines` 展开与底部 Scroll-Spy**：初始 Diff 流收敛为单次 `GET /api/diffs`（`diffs=1, range=0`）；多块差异点击 `.hunk-expand-pill` 通过 `/api/file` 展开 `.dline.ctx-expanded`；滚到底部后侧栏必须锁定最后一个文件，不得被 `spyObserver` 回跳至倒数第二个文件。
+4. **折叠未加载卡片评论与 `>3000` 行大文件对齐**：对已折叠且尚未加载的卡片执行 `⋯ -> Add file comment` 后，异步展开加载完成时 `.file-comments-slot .composer` 必须保持打开不丢失；`.raw-chunk-row` 的 `.rn` 与 `.rc` 保持一致 `20px` 行高防行号漂移。
 
-### 验证手法
-- **Linear 风格多文件纵向 Diff 流与已阅自动折叠**：构造 ≥5 个改动文件（含多级目录、增/删/改、>1500 行大文件与 >200 字符超长行），验证文件视图按纵向流式平铺展示、侧栏目录与 `j`/`k` 快速定位滚动同步；将某个文件标为「已阅」后立即自动折叠为紧凑标题行，再次点击可重新展开查看或撤销已阅，刷新后已阅与折叠状态保持一致；当后续新提交改到该文件时自动解除已阅并恢复展开。
-- **`Diff` 专业术语检查**：核对桌面端分段按钮与移动端模式切换按钮统一使用 `Diff` 与 `全文`（无旧版「差异」「原文」「预览」残留），激活态文案与当前展示内容语义一致。
-- **必用真实复杂度 Markdown 夹具**：同时包含 YAML frontmatter（含超长 `description` 和 HTML 字符防 XSS）、同文件目录 `#锚点`、PR 内跨文件相对链接（带 `#锚点`）、PR 外仓库相对链接、外链、8+ 列宽表格、行内 `` `code` `` 与代码块。
-
-### 真实证据要求
-- 截图：`diff-stream-1440.png`、`diff-collapsed-read-1440.png`、`diff-longline-1440.png`、`md-full-1440.png`、`md-table-390.png`、`raw-large-1440.png`。
-- 指标：已阅文件自动折叠后可展开且刷新持久化；`Diff / 全文` 术语检查通过；`.md-body a[href]` 与正文颜色/下划线有显著区分；表格列宽未发生单字竖排；锚点点击后目标标题 `getBoundingClientRect().top >= headerBottom`；XSS 注入按纯文本转义（`<strong>` 节点数为 0）。
+### 验证手法与证据
+- 验证 ≥10 文件多级目录 PR（含多 hunk 源码、复杂 `.md`、>3000 行大文件与 >200 字符长行）：核对单次 `/api/diffs`、`Files N` 折叠、`Filter files...` + `Esc`、仅 `.md` 悬停切换与 `.md-preview-fold`/`.md-diff-mod`、源码 `⋯ -> View full file` + `Back to diff`、`↕ N unchanged lines` 展开、底部 Scroll-Spy、折叠卡片 `Add file comment`、`☐ Reviewed` 自动折叠与橙色 `.stale-pill` 闭环。
+- 证据：`desktop-multi-file-stream.png`、`desktop-collapsed.png`、`w9c-md-preview.png`、`w12-code-card-hover.png`、`pr-*-md-preview-1440x900.png`；`diffs=1, range=0`、XSS `<strong>` 为 `0`、锚点无遮挡。
 
 ---
 
-## 主题 3：概览、主题一键全已阅、PR 描述面板与 GitHub PR 操作栏
+## 主题 3：双栏 `Overview`、PR 胶囊菜单、通用批注与归档只读态
 
-### 历史漏测教训
-1. **外部技能文档与 UI 契约脱节**：`review.py:update()` 曾强校验过时字段，而概览未渲染或未联动主题已阅状态，导致人类看不出一眼进度、冷启动 Agent 写死无用字段。
-2. **概览往返跳文件丢滚动位置**：从概览中下部点击文件胶囊跳到文件 Diff 流，再切回概览直接回到顶部（`outlineScrollY` 丢失）。
-3. **手机端隐藏 `.hero` 致上下文失明**：无主题 PR 或切到文件视图时，手机 `390px` 隐藏 PR 标题、总改动 `+增/-删`、已阅计数 `k/n` 与提交切换器，同名文件无法辨认完整路径。
-4. **长行内代码撑宽手机概览**：概览文本含较长 `` `identifier` `` 时在 `390px` 撑宽溢出。
-5. **高危 PR 操作缺防误点保护**：`Merge` / `Close` 若单击即发请求极易误合并或误关 PR；本地审阅或已合并 PR 暴露操作按钮会产生误导或 400 报错。
+### 回归防线与教训
+1. **双栏布局、去重文件树与共享主题 `Undo`**：默认落入 `.overview-layout`，左侧呈现无边框中文主题摘要（点击 `Mark all reviewed` 若联级影响共享文件主题，Toast 提示影响主题数并提供 `Undo` 按钮一键还原）、可折叠 `PR Description`（内链 PR 自动渲染 `.pr-ref-pill`，支持 `#prHoverCard` 悬停预览与零刷新跳转）、底部 `#ovCommentForm`（`Leave a comment...` 创建 `#ovGeneralThreads` 通用批注）与 `Activity`；右侧 `.ov-rail` 展示按主题去重或语义分组缩进树，严禁出现 `(root)` 或同一共享文件重复项。
+2. **PR 胶囊下拉菜单与高危二次确认**：点击 `#prGhBtn` 弹出 `#prPillMenu`（`Open in GitHub`、`Copy GitHub URL`、`Copy branch name`、`Copy checkout command`、`Copy pull request number` 等，`Esc` 关闭）；`Merge` 与 `Close PR` 必须二次确认（确认前 0 次 `gh` 调用，全站无 `Approve` 按钮），操作后左侧边栏即时迁组。
+3. **归档与只读边界**：归档 PR 仅显示唯一一枚 `.pr-state-pill.archived`（`#heroArchivedPill`）与 `#prGhBtn`，0 写操作按钮，直接 `POST /api/pr/*` 返回 HTTP `400` 英文友好提示（不泄露 GraphQL/堆栈）；`READ`/`TRIAGE` 权限显示 `Read-only`。
 
-### 验证手法
-- **概览与 PR 描述**：构造多主题（含跨文件条目、长 `` `code` `` 词条）、长 PR 正文以及 0 主题纯代码 PR 三类样本；验证主题卡一键「全已阅」与文件已阅/自动折叠联动、刷新持久化、T3 Code 风格 PR 描述面板折叠/展开、概览点击文件胶囊往返滚动位置恢复。
-- **Linear 风格 GitHub PR 操作栏（仅隔离仓 + mock `gh`）**：
-  - 验证操作栏提供 `Approve`、`Request changes`、`Merge`（下拉选 merge/squash/rebase）与 `Close` 及 `GitHub ↗` 外链。
-  - **二次确认防误点**：首次点击 `Merge`（或选择合并方式后）与 `Close` 仅进入二次确认态，mock `gh` 调用次数必须为 `0`；取消确认后不发请求；明确二次确认后才触发后端接口，核对 mock `gh` 收到的精确参数与 UI 状态刷新。
-  - **边界与异常**：核对 `Approve` 与 `Request changes`（含空说明校验或正文透传）；模拟 mock `gh` 返回非零/合并冲突时前端清晰报错且不误改状态；核对本地审阅隐藏 PR 操作栏、已合并/已关闭 PR 禁用对应操作。
-
-### 真实证据要求
-- 截图：`outline-1440.png`、`outline-390.png`、`pr-desc-toggle-1440.png`、`pr-actions-confirm-1440.png`、`notopic-pr-390.png`。
-- 指标：主题一键「全已阅」后刷新与 CLI `status --summary` 一致；mock `gh` 日志证明首次点击 `Merge`/`Close` 零调用、二次确认后参数完全匹配；双视口 `scrollWidth <= innerWidth`；零主题无正文 PR 时 `#viewSwitch` 正确隐藏且按钮不漂移。
+### 验证手法与证据
+- 隔离仓 + mock `gh` 核对去重文件树无 `(root)`、共享主题 `Mark all reviewed` 联级 Toast + `Undo`、PR 内链胶囊跳转与 `go_back()`、底部通用批注创建/回复/编辑/直接删除、PR 胶囊菜单、二次确认（确认前 0 调用、确认后带 `-R`）、左侧分组即时迁移及归档直调 POST `400`。
+- 证据：`overview.png`、`w9c-pr-pill-menu-1440.png`、`w9c-pr-hover-card.png`、`w9c-overview-comment.png`、`archived-readonly.png`。
 
 ---
 
-## 主题 4：单次提交筛选、净差异语义与底基变更
+## 主题 4：双行 `Commits N` 弹层、悬停详情卡与单提交净差异
 
-### 历史漏测教训
-1. **手机端提交弹层 `#scopePop` 向右严重溢出**：在 `390×844` 与 `360×740` 点开「N 次提交」弹层，弹层 `right` 溢出视口触发整页缩放。
-2. **手机端切单次提交后失去退出入口**：进入文件视图后若曾选中单次提交，用户既看不到当前处于单提交筛选态，也找不到清除按钮。
-3. **净差异与单次提交统计混淆**：中间提交新增又被后续提交删除的文件（净改动为 0）在「全部净改动」与单次提交下文件列表、增删行数必须严格对齐 `git diff --no-renames --numstat` 与 `git show --diff-merges=first-parent`。
+### 回归防线与教训
+1. **双行结构与视口边界**：`Diff` 子工具栏 `#scopeToggle` 打开 `#scopePop`，每条 `.scope-commit` 含 `.scope-subj` + `.scope-meta`，桌面悬停触发 `#commitHoverCard`；移动端收敛在 `#mDrawer .m-commits` 并通过 `#mScopeClear` 一键返回 `All commits`。
+2. **净差异口径一致**：中间提交增删抵消的临时文件在 `All commits` 下排除、在对应单提交下可见，与 `git diff --no-renames --numstat` / `git show --diff-merges=first-parent` 完全一致。
 
-### 验证手法
-- 使用至少 3 个提交的夹具（包含：提交 A 新增临时文件、提交 B 删除该文件、提交 C 修改核心文件）。
-- 桌面 `1440` 与手机 `390`/`360` 均打开提交下拉菜单，测量弹层 `getBoundingClientRect().right <= innerWidth`；切换单次提交核对多文件 Diff 流、增删计数与概览过滤；点击清除按钮恢复「全部净改动」。
-- 结合变基或更新 `base` 场景，核对切换回全部净改动时的统计刷新与 `base_changed` 横幅展示。
-
-### 真实证据要求
-- 截图：`scope-pop-1440.png`、`scope-pop-390.png`、`scope-pop-360.png`。
-- 指标：弹层左右边界完全在 `[0, innerWidth]` 内、整页 `scrollWidth === innerWidth`、单提交与净差异统计与 `git` 原生输出 100% 吻合。
+### 验证手法与证据
+- 桌面 `1440` 与移动 `390` / `360` / `844×390` 核对弹层边界在 `[0, innerWidth]` 内、`Esc` 关闭、单提交 `/api/diffs?commit=...` 与净差异统计吻合。
+- 证据：`commits-popover.png` 与 `verify-live.py` 多视口报告。
 
 ---
 
-## 主题 5：多轮人机批注、未改文件保留、`base_changed` 横幅与 `expected_item_version` 冲突
+## 主题 5：左槽 `💬` Draft 批注、线程编辑/直接删除与多轮并发冲突
 
-### 历史漏测教训
-1. **任意新提交导致未改文件批注集体 `outdated` 并从 Diff 蒸发**：Agent 仅修改文件 A 推新 commit，未改动的文件 B 的批注曾因绑定全局 `head` 全部变 `outdated: true`，侧栏红点与行内卡片消失，收件箱 `↗` 跳过去找不到气泡。
-2. **`base` 变基/切换无感知**：PR 目标分支或 `base` 变动后，审阅者若未获醒目提醒，容易在陈旧基线上继续沿用旧已阅进度或旧行锚点。
-3. **`expected_item_version` 400 冲突被静默重试覆盖**：当概览条目在后台被 Agent 更新后，客户端携旧 `expected_item_version` 提交批注触发 HTTP `400`；若前端静默剥离版本字段重发，会把人类基于旧文案写的批注错误挂到新条目上。
-4. **多轮同步断层与 `Esc` 穿透**：正在写批注切回前台未提示更新或丢失草稿；在收件箱点「回复」后按一次 `Esc` 穿透关闭收件箱；手机端微滑 Diff 或关 `#mDrawer` 误弹批注框；手机 `390px` 收件箱长路径裁切 `↗`。
+### 回归防线与教训
+1. **左槽 `💬` 独占触发与正文自由选区**：点击或双击 Diff 正文 `.code` 严禁打开 `.composer`；仅左槽悬浮 `.line-comment-btn` / `.lno` 打开 Draft 批注卡（空输入禁用提交，输入后启用 `Comment` 提交）。
+2. **Web 编辑/直接删除、已解决条目跳转与 `Esc` 聚焦**：线程卡片底部常驻 `.c-reply-bar`（`Leave a reply...`），悬停展示 `Resolve` 与 `⋯`（`[data-thread-menu]`）弹出 `#floatingMenu`：Web 端支持 `Edit...`（在 Inbox `.c-edit-form` 中即使焦点位于 `Save` 按钮，按 `Escape` 仍须关闭编辑表单且不退出 Inbox）与直接 `Delete` 任意批注（含未解决，`force: true`）；从 Inbox 点击已解决的 Overview 条目批注 `↗`，必须在 Overview 渲染对应 `.inline-thread[data-cid]`；CLI `delete` 仍严格仅允许删除已解决线程。
+3. **跨提交未改保留与已改双信号**：仅改文件 A 推新 commit 时，未改文件 B 保持内联批注与已阅折叠；已改文件 A 自动解除已阅展开、展示橙色 `.stale-pill`（`Modified after review`）与侧栏 `.stale-dot`，旧批注收敛至 `.stale-banner`（`Outdated comments (N)`），重勾 `Reviewed` 后胶囊消失并折叠。
+4. **冲突防护与 `pendingRender`**：`expected_item_version` 或 `base` 变更返回 `400` 时仅发 1 次 `POST /api/comments` 并保留草稿；编写中后台新回复缓冲在 `pendingRender`，关闭输入框立即冲刷不丢。
 
-### 验证手法
-- **3 轮跨提交闭环**：文件 A + 文件 B + 概览条目留批注 → 标文件 A 与 B 已阅 → Agent 用 CLI `comments --needs-reply` 读取、仅修改文件 A 推新 commit、执行 `update --expected-head` 与 `reply --body-file -` → 人类刷新/回前台核对：
-  - 未改文件 B：已阅状态保持，批注保持 `outdated: false` 且内联可见；
-  - 已改文件 A：进入 `stale_files` 自动解除已阅并展开复审，旧批注清晰标注 `outdated`（`file_changed`）与过时横幅；
-  - 收件箱过滤、回复、`↗` 跳转、解决→重开→删除（未解决拦截）全链路畅通。
-- **`base_changed` 横幅验证**：在隔离夹具中推进或变更 `base`（或注入 `base_changed` 状态），核对顶部明确展示 `base_changed` 提醒横幅，桌面 `1440` 与手机 `390` 无遮挡、无横向溢出。
-- **`expected_item_version` 400 不静默重发验证**：在概览页打开条目批注框输入草稿后，后台用 CLI `update` 修改该条目文案使 `item_version` 变更；点击提交并监听网络请求：
-  - 验证前端仅发出 **1 次** `POST /api/comments`（携带原 `expected_item_version`），服务端返回 `400`；
-  - 验证前端**不发起**第 2 次去掉版本字段的重试请求；
-  - 验证页面明确弹出冲突提示、**保留人类已输入的草稿文本**并引导刷新后核对。
-
-### 真实证据要求
-- 截图：`comment-inline-1440.png`、`after-new-commit-untouched-file.png`、`base-changed-banner-1440.png`、`base-changed-banner-390.png`、`item-version-400-conflict.png`、`inbox-longpath-390.png`。
-- 指标：未改文件 B 批注在新提交后内联数量与 `outdated=false` 保持不变；`POST /api/comments` 在 `expected_item_version` 冲突时请求数严格等于 `1`、返回 `400` 且草稿保留；`Esc` 逐层关闭；未解决线程调用 `delete` 必返错误。
+### 验证手法与证据
+- 由 `verify-e2e.py` 与 `verify-ui.py` 固化 3 轮跨提交闭环、左槽 Draft 提交、编辑/`Escape` 关闭/直接删除、已解决条目跳转、冲突单次 POST 与 >5 文件懒加载 `↗` 跳转（目标行稳停视口内、侧栏 `aria-current="true"` 不被抢），收口后 `status --summary` 返回 `ready: true`。
+- 证据：`w9c-draft-composer.png`、`w9c-thread-menu.png`、`e2e-report.json`（含全链路标志位与 `f9_jump_check`）。
 
 ---
 
-## 主题 6：V3 Agent CLI 全命令清单与外部技能契约一致性
+## 主题 6：V3 Agent CLI 契约与深链持久化
 
-### 历史漏测教训
-1. **废弃链接参数与深链刷新劫持**：早期外部 `skills` 仓库文档曾残留旧版分栏/分组 URL 参数，被新版 UI 静默剥离或落入错误视图；前端自己写入的 `/?file=path` 刷新时曾被 `fetchState()` 漏判踢回 `?view=outline`。
-2. **CLI 能力与批量协作缺口**：缺少 `--pr <N>` 目标定位、`status --summary` 紧凑摘要、`comments` 按回复状态/文件/条目过滤、`reply --body-file --resolve`、多 ID 批量 `resolve/reopen/delete`、`batch` 原子操作、`update --replace --expected-head` 以及跨仓库 `hub inbox|list`。
+### 回归防线与教训
+1. **纯 PR 输出契约**：`hub.py list` 与 `hub.py inbox` 仅输出 GitHub PR（URL 统一 `/r/OWNER/REPO/pr/N/`），排除未绑定 PR 的本地记录与非活跃 PR（除非 `--all`）。
+2. **V3 CLI 与深链稳定**：`--pr <N>`、`status --summary`、`comments` 过滤、`reply --body-file - --resolve`、多 ID `resolve`/`reopen`/`delete`（仅已解决）、`batch` 原子回滚与 `update --replace --expected-head <sha>` 必须稳定；`?view=outline`、`?view=files`、`?file=...`、`?mode=preview`、`?mode=full`、`?panel=comments`、`?commit=...` 在 `reload()` 与前进/后退下不漂移。
 
-### 验证手法
-- **按冷启动 Agent 视角逐条跑通 V3 CLI 全命令清单**（在隔离临时仓直接调用 `./scripts/review.py` 与 `./scripts/hub.py`）：
-  1. `review.py list`（列出仓内全部审阅）
-  2. `review.py init`（本地 `--base`/`--head`/`--title` 与 `--pr`）
-  3. `--pr <N>` 全局参数定位目标审阅（无需手拼 `--review pr-<N>`）
-  4. `review.py status` 与 `review.py status --summary`（校验 `stale`、`unread`、`open`、`needs_reply`、`awaiting_human`、`ready` 字段）
-  5. `review.py update <file|->`（含 `--replace`、`--expected-head <sha>`、旧 `head` 拒绝保护与缺字段报错）
-  6. `review.py comments`（覆盖全量、`--open`、`--commit`、`--outdated`、`--needs-reply`、`--awaiting-human`、`--file <path>`、`--item <id>`）
-  7. `review.py reply <id>`（覆盖 `--body`、`--body-file <path|->`、`--resolve` 一步回复并解决）
-  8. 多 ID 批量操作：`resolve <id1> <id2>`、`reopen <id1> <id2>`、`delete <id1> <id2>`（验证未解决线程必被拒绝、已解决线程可删）
-  9. `review.py batch <file|->`（验证多动作原子执行与遇到非法操作时整体回滚）
-  10. `review.py serve --port 0`
-  11. `hub.py inbox [--awaiting agent|human]` 与 `hub.py list`（跨仓库只读摘要 JSON）
-- **深链与外部技能契约复核**：对照独立 `skills` 仓库中 `show-me-change` 技能约定的链接格式与前端 `syncUrl()` 输出（默认根路径、`?view=outline`、`?file=...`、`?mode=full`、`?panel=comments`、`?commit=...`、Hub `/r/OWNER/REPO/local/KEY/`），逐一执行 `page.reload()` 与前进/后退，核对视图不跑偏。
-
-### 真实证据要求
-- 命令输出日志：每条 V3 CLI 命令的真实 exit code 与 JSON stdout/stderr（存至 `--out` 日志）。
-- 深链复核记录：刷新前后 `location.href`、当前激活视图与目标文件一致，无非预期跳转回概览。
+### 验证手法与证据
+- `unittest`、`scripts/test-review.sh`、`verify-hub.py`、`verify-e2e.py` 全绿；`hub.py list/inbox` 零 `local` 键或 `/local/` 链接。
 
 ---
 
-## 主题 7：多视口响应式（1440 / 390 / 360 / 844×390）与性能预算
+## 主题 7：多视口响应式与性能 SLA 预算
 
-### 历史漏测教训
-1. **多视口断点错位**：`360×740` 窄安卓与 `390×844` 下弹层/长路径/长代码/操作栏撑破；`844×390` 横屏触发 `@media (max-height: 500px)` 紧凑栏 `.m-bar` 时需防吸顶重叠与按钮挤压；移动端模式切换按钮文案与高亮态需统一为 `Diff` / `全文` 避免反向误导。
-2. **大 PR 多文件 Diff 流性能隐患**：多文件纵向平铺展示时，若不对已阅文件折叠与大 Diff 渲染做控制，50+ 文件或 >1500 行单文件容易出现主线程卡顿或掉帧。
+### 回归防线与教训
+1. **响应式断点与窄屏防重叠**：`≤ 900px`（`390×844`、`360×740`、`320×568`、`844×390`）下 `/` 显示全屏列表（`body.hub-list-only`），进入 PR 后左侧边栏收敛为 `#hubMenuBtn` 抽屉；`≤ 780px` 或 `max-height: 500px` 启用紧凑 `.m-bar` 与 `#mDrawer`，且带 PR 胶囊时 `#chromeStatusIcon` 隐藏避免与 `#prGhBtn` 重叠。
+2. **5 项隔离性能 SLA（`verify-perf.py`，30 文件 5 提交）**：Keep-Alive 6 请求复用同一 socket fd；`gzip >= 3.0×`；700ms 慢 `gh` 下 SWR `/api/state < 100ms`（vs `?refresh=1 >= 650ms`）；30 文件批量 `/api/diffs < 150ms`；Playwright 30 文件首屏 `< 1500ms` 且 `diffs=1, range=0`。
 
-### 验证手法
-- 在 4 个必测视口（`1440×900`、`390×844`、`360×740`、`844×390`）遍历 Hub、多文件纵向 Diff 流（含已阅折叠态）、Markdown 全文、概览（含 PR 描述与 PR 操作栏）、提交弹层、`base_changed` 横幅与收件箱。
-- 对真实大 PR（>= 20 文件或单文件 >= 1000 行）采集首屏加载耗时、切文件定位耗时、Markdown/源码全文渲染耗时、60 帧滚动平均帧时与卡顿帧（`>33ms`）数。
-
-### 真实证据要求
-- 截图：每个视口至少保留首页/文件/概览/弹层关键截图（如 `360x740-scope.png`、`844x390-files.png`）。
-- 性能预算参考：
-  - 整页横向溢出 `scrollWidth <= innerWidth`（4 视口全视图 0 例外）；
-  - 热开与定位切换 `< 100ms`；
-  - 60 帧滚动平均帧时 `<= 20ms`，严重掉帧（`> 33ms`）`= 0`；
-  - 冷开大 PR 不应出现无响应白屏或超过 2s 的未提示卡死。
+### 验证手法与证据
+- `run-verify.sh --live` 汇总 `perf-report.json` 与 `live-report.json` 至 `summary.json`，核对 5 项 SLA 全绿、`max_warm_state_ms < 150` 与 4 视口零横向溢出。
 
 ---
 
-## 验证闭环升级 SOP（把每一次漏测变成永久防线）
+## 漏测闭环 SOP
 
-任何一次在真实使用或独立 QA 中发现的新缺陷，禁止“只修代码不补验证”，必须按以下 4 步闭环：
-1. **先复现再修码**：用隔离临时仓 + `--port 0`（或真实只读 PR 样本）写出最小复现步骤并截下失败前截图/HTTP/CLI 证据。
-2. **沉淀到 Playbook 与 QA 矩阵**：将缺陷归类写入本手册对应主题的「历史漏测教训」，并在 `scenarios/qa-20-matrix.md` 对应角色下补写必测项与一票否决红线。
-3. **固化为自动化断言**：把确定性回归补进 `scripts/test-review.sh`、`scripts/verify-ui.py`、`scripts/verify-hub.py` 或 `scripts/test_*.py`（例如含相对链接的 Markdown 必测夹具）。
-4. **全量复跑与看图验收**：合并前运行 `bash .agents/skills/verify-show-me-change/scripts/run-verify.sh --out /tmp/smc-verify-final`，肉眼检查新截图与 `summary.json` 零报错、零残留进程后方可交付。
+发现新缺陷时禁止“只修代码不补验证”，按 4 步闭环：
+1. **最小复现**：在隔离仓 `--port 0`（或 `--live-only` 只读抽样）复现并留存证据。
+2. **沉淀契约**：补入本手册对应主题与 [qa-20-matrix.md](../scenarios/qa-20-matrix.md) 对应角色。
+3. **固化断言**：将确定性回归写入 `test-review.sh`、`verify-*.py` 或 `test_*.py`。
+4. **全量验收**：按 [SKILL.md](../SKILL.md) 执行 `uv run --no-project ruff check scripts` 与 `run-verify.sh --live`，核对 `summary.json` 并肉眼检查 `<out>/evidence/` 截图。

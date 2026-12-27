@@ -4,14 +4,16 @@ import json
 import os
 import re
 import ssl
+import struct
 import subprocess
 import sys
+import zlib
 from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock, Thread
 from time import time
-from urllib.parse import parse_qs, quote, unquote
+from urllib.parse import parse_qs, unquote
 
 from github_sync import sync
 from review import (
@@ -23,7 +25,6 @@ from review import (
     db_stamp,
     pick_pr_slug,
     read_review_summary,
-    resolve_local_range,
     run,
 )
 
@@ -42,6 +43,7 @@ def discover(root):
 
 
 PR_KEY_RE = re.compile(r"[1-9][0-9]{0,9}")
+_PR_SLUG_RE = re.compile(r"(?:github-)?pr-([1-9][0-9]{0,9})")
 _PUBLIC_LOCAL_KEYS = (
     "title",
     "pr",
@@ -53,32 +55,81 @@ _PUBLIC_LOCAL_KEYS = (
     "total_files",
     "updated_at",
 )
+_SHELL_CACHE_LOCK = Lock()
+_SHELL_CACHE = None
+
+_GZIP_HDR = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff"
 
 
-def read_local_review(file):
-    return read_review_summary(file)
+def _gf2_mat_vec(mat, vec):
+    acc = 0
+    i = 0
+    while vec:
+        if vec & 1:
+            acc ^= mat[i]
+        vec >>= 1
+        i += 1
+    return acc
 
 
-def _stored_git_key(info):
-    if info.get("pr") is not None:
-        return None
-    base, head = info.get("base"), info.get("head")
-    return (base, head) if base and head else None
+def _gf2_mat_sq(mat):
+    return [_gf2_mat_vec(mat, row) for row in mat]
 
 
-def _current_git_key(info):
-    if info.get("pr") is not None:
-        return None
-    return resolve_local_range(info.get("repo"), info.get("base_ref"), info.get("head_ref"))
+def _crc32_shift_matrix(nbytes):
+    odd = [0xEDB88320] + [1 << i for i in range(31)]
+    odd = _gf2_mat_sq(_gf2_mat_sq(odd))
+    res = [1 << i for i in range(32)]
+    n = nbytes
+    while n > 0:
+        even = _gf2_mat_sq(odd)
+        if n & 1:
+            res = [_gf2_mat_vec(even, row) for row in res]
+        n >>= 1
+        if n == 0:
+            break
+        odd = _gf2_mat_sq(even)
+        if n & 1:
+            res = [_gf2_mat_vec(odd, row) for row in res]
+        n >>= 1
+    return res
+
+
+def _shell_parts():
+    global _SHELL_CACHE
+    path = ASSETS / "index.html"
+    st = path.stat()
+    key = (path, st.st_mtime_ns, st.st_size)
+    cached = _SHELL_CACHE
+    if cached is not None and cached[0] == key:
+        return cached[1:]
+    with _SHELL_CACHE_LOCK:
+        cached = _SHELL_CACHE
+        if cached is not None and cached[0] == key:
+            return cached[1:]
+        raw = path.read_bytes()
+        pre, sep, suf = raw.partition(b"<!--HUB_BOOT-->")
+        if not sep:
+            raise RuntimeError("Missing <!--HUB_BOOT--> marker in assets/index.html")
+        c_pre = zlib.compressobj(6, zlib.DEFLATED, -15)
+        pre_def = c_pre.compress(pre) + c_pre.flush(zlib.Z_FULL_FLUSH)
+        c_suf = zlib.compressobj(6, zlib.DEFLATED, -15)
+        suf_def = c_suf.compress(suf) + c_suf.flush(zlib.Z_FINISH)
+        parts = (
+            pre,
+            suf,
+            pre_def,
+            suf_def,
+            zlib.crc32(pre) & 0xFFFFFFFF,
+            zlib.crc32(suf) & 0xFFFFFFFF,
+            _crc32_shift_matrix(len(suf)),
+        )
+        _SHELL_CACHE = (key, *parts)
+        return parts
 
 
 def _cache_valid(cached, stamp):
-    if stamp is None or not cached or cached[0] != stamp:
-        return False
-    git_key, info = cached[1], cached[2]
-    if info.get("pr") is not None:
-        return True
-    return _current_git_key(info) == git_key
+    return bool(stamp is not None and cached and cached[0] == stamp)
 
 
 class Hub:
@@ -111,6 +162,31 @@ class Hub:
                     self.pages[name] = json.loads(path.read_text())
                 except json.JSONDecodeError:
                     continue
+        if not readonly and any(
+            p.get("state") == "OPEN" and not p.get("repoArchived")
+            for page in self.pages.values()
+            for p in page.get("prs", ())
+        ):
+            Thread(target=self._warm_open_locals, daemon=True).start()
+
+    def _warm_open_locals(self):
+        try:
+            _shell_parts()
+        except ERRORS:
+            pass
+        with self.lock:
+            pages = dict(self.pages)
+        for name in self.repos:
+            open_nums = {
+                p["number"]
+                for p in pages.get(name, {}).get("prs", ())
+                if p.get("state") == "OPEN" and not p.get("repoArchived") and "number" in p
+            }
+            if open_nums:
+                try:
+                    self.local_entries(name, pr_numbers=open_nums)
+                except ERRORS:
+                    pass
 
     def cache_path(self, name):
         return self.directory / (name.replace("/", "@") + ".json")
@@ -140,7 +216,7 @@ class Hub:
             except (RuntimeError, OSError, ValueError, TypeError):
                 with self.lock:
                     self.failed.add(name)
-                print("同步失败", name, file=sys.stderr, flush=True)
+                print("Sync failed:", name, file=sys.stderr, flush=True)
 
         try:
             with ThreadPoolExecutor(max_workers=3) as pool:
@@ -157,23 +233,22 @@ class Hub:
             cache = self._local_cache.setdefault(name, {})
             cached = cache.get(slug)
         if _cache_valid(cached, stamp):
-            return cached[2]
+            return cached[1]
         if not file.is_file():
             with self.lock:
                 self._local_cache.setdefault(name, {}).pop(slug, None)
             return None
-        entry = read_local_review(file)
+        entry = read_review_summary(file, fallback_repo=str(self.tops[name]))
         if entry is None:
             return None
-        stamp2 = db_stamp(file)
-        if stamp is not None and stamp2 == stamp:
-            git_key = _stored_git_key(entry)
-            if entry.get("pr") is not None or _current_git_key(entry) == git_key:
-                with self.lock:
-                    self._local_cache.setdefault(name, {})[slug] = (stamp, git_key, entry)
+        if stamp is not None:
+            with self.lock:
+                self._local_cache.setdefault(name, {})[slug] = (stamp, entry)
         return entry
 
-    def local_entries(self, name):
+    def local_entries(self, name, *, pr_numbers=None):
+        if pr_numbers is not None and not pr_numbers:
+            return {}
         directory = self.stores[name]
         try:
             with os.scandir(directory) as it:
@@ -184,6 +259,7 @@ class Hub:
             return {}
         wals = set()
         db_files = []
+        all_slugs = set()
         for entry in items:
             fname = entry.name
             if fname.endswith(".sqlite3-wal"):
@@ -195,32 +271,71 @@ class Hub:
             elif fname.endswith(".sqlite3"):
                 slug = fname[:-8]
                 if SLUG_RE.fullmatch(slug):
+                    all_slugs.add(slug)
+                    if pr_numbers is not None:
+                        pr_match = _PR_SLUG_RE.fullmatch(slug)
+                        if pr_match and int(pr_match.group(1)) not in pr_numbers:
+                            continue
                     db_files.append((slug, Path(entry.path), fname))
         db_files.sort(key=lambda item: item[0])
         with self.lock:
             prev = dict(self._local_cache.get(name, {}))
-        fresh_cache = {}
+        fallback_repo = str(self.tops[name])
+        updates = {}
         result = {}
         for slug, file, fname in db_files:
             has_wal = fname in wals
             stamp = db_stamp(file, has_wal=has_wal)
             cached = prev.get(slug)
             if _cache_valid(cached, stamp):
-                fresh_cache[slug] = cached
-                result[slug] = cached[2]
+                updates[slug] = cached
+                info = cached[1]
             else:
-                info = read_local_review(file)
-                if info is not None:
-                    result[slug] = info
-                    if stamp is not None and db_stamp(file, has_wal=has_wal) == stamp:
-                        git_key = _stored_git_key(info)
-                        if info.get("pr") is not None or _current_git_key(info) == git_key:
-                            fresh_cache[slug] = (stamp, git_key, info)
+                info = read_review_summary(file, fallback_repo=fallback_repo)
+                if info is not None and stamp is not None:
+                    updates[slug] = (stamp, info)
+            if info is not None and (pr_numbers is None or info.get("pr") in pr_numbers):
+                result[slug] = info
         with self.lock:
-            self._local_cache[name] = fresh_cache
+            if pr_numbers is None:
+                self._local_cache[name] = updates
+            else:
+                merged = {s: v for s, v in self._local_cache.get(name, {}).items() if s in all_slugs}
+                merged.update(updates)
+                self._local_cache[name] = merged
         return result
 
-    _SLIM_KEYS = ("number", "title", "state", "isDraft", "updatedAt", "additions", "deletions", "author")
+    _SLIM_KEYS = (
+        "number",
+        "title",
+        "state",
+        "isDraft",
+        "updatedAt",
+        "additions",
+        "deletions",
+        "changedFiles",
+        "author",
+        "repoArchived",
+    )
+
+    def update_pr_state(self, name, number, state):
+        if state not in ("OPEN", "CLOSED", "MERGED"):
+            return False
+        updated = False
+        with self.lock:
+            page = self.pages.get(name)
+            if isinstance(page, dict):
+                prs = page.get("prs")
+                if isinstance(prs, list):
+                    new_prs = []
+                    for pr in prs:
+                        if isinstance(pr, dict) and pr.get("number") == number and pr.get("state") != state:
+                            pr = {**pr, "state": state}
+                            updated = True
+                        new_prs.append(pr)
+                    if updated:
+                        self.pages[name] = {**page, "prs": new_prs}
+        return updated
 
     def snapshot(self, scope="all", *, slim=False):
         with self.lock:
@@ -231,23 +346,41 @@ class Hub:
         for name in self.repos:
             page = pages.get(name, {})
             raw_prs = page.get("prs", [])
-            history_count = sum(1 for p in raw_prs if p.get("state") != "OPEN")
-            if scope == "open":
-                prs = [p for p in raw_prs if p.get("state") == "OPEN"]
-            elif scope == "history":
-                prs = [p for p in raw_prs if p.get("state") != "OPEN"]
-            else:
-                prs = raw_prs
-            if slim:
-                prs = [{k: p[k] for k in self._SLIM_KEYS if k in p} for p in prs]
-            if scope == "history":
+            merged_count = 0
+            closed_count = 0
+            history_count = 0
+            prs = []
+            open_nums = set()
+            for p in raw_prs:
+                st = p.get("state")
+                if st == "MERGED":
+                    merged_count += 1
+                elif st == "CLOSED":
+                    closed_count += 1
+                is_history = st != "OPEN" or bool(p.get("repoArchived"))
+                if is_history:
+                    history_count += 1
+                if scope == "open":
+                    if is_history:
+                        continue
+                    if "number" in p:
+                        open_nums.add(p["number"])
+                elif scope == "history" and not is_history:
+                    continue
+                prs.append({k: p[k] for k in self._SLIM_KEYS if k in p} if slim else p)
+            if scope == "history" or (scope == "open" and not open_nums):
                 local = {}
             else:
                 try:
-                    raw_local = self.local_entries(name)
+                    raw_local = (
+                        self.local_entries(name, pr_numbers=open_nums)
+                        if scope == "open"
+                        else self.local_entries(name)
+                    )
                     local = {
                         slug: {k: info[k] for k in _PUBLIC_LOCAL_KEYS if k in info}
                         for slug, info in raw_local.items()
+                        if info.get("pr") is not None
                     }
                 except ERRORS:
                     local = {}
@@ -258,18 +391,16 @@ class Hub:
                 "local": local,
                 "prs": prs,
                 "historyCount": history_count,
+                "mergedCount": merged_count,
+                "closedCount": closed_count,
             }
             if "updated" in page:
                 entry["updated"] = page["updated"]
             entries.append(entry)
         return {"repositories": entries, "syncing": busy, "scope": scope}
 
-    def has_local_review(self, name, kind, key):
-        if name not in self.repos:
-            return False
-        if kind == "local":
-            return bool(SLUG_RE.fullmatch(key) and (self.stores[name] / f"{key}.sqlite3").is_file())
-        if kind != "pr" or not PR_KEY_RE.fullmatch(key):
+    def has_local_review(self, name, key):
+        if name not in self.repos or not PR_KEY_RE.fullmatch(key):
             return False
         number = int(key)
         with self.lock:
@@ -281,84 +412,90 @@ class Hub:
         existing = self.local_entries(name)
         return pick_pr_slug(number, existing) is not None
 
-    def open_review(self, name, kind, key):
+    def open_review(self, name, key):
         if name not in self.repos:
-            raise LookupError
-        number = int(key) if kind == "pr" and PR_KEY_RE.fullmatch(key) else None
-        if kind == "pr" and not number:
-            raise LookupError
+            raise LookupError("Repository not found")
+        if not PR_KEY_RE.fullmatch(key):
+            raise LookupError("Review not found")
+        number = int(key)
         repo = self.repos[name]
-        slug = key
-        if number:
+        with self.lock:
+            cached_slug = self._pr_slugs.get((name, number))
+            cached_review = self.reviews.get((name, cached_slug)) if cached_slug else None
+        if cached_review is not None:
+            entry = self._read_single_local(name, cached_slug)
+            if entry and entry.get("pr") == number:
+                return cached_review
             with self.lock:
-                cached_slug = self._pr_slugs.get((name, number))
-                cached_review = self.reviews.get((name, cached_slug)) if cached_slug else None
-            if cached_review is not None:
-                entry = self._read_single_local(name, cached_slug)
-                if entry and entry.get("pr") == number:
-                    return cached_review
-                with self.lock:
-                    self._pr_slugs.pop((name, number), None)
-            existing = self.local_entries(name)
-            bound = pick_pr_slug(number, existing, allow_new=False)
-            if not bound and not any(x["number"] == number for x in self.pages.get(name, {}).get("prs", [])):
-                raise LookupError
-            slug = bound or pick_pr_slug(number, existing, allow_new=True)
+                self._pr_slugs.pop((name, number), None)
+        existing = self.local_entries(name)
+        bound = pick_pr_slug(number, existing, allow_new=False)
+        if not bound and not any(x["number"] == number for x in self.pages.get(name, {}).get("prs", [])):
+            raise LookupError("Review not found")
+        slug = bound or pick_pr_slug(number, existing, allow_new=True)
         with self.lock:
             if (name, slug) not in self.reviews:
-                review = Review(repo, slug, common_dir=self.stores[name].parent, toplevel=self.tops[name])
-                if not number and not review.path.is_file():
-                    raise LookupError
-                self.reviews[name, slug] = review
+                self.reviews[name, slug] = Review(
+                    repo, slug, common_dir=self.stores[name].parent, toplevel=self.tops[name]
+                )
             review = self.reviews[name, slug]
-        if number:
-            with review.head_lock:
-                if not review.path.exists() or not review.path.stat().st_size:
-                    source = {
-                        "repo": review.repo,
-                        "base": None,
-                        "head": None,
-                        "title": None,
-                        "pr": number,
-                        "github": name,
-                    }
-                    with review.state(write=True, source=source, include_stats=True) as state:
-                        review.last_head = state["head"]
-                    self._read_single_local(name, slug)
-                elif (self._read_single_local(name, slug) or {}).get("pr") != number:
-                    raise ValueError("同名本地审阅已存在，请打开本地记录。")
-            with self.lock:
-                self._pr_slugs[(name, number)] = slug
+        with review.head_lock:
+            if not review.path.exists() or not review.path.stat().st_size:
+                source = {
+                    "repo": review.repo,
+                    "base": None,
+                    "head": None,
+                    "title": None,
+                    "pr": number,
+                    "github": name,
+                }
+                with review.state(write=True, source=source, include_stats=True) as state:
+                    review.last_head = state["head"]
+                self._read_single_local(name, slug)
+            elif (self._read_single_local(name, slug) or {}).get("pr") != number:
+                raise ValueError("A local review with the same name already exists")
+        with self.lock:
+            self._pr_slugs[(name, number)] = slug
         return review
 
 
-def _review_url(base_url, repo_name, kind, key):
-    if kind == "pr":
-        return f"{base_url}/r/{repo_name}/pr/{key}/"
-    return f"{base_url}/r/{repo_name}/local/{quote(str(key), safe='')}/"
+def _review_url(base_url, repo_name, pr_number):
+    return f"{base_url}/r/{repo_name}/pr/{pr_number}/"
 
 
-def cli_inbox(hub, *, base_url, awaiting=None):
+def cli_inbox(hub, *, base_url, awaiting=None, include_all=False):
     items = []
     for name, repo_path in hub.repos.items():
+        cached_prs = hub.pages.get(name, {}).get("prs", [])
+        pages_by_num = {pr["number"]: pr for pr in cached_prs if isinstance(pr, dict) and "number" in pr}
         for slug, info in hub.local_entries(name).items():
-            if info["notes"] <= 0:
+            pr_num = info.get("pr")
+            if not pr_num or info["notes"] <= 0:
+                continue
+            page_pr = pages_by_num.get(pr_num)
+            raw_state = (page_pr.get("state") if page_pr else None) or info.get("pr_state")
+            pr_state = raw_state or "UNKNOWN"
+            repo_archived = bool(
+                (page_pr.get("repoArchived") if page_pr else False)
+                or info.get("pr_archived")
+            )
+            if not include_all and (repo_archived or (raw_state and raw_state != "OPEN")):
                 continue
             if awaiting == "agent" and info["awaiting_agent"] <= 0:
                 continue
             if awaiting == "human" and info["awaiting_human"] <= 0:
                 continue
-            kind = "pr" if info["pr"] else "local"
-            key = info["pr"] if info["pr"] else slug
             items.append(
                 {
                     "repo": name,
                     "repo_path": str(repo_path),
-                    "kind": kind,
+                    "kind": "pr",
                     "slug": slug,
-                    "pr": info["pr"],
+                    "pr": pr_num,
+                    "state": pr_state,
+                    "repoArchived": repo_archived,
                     "title": info["title"],
-                    "url": _review_url(base_url, name, kind, key),
+                    "url": _review_url(base_url, name, pr_num),
                     "awaiting_agent": info["awaiting_agent"],
                     "awaiting_human": info["awaiting_human"],
                     "notes": info["notes"],
@@ -382,18 +519,20 @@ def cli_list(hub, *, base_url):
             slug = pick_pr_slug(num, local_map)
             if slug is not None:
                 by_pr[num] = (slug, local_map[slug])
-        standalone = [(slug, info) for slug, info in local_map.items() if not info.get("pr")]
         cached_prs = hub.pages.get(name, {}).get("prs", [])
         pages_by_num = {pr["number"]: pr for pr in cached_prs if "number" in pr}
         prs = []
         seen_prs = set()
         for pr in cached_prs:
-            if pr.get("state") != "OPEN":
+            if pr.get("state") != "OPEN" or pr.get("repoArchived"):
                 continue
             num = pr["number"]
-            seen_prs.add(num)
             bound = by_pr.get(num)
             loc_slug, loc_info = bound if bound else (None, {})
+            if loc_info.get("pr_archived"):
+                seen_prs.add(num)
+                continue
+            seen_prs.add(num)
             prs.append(
                 {
                     "number": num,
@@ -403,7 +542,7 @@ def cli_list(hub, *, base_url):
                     "author": pr.get("author") or "",
                     "updatedAt": pr.get("updatedAt") or "",
                     "slug": loc_slug,
-                    "url": _review_url(base_url, name, "pr", num),
+                    "url": _review_url(base_url, name, num),
                     "notes": loc_info.get("notes", 0),
                     "awaiting_agent": loc_info.get("awaiting_agent", 0),
                     "awaiting_human": loc_info.get("awaiting_human", 0),
@@ -416,6 +555,8 @@ def cli_list(hub, *, base_url):
             if num in seen_prs:
                 continue
             page_pr = pages_by_num.get(num)
+            if (page_pr and page_pr.get("repoArchived")) or loc_info.get("pr_archived"):
+                continue
             pr_state = (page_pr.get("state") if page_pr else None) or loc_info.get("pr_state")
             if pr_state and pr_state != "OPEN":
                 continue
@@ -428,7 +569,7 @@ def cli_list(hub, *, base_url):
                     "author": "",
                     "updatedAt": "",
                     "slug": loc_slug,
-                    "url": _review_url(base_url, name, "pr", num),
+                    "url": _review_url(base_url, name, num),
                     "notes": loc_info["notes"],
                     "awaiting_agent": loc_info["awaiting_agent"],
                     "awaiting_human": loc_info["awaiting_human"],
@@ -437,43 +578,40 @@ def cli_list(hub, *, base_url):
                     "total_files": loc_info["total_files"],
                 }
             )
-        local_list = [
-            {
-                "slug": slug,
-                "title": info["title"],
-                "url": _review_url(base_url, name, "local", slug),
-                "notes": info["notes"],
-                "awaiting_agent": info["awaiting_agent"],
-                "awaiting_human": info["awaiting_human"],
-                "topics": info["topics"],
-                "reviewed_files": info["reviewed_files"],
-                "total_files": info["total_files"],
-                "updated_at": info["updated_at"],
-            }
-            for slug, info in sorted(standalone, key=lambda pair: (-pair[1]["updated_at"], pair[0]))
-        ]
         result.append(
             {
                 "repo": name,
                 "repo_path": str(repo_path),
                 "prs": prs,
-                "local": local_list,
             }
         )
     return result
 
 
 class Dashboard(Handler):
+    def _serve_shell(self, hub, active=None):
+        pre_raw, suf_raw, pre_def, suf_def, pre_crc, suf_crc, suf_mat = _shell_parts()
+        boot_obj = {
+            "hub": True,
+            "open": hub.snapshot("open", slim=True),
+            "active": active,
+        }
+        boot = json.dumps(boot_obj, separators=(",", ":")).replace("<", "\\u003c")
+        tag = f'<script id="hubBoot" type="application/json">{boot}</script>'.encode()
+        if self.accepts_gzip():
+            c_tag = zlib.compressobj(1, zlib.DEFLATED, -15)
+            tag_def = c_tag.compress(tag) + c_tag.flush(zlib.Z_FULL_FLUSH)
+            crc = _gf2_mat_vec(suf_mat, zlib.crc32(tag, pre_crc) & 0xFFFFFFFF) ^ suf_crc
+            isize = (len(pre_raw) + len(tag) + len(suf_raw)) & 0xFFFFFFFF
+            body = _GZIP_HDR + pre_def + tag_def + suf_def + struct.pack("<II", crc, isize)
+            return self.send_body(body, 200, "text/html; charset=utf-8", True)
+        return self.send_body(pre_raw + tag + suf_raw, 200, "text/html; charset=utf-8", False)
+
     def dispatch(self, path, query):
         hub = self.server.hub
         if path == "/" and self.command == "GET":
             hub.refresh()
-            html = (ASSETS / "hub.html").read_text(encoding="utf-8")
-            if "<!--BOOT-->" in html:
-                boot = json.dumps(hub.snapshot("open", slim=True), separators=(",", ":")).replace("<", "\\u003c")
-                html = html.replace("<!--BOOT-->", f'<script id="boot" type="application/json">{boot}</script>', 1)
-                return self.respond(html.encode("utf-8"), 200, "text/html; charset=utf-8", etag=False)
-            return self.asset("hub.html")
+            return self._serve_shell(hub, active=None)
         if path == "/manifest.webmanifest" and self.command == "GET":
             return self.asset("manifest.webmanifest", "application/manifest+json")
         if path == "/api/pulls" and self.command == "GET":
@@ -490,10 +628,16 @@ class Dashboard(Handler):
                 or self.headers.get_content_type() != "application/json"
             ):
                 return self.send_error(403)
+            size = int(self.headers.get("Content-Length", "0"))
+            if size < 0 or size > 65536:
+                return self.send_error(400, "Invalid content length")
+            if size > 0:
+                self.rfile.read(size)
+            self._body_read = True
             hub.refresh(True)
             return self.respond({"syncing": True})
         decoded = unquote(path)
-        bare = re.fullmatch(r"/r/([\w.-]+/[\w.-]+)/(pr|local)/([\w.-]+)", decoded)
+        bare = re.fullmatch(r"/r/([\w.-]+/[\w.-]+)/pr/([\w.-]+)", decoded)
         if bare and self.command == "GET":
             location = path + "/" + (f"?{query}" if query else "")
             self.send_response(301)
@@ -502,36 +646,44 @@ class Dashboard(Handler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             return
-        match = re.fullmatch(r"/r/([\w.-]+/[\w.-]+)/(pr|local)/([\w.-]+)(/.*)", decoded)
+        match = re.fullmatch(r"/r/([\w.-]+/[\w.-]+)/pr/([\w.-]+)(/.*)", decoded)
         if not match:
             return self.send_error(404)
-        name, kind, key, tail = match.groups()
+        name, key, tail = match.groups()
+        if name not in hub.repos:
+            return self.send_error(404, "Repository not found")
+        if not PR_KEY_RE.fullmatch(key):
+            return self.send_error(404, "Review not found")
         if tail == "/" and self.command == "GET":
-            if name not in hub.repos:
-                return self.send_error(404, "未找到这份审阅")
-            if kind == "local" and not hub.has_local_review(name, kind, key):
-                return self.send_error(404, "未找到这份审阅")
-            if kind == "pr" and not PR_KEY_RE.fullmatch(key):
-                return self.send_error(404, "未找到这份审阅")
-            return self.asset("index.html")
-        if tail == "/api/state" and self.command == "GET" and parse_qs(query).get("prefetch") == ["1"]:
-            if name not in hub.repos:
-                return self.send_error(404, "未找到这份审阅")
-            if kind == "pr" and not PR_KEY_RE.fullmatch(key):
-                return self.send_error(404, "未找到这份审阅")
-            if not hub.has_local_review(name, kind, key):
-                if kind == "local":
-                    return self.send_error(404, "未找到这份审阅")
-                self.send_response(204)
-                self.send_header("Content-Length", "0")
-                self.send_header("Cache-Control", "no-store")
-                self.end_headers()
-                return
+            hub.refresh()
+            return self._serve_shell(hub, active={"repo": name, "number": int(key)})
+        if (
+            tail == "/api/state"
+            and self.command == "GET"
+            and parse_qs(query).get("prefetch") == ["1"]
+            and not hub.has_local_review(name, key)
+        ):
+            self.send_response(204)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
         try:
-            review = hub.open_review(name, kind, key)
-        except LookupError:
-            return self.send_error(404, "未找到这份审阅")
-        return self.panel(review, tail, query)
+            review = hub.open_review(name, key)
+        except LookupError as exc:
+            return self.send_error(404, str(exc) or "Review not found")
+        on_post = None
+        if self.command == "POST" and tail in ("/api/pr/merge", "/api/pr/close", "/api/pr/reopen"):
+            pr_number = int(key)
+
+            def on_post(result):
+                pr_meta = result.get("pr_meta") if isinstance(result, dict) else None
+                new_state = pr_meta.get("state") if isinstance(pr_meta, dict) else None
+                if new_state:
+                    hub.update_pr_state(name, pr_number, new_state)
+                    hub.refresh(True)
+
+        return self.panel(review, tail, query, on_post=on_post)
 
 
 def main():
@@ -544,12 +696,18 @@ def main():
     parser.add_argument("--cert", type=Path, help="HTTPS 证书链文件")
     parser.add_argument("--key", type=Path, help="HTTPS 私钥文件")
     sub = parser.add_subparsers(dest="command")
-    inbox_cmd = sub.add_parser("inbox", help="跨仓库列出有未解决批注/待复核的审阅")
+    inbox_cmd = sub.add_parser("inbox", help="跨仓库列出有未解决批注/待复核的 GitHub PR 审阅")
     inbox_cmd.add_argument("--awaiting", choices=["agent", "human"])
+    inbox_cmd.add_argument(
+        "--all",
+        dest="include_all",
+        action="store_true",
+        help="包含已合并、已关闭或归档仓库的 PR",
+    )
     inbox_cmd.add_argument("--root", type=Path, default=argparse.SUPPRESS)
     inbox_cmd.add_argument("--cache", type=Path, default=argparse.SUPPRESS)
     inbox_cmd.add_argument("--port", type=int, default=argparse.SUPPRESS)
-    list_cmd = sub.add_parser("list", help="跨仓库列出全部仓库的 OPEN PR 与本地审阅摘要")
+    list_cmd = sub.add_parser("list", help="跨仓库列出全部仓库的 OPEN PR 审阅摘要")
     list_cmd.add_argument("--root", type=Path, default=argparse.SUPPRESS)
     list_cmd.add_argument("--cache", type=Path, default=argparse.SUPPRESS)
     list_cmd.add_argument("--port", type=int, default=argparse.SUPPRESS)
@@ -562,7 +720,7 @@ def main():
             print("[]")
             return
         payload = (
-            cli_inbox(hub, base_url=base_url, awaiting=args.awaiting)
+            cli_inbox(hub, base_url=base_url, awaiting=args.awaiting, include_all=args.include_all)
             if args.command == "inbox"
             else cli_list(hub, base_url=base_url)
         )
