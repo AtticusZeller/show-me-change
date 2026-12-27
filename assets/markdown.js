@@ -4,38 +4,64 @@ const parser = new MarkdownIt({ html: false, linkify: false })
 parser.renderer.rules.image = (tokens, index) =>
   `<span class="image-alt">${parser.utils.escapeHtml(tokens[index].content || 'Image')}</span>`
 
+const DETAILS_START = /^<details(\s[^>]*)?>\s*(.*)$/i
+
+function insideInlineToken(state, pos, end) {
+  if (state.parentType !== 'paragraph') return false
+  const begin = state.bMarks[state.line]
+  if (!state.src.slice(begin, pos).includes('`')) return false
+  let limit = state.line
+  while (limit < end && !state.isEmpty(limit)) limit++
+  const paragraph = state.src.slice(begin, state.eMarks[limit - 1])
+  const { inline } = state.md
+  const scan = new inline.State(paragraph, state.md, state.env, [])
+  while (scan.pos < pos - begin && scan.pos < scan.posMax) inline.skipToken(scan)
+  return scan.pos > pos - begin
+}
+
 function detailsBlock(state, start, end, silent) {
   if ((!silent && state.level !== 0) || state.sCount[start] >= 4) return false
   const pos = state.bMarks[start] + state.tShift[start]
   if (state.src[pos] !== '<') return false
   const line = state.src.slice(pos, state.eMarks[start])
+  const closing = /^<\/details\s*>\s*$/i.test(line)
+  const opening = line.match(DETAILS_START)
+  if (!closing && !opening) return false
+  if (silent && insideInlineToken(state, pos, end)) return false
 
-  if (/^<\/details\s*>\s*$/i.test(line) && state.detailsStack?.length) {
+  if (closing) {
+    if (!state.detailsStack?.length) return false
     if (silent) return true
     const header = state.detailsStack.pop()
-    header.type = 'details_header'
-    header.meta.endLine = start + 1
-    state.push('details_close', '', 0)
+    if (header.meta) {
+      header.type = 'details_header'
+      header.meta.endLine = start + 1
+      state.push('details_close', '', 0)
+    } else {
+      state.push('text', '', 0).content = line
+    }
     state.line = start + 1
     return true
   }
 
-  const opening = line.match(/^<details(\s+open)?\s*>\s*(.*)$/i)
-  if (!opening) return false
+  const attrs = (opening[1] || '').trim().toLowerCase()
   const titleLine = opening[2] ? start : state.skipEmptyLines(start + 1)
   if (titleLine >= end || state.sCount[titleLine] >= 4) return false
   const title = opening[2] || state.src.slice(state.bMarks[titleLine], state.eMarks[titleLine])
   const summary = title.match(/^\s*<summary\s*>(.*)<\/summary\s*>\s*$/i)
-  if (!summary) return false
+  const supported = summary && (!attrs || attrs === 'open')
+  if (!supported && (!state.detailsStack?.length || /<\/details\s*>/i.test(line))) return false
   if (silent) return true
 
   const header = state.push('text', '', 0)
-  header.map = [start, titleLine + 1]
-  header.content = state.src.slice(state.bMarks[start], state.eMarks[titleLine])
-  header.meta = { open: Boolean(opening[1]), title: summary[1] }
+  state.line = supported ? titleLine + 1 : start + 1
+  header.content = state.src.slice(pos, state.eMarks[state.line - 1])
+  if (supported) {
+    header.map = [start, state.line]
+    header.meta = { open: attrs === 'open', title: summary[1] }
+  }
   state.detailsStack ??= []
   state.detailsStack.push(header)
-  state.line = titleLine + 1
   return true
 }
 
@@ -917,6 +943,7 @@ function isParagraphContinuationLine(line) {
 
 function matchesBoundaryDeletionLine(line, boundaryKind, edge) {
   if (!(line || '').trim()) return false
+  if (boundaryKind === 'summary') return edge === 'head' && DETAILS_START.test(line.trimStart())
   if (boundaryKind === 'blockquote') {
     if (edge === 'head') return /^\s*>/.test(line)
     return /^\s*>/.test(line) || isParagraphContinuationLine(line)
@@ -1030,7 +1057,7 @@ function annotateRenderedBlocks(mappings, sourceLines, addedLines, deletionGroup
     return [item.startLine, Math.max(item.startLine, end)]
   }
 
-  apply(mappings.summaries)
+  apply(mappings.summaries, { boundaryKind: 'summary' })
   apply(mappings.rows)
   apply(mappings.blockquotes, { markContainer: true, boundaryKind: 'blockquote' })
   apply(mappings.listItems, {

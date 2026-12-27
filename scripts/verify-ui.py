@@ -642,6 +642,7 @@ def _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mo
     expect(page.locator("#prDescToggle")).to_have_text("Collapse")
     sections = page.locator("#prDescBody details")
     expect(sections).to_have_count(2)
+    expect(page.locator("#prDescBody > p > code")).to_contain_text("<summary>例子</summary>")
     expect(page.locator("#prDescBody img, #prDescBody [onerror], #prDescBody [ontoggle]")).to_have_count(0)
     first, second = sections.first, sections.last
     expect(first.locator("summary")).to_have_text("方法和版本")
@@ -772,8 +773,9 @@ def exercise_pr_and_regressions(browser, url, folder):
         "<details>\n<summary>方法和版本</summary>\n\n"
         "**独立验证**\n\n```html\n<details>\n<summary>示例</summary>\n</details>\n```\n\n</details>\n\n"
         "<details> <summary>结果</summary>\n\n"
-        "- 检查 `<details>` 和 <img src=x onerror=alert(1)>\n</details>\n\n"
         "<details ontoggle=alert(1)><summary>原始标签</summary>\n\n</details>\n\n"
+        "- 检查 `<details>` 和 <img src=x onerror=alert(1)>\n</details>\n\n"
+        "示例：`\n<details><summary>例子</summary>\n示例正文\n</details>\n`\n\n"
         + "".join(f"- Change detail item {i} with extra explanation text.\n" for i in range(18))
     )
 
@@ -1794,7 +1796,7 @@ def exercise_linear_w9c_features(browser, folder):
             "",
             "## Footer",
             "",
-            "<details><summary>Release notes</summary>",
+            "<details><summary>Previous release</summary>",
             "",
             "Original footer note.",
             "",
@@ -1989,6 +1991,7 @@ def exercise_linear_w9c_features(browser, folder):
                 assert "mode=preview" in page.url, page.url
                 expect(md_card.locator(".md-body .md-diff-add").first).to_be_visible()
                 expect(md_card.locator(".md-body .md-diff-del").first).to_be_visible()
+                expect(md_card.locator("details summary.md-diff-mod")).to_have_text("Release notes")
                 # Single-line replaced Markdown paragraph classifies as .md-diff-mod (not add-only)
                 expect(
                     md_card.locator(".md-body details .md-diff-mod", has_text="Updated footer note with Linear diff highlight.")
