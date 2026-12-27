@@ -56,8 +56,4 @@ show-me-change --repo ~/dev/skills --pr 144 update outline.json --replace --expe
 
 ## 验证与离线组件
 
-```bash
-bash .agents/skills/verify-show-me-change/scripts/run-verify.sh --live http://127.0.0.1:42739 --out /tmp/smc-verify-run
-```
-
 完整 7 合一门禁契约、Playwright Chromium 离线安装、分主题验证手册与 20 人 QA 矩阵见 [verify-show-me-change](.agents/skills/verify-show-me-change/SKILL.md)；浏览器离线依赖构建与许可证见 [references/runtime.md](references/runtime.md)。

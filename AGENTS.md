@@ -39,7 +39,7 @@ Local multi-repo GitHub PR review hub with a Linear-style single-shell UI and Ag
 
 | Rule | Enforced by |
 |---|---|
-| Python lint rules (`pyproject.toml`) | `uv run --no-project ruff check scripts` |
-| Staged checkout imports, pure PR routes, UI/E2E/Perf SLAs, GET-only live guard, zero leaked PIDs | `bash .agents/skills/verify-show-me-change/scripts/run-verify.sh --live http://127.0.0.1:42739` |
+| Python lint rules (`pyproject.toml`) | `Lint` gate |
+| Staged checkout imports, pure PR routes, UI/E2E/Perf SLAs, GET-only live guard, zero leaked PIDs | `Full 7-in-1 gate` |
 | `.claude/skills/verify-show-me-change` symlink targets `../../.agents/skills/verify-show-me-change` | Code review |
 | `README.md` (`<= 150` lines) & `AGENTS.md` (`<= 100` lines), zero doc drift | Code review / `repo-docs` `check-docs.sh` |
