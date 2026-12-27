@@ -58,11 +58,6 @@ _PUBLIC_LOCAL_KEYS = (
 _SHELL_CACHE_LOCK = Lock()
 _SHELL_CACHE = None
 
-
-def read_local_review(file, *, fallback_repo=None):
-    return read_review_summary(file, fallback_repo=fallback_repo)
-
-
 _GZIP_HDR = b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff"
 
 
@@ -243,7 +238,7 @@ class Hub:
             with self.lock:
                 self._local_cache.setdefault(name, {}).pop(slug, None)
             return None
-        entry = read_local_review(file, fallback_repo=str(self.tops[name]))
+        entry = read_review_summary(file, fallback_repo=str(self.tops[name]))
         if entry is None:
             return None
         if stamp is not None:
@@ -296,7 +291,7 @@ class Hub:
                 updates[slug] = cached
                 info = cached[1]
             else:
-                info = read_local_review(file, fallback_repo=fallback_repo)
+                info = read_review_summary(file, fallback_repo=fallback_repo)
                 if info is not None and stamp is not None:
                     updates[slug] = (stamp, info)
             if info is not None and (pr_numbers is None or info.get("pr") in pr_numbers):
@@ -404,8 +399,8 @@ class Hub:
             entries.append(entry)
         return {"repositories": entries, "syncing": busy, "scope": scope}
 
-    def has_local_review(self, name, kind, key):
-        if name not in self.repos or kind != "pr" or not PR_KEY_RE.fullmatch(key):
+    def has_local_review(self, name, key):
+        if name not in self.repos or not PR_KEY_RE.fullmatch(key):
             return False
         number = int(key)
         with self.lock:
@@ -417,10 +412,10 @@ class Hub:
         existing = self.local_entries(name)
         return pick_pr_slug(number, existing) is not None
 
-    def open_review(self, name, kind, key):
+    def open_review(self, name, key):
         if name not in self.repos:
             raise LookupError("Repository not found")
-        if kind != "pr" or not PR_KEY_RE.fullmatch(key):
+        if not PR_KEY_RE.fullmatch(key):
             raise LookupError("Review not found")
         number = int(key)
         repo = self.repos[name]
@@ -666,7 +661,7 @@ class Dashboard(Handler):
             tail == "/api/state"
             and self.command == "GET"
             and parse_qs(query).get("prefetch") == ["1"]
-            and not hub.has_local_review(name, "pr", key)
+            and not hub.has_local_review(name, key)
         ):
             self.send_response(204)
             self.send_header("Content-Length", "0")
@@ -674,7 +669,7 @@ class Dashboard(Handler):
             self.end_headers()
             return
         try:
-            review = hub.open_review(name, "pr", key)
+            review = hub.open_review(name, key)
         except LookupError as exc:
             return self.send_error(404, str(exc) or "Review not found")
         on_post = None

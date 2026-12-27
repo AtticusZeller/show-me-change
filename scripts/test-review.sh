@@ -300,7 +300,7 @@ print(result)
             v = api('/api/state')['versions']
             assert v['files'] == {file: first, 'other': first}
             with ThreadPoolExecutor(2) as pool:
-                list(pool.map(lambda p: api(progress, {'items': {}, 'files': {p: v['files'][p]}}), [file, 'other']))
+                list(pool.map(lambda p: api(progress, {'files': {p: v['files'][p]}}), [file, 'other']))
             assert api('/api/state')['reviewed'] == {'files': v['files']}
             api(progress, {'items': {'a': v['items']['a']}}, 400)
             api(progress, {'files': {'unknown': None}}, 400)
@@ -593,9 +593,6 @@ print(result)
                 'content': 't1\nt2\n', 'binary': False, 'deleted': False
             }
             assert api(file_ep + urlencode(dict(commit=sc4, file=tab_path))) == {
-                'content': 't1\nt2\n', 'binary': False, 'deleted': False
-            }
-            assert api(file_ep + urlencode(dict(commit=sc4, path=tab_path))) == {
                 'content': 't1\nt2\n', 'binary': False, 'deleted': False
             }
             assert api(file_ep + urlencode(dict(commit=sbase, file='orig.txt'))) == {
@@ -973,7 +970,7 @@ print(result)
         'open_comments', 'needs_reply', 'awaiting_human', 'updated_at',
     }
 
-    # Wave 4 regressions: ephemeral file ready=true, /install.js 404, local branch 400, PR action APIs
+    # Wave 4 regressions: ephemeral file ready=true, local branch 400, PR action APIs
     git('switch', '-qc', 'w4-base', base)
     (repo / 'revert_me.py').write_text('v = 0\n')
     git('add', '.')
@@ -999,7 +996,6 @@ print(result)
     with sp.Popen([*w4_local_cli, 'serve', '--port', '0'], cwd=repo, stdout=sp.PIPE, stderr=sp.DEVNULL, text=True) as process:
         try:
             server = urlsplit(process.stdout.readline().strip())
-            api('/install.js', code=404)
             api('/api/reviewed', {'files': {'kept.py': w4c1}})
             sum_w4 = json.loads(run(*w4_local_cli, 'status', '--summary'))
             assert sum_w4['files'] == {'total': 1, 'read': ['kept.py'], 'unread': [], 'stale': []}, sum_w4

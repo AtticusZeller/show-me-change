@@ -111,14 +111,14 @@ else:
             h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
             h.pages["demo/alpha"] = {"prs": [pr_meta], "updated": 1}
 
-            orig_read = hub.read_local_review
+            orig_read = hub.read_review_summary
             read_calls = []
 
             def counted_read(file, *, fallback_repo=None):
                 read_calls.append(file.name)
                 return orig_read(file, fallback_repo=fallback_repo)
 
-            hub.read_local_review = counted_read
+            hub.read_review_summary = counted_read
             try:
                 snap1 = h.snapshot()
                 assert len(snap1["repositories"][0]["local"]) == 30
@@ -130,7 +130,7 @@ else:
                 assert len(read_calls) == 0, read_calls
 
                 read_calls.clear()
-                rev = h.open_review("demo/alpha", "pr", "12")
+                rev = h.open_review("demo/alpha", "12")
                 with rev.state(include_stats=True) as st:
                     assert st["head"] == head
                 gh_calls = gh_log.read_text().splitlines()
@@ -142,7 +142,7 @@ else:
 
                 read_calls.clear()
                 for _ in range(10):
-                    assert h.open_review("demo/alpha", "pr", "12") is rev
+                    assert h.open_review("demo/alpha", "12") is rev
                 assert len(read_calls) == 0, read_calls
 
                 c = sqlite3.connect(store / "pr-105.sqlite3")
@@ -168,10 +168,10 @@ else:
                 c.execute("REPLACE INTO review VALUES (1, ?)", (json.dumps(rec),))
                 c.commit()
                 c.close()
-                rev2 = h.open_review("demo/alpha", "pr", "12")
+                rev2 = h.open_review("demo/alpha", "12")
                 assert rev2.slug == "github-pr-12", rev2.slug
             finally:
-                hub.read_local_review = orig_read
+                hub.read_review_summary = orig_read
         finally:
             os.environ["PATH"] = old_path
 
@@ -378,8 +378,6 @@ else:
 
 
 def test_pure_pr_hub_excludes_local_reviews_and_returns_404():
-    assert not hasattr(hub, "_stored_git_key")
-    assert not hasattr(hub, "_current_git_key")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         repo = root / "alpha"
@@ -432,10 +430,10 @@ def test_pure_pr_hub_excludes_local_reviews_and_returns_404():
         assert "local" not in listed[0], listed[0]
         assert [p["number"] for p in listed[0]["prs"]] == [15]
 
-        assert h.has_local_review("demo/alpha", "local", "local-topic") is False
+        assert h.has_local_review("demo/alpha", "local-topic") is False
         try:
-            h.open_review("demo/alpha", "local", "local-topic")
-            raise AssertionError("expected LookupError for local kind")
+            h.open_review("demo/alpha", "local-topic")
+            raise AssertionError("expected LookupError for non-PR key")
         except LookupError:
             pass
 
@@ -547,7 +545,7 @@ else:
             # Restore PR 42 payload for refresh
             (repo / "pr.json").write_text(json.dumps(pr42))
 
-            # 1. Shared truth across summarize_state / list_reviews / hub.read_local_review
+            # 1. Shared truth across summarize_state / list_reviews / read_review_summary
             with rev42.state(local=True, include_stats=True) as st42:
                 summary = review.summarize_state(st42)
             assert summary["files"] == {"total": 1, "read": ["real.py"], "unread": [], "stale": []}, summary
@@ -558,7 +556,7 @@ else:
             assert listed_cli["pr-42"]["total_files"] == 1
             assert listed_cli["pr-42"]["title"] == dangerous_title
 
-            hub_info = hub.read_local_review(rev42.path)
+            hub_info = hub.read_review_summary(rev42.path)
             assert hub_info["title"] == dangerous_title
             assert (hub_info["reviewed_files"], hub_info["total_files"]) == (1, 1)
 
@@ -574,7 +572,7 @@ else:
                 ],
                 "updated": 1,
             }
-            opened_hub = h.open_review("demo/alpha", "pr", "42")
+            opened_hub = h.open_review("demo/alpha", "42")
             assert opened_hub.slug == "pr-42"
 
             # 3. cli_list excludes MERGED (#10 in pages) & CLOSED (#11 only in sqlite pr_meta), keeps OPEN #42
@@ -702,7 +700,6 @@ else:
                 pass
             gh_log.write_text("")
 
-            assert not hasattr(review, "PR_REVIEW_FLAGS")
             try:
                 review.pr_action(rev, "review", {"action": "approve", "body": ""})
                 raise AssertionError("expected ValueError for removed review action")
@@ -1224,7 +1221,7 @@ def test_hub_fallback_repo_after_temp_worktree_deleted():
         assert not wt.exists()
 
         # Backward-compatible 1-arg call still works without raising
-        single_arg = hub.read_local_review(pr_path)
+        single_arg = hub.read_review_summary(pr_path)
         assert single_arg is not None and (single_arg["reviewed_files"], single_arg["total_files"]) == (0, 0)
 
         h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
@@ -1611,9 +1608,9 @@ def test_batch_diffs_range_and_commit_byte_identical_and_cache_warming():
                 calls = take_git()
                 assert not any(" show " in f" {c} " for c in calls), calls
 
-                # 3. Subset files= with file/dir collision (rules & rules/default.py)
+                # 3. Commit batch diff (c2) with file/dir collision (rules & rules/default.py)
                 take_git()
-                q_c2 = urllib.parse.urlencode({"commit": c2, "files": "rules,rules/default.py"})
+                q_c2 = urllib.parse.urlencode({"commit": c2})
                 with urllib.request.urlopen(f"{url}/api/diffs?{q_c2}") as r:
                     payload_c2 = json.loads(r.read())
                 calls = take_git()
@@ -2070,7 +2067,7 @@ else:
                 t = hub.Thread(target=srv.serve_forever, daemon=True)
                 t.start()
                 try:
-                    # 1. Default assets/index.html injection (before </head>) on / and /r/demo/alpha/pr/12/
+                    # 1. Default assets/index.html injection (<!--HUB_BOOT-->) on / and /r/demo/alpha/pr/12/
                     html_root, boot_root = fetch_boot(srv.server_port, "/")
                     assert boot_root["hub"] is True and boot_root["active"] is None
                     assert boot_root["open"]["scope"] == "open"
@@ -2087,23 +2084,7 @@ else:
                     # Page GET must not invoke gh pr view
                     assert not gh_log.exists() or gh_log.read_text() == ""
 
-                    # 2. Placeholder <!--HUB_BOOT--> replacement path
-                    fake_assets = root / "assets_placeholder"
-                    fake_assets.mkdir()
-                    (fake_assets / "index.html").write_text(
-                        "<!doctype html><html><head><title>T</title><!--HUB_BOOT--></head><body></body></html>",
-                        encoding="utf-8",
-                    )
-                    orig_assets = hub.ASSETS
-                    hub.ASSETS = fake_assets
-                    try:
-                        html_ph, boot_ph = fetch_boot(srv.server_port, "/r/demo/alpha/pr/12/")
-                        assert "<!--HUB_BOOT-->" not in html_ph
-                        assert boot_ph["hub"] is True and boot_ph["active"] == {"repo": "demo/alpha", "number": 12}
-                    finally:
-                        hub.ASSETS = orig_assets
-
-                    # 3. /api/state returns commits with non-empty author & valid ISO-8601 date
+                    # 2. /api/state returns commits with non-empty author & valid ISO-8601 date
                     with urllib.request.urlopen(
                         f"http://127.0.0.1:{srv.server_port}/r/demo/alpha/pr/12/api/state"
                     ) as resp:
@@ -2215,31 +2196,30 @@ else:
                         assert exc.code == 404, exc.code
                         exc.close()
 
-                    # 2. Range diff context expansion: file changed only in C1 can be fetched at head & base via file= and path=
-                    for param_key in ("file", "path"):
-                        q_head = urllib.parse.urlencode({"commit": head, param_key: "only_c1.py"})
-                        with urllib.request.urlopen(f"{prefix}/api/file?{q_head}") as resp:
-                            assert resp.status == 200
-                            assert json.loads(resp.read()) == {
-                                "content": "line1\nline2 changed in c1\nline3\n",
-                                "binary": False,
-                                "deleted": False,
-                            }
+                    # 2. Range diff context expansion: file changed only in C1 can be fetched at head & base via file=
+                    q_head = urllib.parse.urlencode({"commit": head, "file": "only_c1.py"})
+                    with urllib.request.urlopen(f"{prefix}/api/file?{q_head}") as resp:
+                        assert resp.status == 200
+                        assert json.loads(resp.read()) == {
+                            "content": "line1\nline2 changed in c1\nline3\n",
+                            "binary": False,
+                            "deleted": False,
+                        }
 
-                        q_base = urllib.parse.urlencode({"commit": base, param_key: "only_c1.py"})
-                        with urllib.request.urlopen(f"{prefix}/api/file?{q_base}") as resp:
-                            assert resp.status == 200
-                            assert json.loads(resp.read()) == {
-                                "content": "line1\nline2\nline3\n",
-                                "binary": False,
-                                "deleted": False,
-                            }
+                    q_base = urllib.parse.urlencode({"commit": base, "file": "only_c1.py"})
+                    with urllib.request.urlopen(f"{prefix}/api/file?{q_base}") as resp:
+                        assert resp.status == 200
+                        assert json.loads(resp.read()) == {
+                            "content": "line1\nline2\nline3\n",
+                            "binary": False,
+                            "deleted": False,
+                        }
 
-                    q_add_base = urllib.parse.urlencode({"commit": base, "path": "added_c1.py"})
+                    q_add_base = urllib.parse.urlencode({"commit": base, "file": "added_c1.py"})
                     with urllib.request.urlopen(f"{prefix}/api/file?{q_add_base}") as resp:
                         assert json.loads(resp.read()) == {"content": None, "binary": False, "deleted": True}
 
-                    q_add_head = urllib.parse.urlencode({"commit": head, "path": "added_c1.py"})
+                    q_add_head = urllib.parse.urlencode({"commit": head, "file": "added_c1.py"})
                     with urllib.request.urlopen(f"{prefix}/api/file?{q_add_head}") as resp:
                         assert json.loads(resp.read()) == {
                             "content": "brand new in c1\n",
@@ -2247,7 +2227,7 @@ else:
                             "deleted": False,
                         }
 
-                    q_del_base = urllib.parse.urlencode({"commit": base, "path": "deleted_c1.py"})
+                    q_del_base = urllib.parse.urlencode({"commit": base, "file": "deleted_c1.py"})
                     with urllib.request.urlopen(f"{prefix}/api/file?{q_del_base}") as resp:
                         assert json.loads(resp.read()) == {
                             "content": "gone soon\n",
@@ -2255,7 +2235,7 @@ else:
                             "deleted": False,
                         }
 
-                    q_del_head = urllib.parse.urlencode({"commit": head, "path": "deleted_c1.py"})
+                    q_del_head = urllib.parse.urlencode({"commit": head, "file": "deleted_c1.py"})
                     with urllib.request.urlopen(f"{prefix}/api/file?{q_del_head}") as resp:
                         assert json.loads(resp.read()) == {"content": None, "binary": False, "deleted": True}
 
@@ -2298,8 +2278,6 @@ else:
 
 
 def test_w9d_serve_shell_rfc1952_gzip_and_static_level6():
-    assert not hasattr(hub, "_DEFAULT_READ_LOCAL_REVIEW")
-    assert not hasattr(hub, "_read_local")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         repo = root / "alpha"
@@ -2448,7 +2426,7 @@ def test_w9d_open_snapshot_skips_non_open_repos_and_empty_reviewed_skips_git_dif
 
         read_files = []
         diff_calls = []
-        orig_read = hub.read_local_review
+        orig_read = hub.read_review_summary
         orig_diff_stats = review.diff_stats
 
         def spy_read(file, *, fallback_repo=None):
@@ -2459,7 +2437,7 @@ def test_w9d_open_snapshot_skips_non_open_repos_and_empty_reviewed_skips_git_dif
             diff_calls.append(Path(repo).name)
             return orig_diff_stats(repo, base, head)
 
-        hub.read_local_review = spy_read
+        hub.read_review_summary = spy_read
         review.diff_stats = spy_diff_stats
         try:
             snap = h.snapshot("open", slim=True)
@@ -2480,7 +2458,7 @@ def test_w9d_open_snapshot_skips_non_open_repos_and_empty_reviewed_skips_git_dif
             assert by_name["demo/archived-repo"]["local"] == {}
             assert by_name["demo/archived-repo"]["historyCount"] == 1
         finally:
-            hub.read_local_review = orig_read
+            hub.read_review_summary = orig_read
             review.diff_stats = orig_diff_stats
 
 

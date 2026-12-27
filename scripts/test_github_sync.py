@@ -21,8 +21,6 @@ EXPECTED_KEYS = {
     "state",
     "isDraft",
     "updatedAt",
-    "headRefOid",
-    "baseRefOid",
     "additions",
     "deletions",
     "changedFiles",
@@ -80,8 +78,6 @@ def make_node(
     is_draft: bool = False,
     title: str | None = None,
     author: str | None = "octocat",
-    head: str | None = None,
-    base: str = "0" * 40,
     additions: int = 10,
     deletions: int = 2,
     changed_files: int = 1,
@@ -93,8 +89,6 @@ def make_node(
         "state": state,
         "isDraft": is_draft,
         "updatedAt": updated_at,
-        "headRefOid": head if head is not None else f"{number:040x}",
-        "baseRefOid": base,
         "additions": additions,
         "deletions": deletions,
         "changedFiles": changed_files,
@@ -294,7 +288,6 @@ class GithubSyncTests(unittest.TestCase):
                             state="OPEN",
                             is_draft=True,
                             title="updated #1",
-                            head="a" * 40,
                             additions=42,
                             deletions=7,
                             changed_files=5,
@@ -317,7 +310,6 @@ class GithubSyncTests(unittest.TestCase):
         by_num = {item["number"]: item for item in updated}
         self.assertEqual(by_num[1]["title"], "updated #1")
         self.assertEqual(by_num[1]["isDraft"], True)
-        self.assertEqual(by_num[1]["headRefOid"], "a" * 40)
         self.assertEqual(
             (by_num[1]["additions"], by_num[1]["deletions"], by_num[1]["changedFiles"]), (42, 7, 5)
         )

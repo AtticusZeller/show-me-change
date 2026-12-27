@@ -428,10 +428,8 @@ def project_reviewed(stored, state):
 
 def mark_reviewed(state, changes):
     expected = changes.pop("expected", {})
-    extra_items = changes.pop("items", None)
-    if extra_items is not None and extra_items != {}:
-        raise ValueError("仅支持 files 审阅标记")
-    if not changes or changes.keys() != {"files"}:
+    changes.pop("items", None)
+    if changes.keys() != {"files"}:
         raise ValueError("请提供 files")
     entries = changes["files"]
     if not isinstance(entries, dict):
@@ -439,7 +437,6 @@ def mark_reviewed(state, changes):
     if (
         not isinstance(expected, dict)
         or expected.keys() - {"files", "items"}
-        or (expected.get("items") is not None and expected.get("items") != {})
         or not isinstance(expected.get("files", {}), dict)
     ):
         raise ValueError("请提供要撤销的版本")
@@ -744,17 +741,11 @@ class Review:
         self.validate_active_range_file(base, head, path)
         return self._cached_range_diff_raw(base, head, path)
 
-    def cached_range_diffs(self, base, head, files=None):
+    def cached_range_diffs(self, base, head):
         if self.active_range() != (base, head):
             raise ValueError("范围已变化，请刷新")
         stats = self.range_index(base, head, include_stats=True)[3]
-        if files is not None:
-            for path in files:
-                if path not in stats:
-                    raise ValueError("无效的范围或文件")
-            target = list(files)
-        else:
-            target = list(stats)
+        target = list(stats)
         hits = {}
         missing = []
         with self.cache_lock:
@@ -786,20 +777,14 @@ class Review:
                 total_bytes += size
         return result
 
-    def cached_commit_diffs(self, sha, files=None):
+    def cached_commit_diffs(self, sha):
         base, head = self.active_range()
         _, _, commits, _, commit_files, _ = self.range_index(base, head, include_stats=False)
         allowed = commit_files.get(sha)
         if allowed is None:
             raise ValueError("无效的提交或文件")
-        if files is not None:
-            for path in files:
-                if path not in allowed:
-                    raise ValueError("无效的提交或文件")
-            target = list(files)
-        else:
-            commit_obj = next(c for c in commits if c["sha"] == sha)
-            target = list(commit_obj["files"])
+        commit_obj = next(c for c in commits if c["sha"] == sha)
+        target = list(commit_obj["files"])
         hits = {}
         missing = []
         with self.cache_lock:
@@ -916,8 +901,6 @@ class Review:
             pr_meta = record.get("pr_meta") if record else None
             if not local and self._ensure_pr_synced(rec_source, last_pr, pr_meta, refresh, swr=swr):
                 record = self._read_raw()
-            if record is None:
-                record = {"items": [], "comments": []}
             yield self._build_state(
                 record, record["source"], write=False, initial=None, local=local, include_stats=include_stats
             )
@@ -950,9 +933,6 @@ class Review:
                     items=state["items"],
                     reviewed=state.pop("stored_reviewed"),
                 )
-                record.pop("auto_reviewed", None)
-                record.pop("file_coverage", None)
-                record.pop("versioned_topics", None)
                 db.execute("REPLACE INTO review VALUES (1, ?)", (json.dumps(record),))
                 self._db_cache = None
                 if initial and source["pr"]:
@@ -1372,44 +1352,28 @@ def range_diff_api(review, query):
 
 
 def diffs_params(query):
-    params = parse_qs(query, strict_parsing=True, max_num_fields=4)
+    params = parse_qs(query, strict_parsing=True, max_num_fields=2)
     keys = set(params)
     if any(len(v) != 1 for v in params.values()):
         raise ValueError("参数重复")
-    raw_files = params.get("files", [None])[0]
-    files = None
-    if raw_files is not None:
-        files = list(dict.fromkeys(p for p in raw_files.split(",") if p))
-        if not files:
-            raise ValueError("无效的 files 参数")
-    if keys in ({"base", "head"}, {"base", "head", "files"}):
-        return "range", (params["base"][0], params["head"][0]), files
-    if keys in ({"commit"}, {"commit", "files"}):
-        return "commit", (params["commit"][0],), files
+    if keys == {"base", "head"}:
+        return "range", (params["base"][0], params["head"][0])
+    if keys == {"commit"}:
+        return "commit", (params["commit"][0],)
     raise ValueError("需要 base 和 head，或 commit")
 
 
 def diffs_api(review, query):
-    mode, ref, files = diffs_params(query)
+    mode, ref = diffs_params(query)
     if mode == "range":
         base, head = ref
-        return {"base": base, "head": head, "diffs": review.cached_range_diffs(base, head, files)}
+        return {"base": base, "head": head, "diffs": review.cached_range_diffs(base, head)}
     (sha,) = ref
-    return {"commit": sha, "diffs": review.cached_commit_diffs(sha, files)}
-
-
-def file_content_params(query):
-    params = parse_qs(query, strict_parsing=True, max_num_fields=2)
-    keys = set(params)
-    if keys == {"commit", "file"}:
-        return params["commit"][0], params["file"][0]
-    if keys == {"commit", "path"}:
-        return params["commit"][0], params["path"][0]
-    raise ValueError("需要 commit 和 file")
+    return {"commit": sha, "diffs": review.cached_commit_diffs(sha)}
 
 
 def file_content(review, query):
-    sha, path = file_content_params(query)
+    sha, path = file_params(query)
     return review.cached_blob(sha, path)
 
 
@@ -1683,17 +1647,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get_content_type() != "application/json":
             return self.send_error(415, "需要 application/json")
         size = int(self.headers.get("Content-Length", "0"))
-        if size == 0 and path in ("/api/pr/close", "/api/pr/reopen"):
-            self._body_read = True
-            data = {}
-        else:
-            if not 0 < size <= 1048576:
-                raise ValueError("请求长度无效")
-            raw_body = self.rfile.read(size)
-            self._body_read = True
-            data = json.loads(raw_body)
-            if not isinstance(data, dict):
-                return self.send_error(400, "需要 JSON 对象")
+        if not 0 < size <= 1048576:
+            raise ValueError("请求长度无效")
+        raw_body = self.rfile.read(size)
+        self._body_read = True
+        data = json.loads(raw_body)
+        if not isinstance(data, dict):
+            return self.send_error(400, "需要 JSON 对象")
         if path == "/api/reviewed":
             with review.state(write=True) as state:
                 result = mark_reviewed(state, data)
@@ -1862,10 +1822,6 @@ def read_review_summary(file, *, fallback_repo=None):
         "pr": pr_num,
         "pr_state": pr_state,
         "pr_archived": pr_archived,
-        "repo": repo,
-        "base_ref": base_ref,
-        "head_ref": head_ref,
-        "base": base,
         "head": head,
         "topics": len({i["group"] for i in items if isinstance(i, dict) and "group" in i}),
         "notes": counts["open"],

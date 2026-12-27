@@ -31,8 +31,6 @@ query($owner: String!, $name: String!, $pageSize: Int!, $after: String) {
         state
         isDraft
         updatedAt
-        headRefOid
-        baseRefOid
         additions
         deletions
         changedFiles
