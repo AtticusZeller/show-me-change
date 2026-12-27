@@ -2339,10 +2339,10 @@
         if (isRepoArchived(meta)) return { key: 'archived', label: 'Archived', raw: String(meta.state || '').toUpperCase() }
         let raw = String(meta.state || '').toUpperCase()
         let isDraft = Boolean(meta.isDraft ?? meta.draft)
-        if (!raw && meta === data?.pr_meta) {
+        if (meta === data?.pr_meta) {
           const ident = activePr ? { fullRepo: activePr.repo, number: activePr.number } : getPrIdentity()
           const catalog = ident?.fullRepo && ident.number ? resolvePrMeta(ident.fullRepo, ident.number) : null
-          if (catalog) {
+          if (catalog && (!raw || catalog.state === 'MERGED')) {
             if (isRepoArchived(catalog)) return { key: 'archived', label: 'Archived', raw: String(catalog.state || '').toUpperCase() }
             raw = String(catalog.state || '').toUpperCase()
             isDraft = Boolean(catalog.isDraft ?? catalog.draft)
@@ -2379,6 +2379,7 @@
 
       // ===== Global PR Index (for Overview PR Ref Pills & Hover Preview Card) =====
       function rebuildPrIndex() {
+        const previous = prIndexFull
         prIndexFull = new Map()
         prIndexShort = new Map()
         const addEntry = (entry) => {
@@ -2386,6 +2387,7 @@
           const fullKey = `${entry.repo.toLowerCase()}#${entry.number}`
           const prev = prIndexFull.get(fullKey) || {}
           const merged = { ...prev, ...entry }
+          if (prev.state === 'MERGED' || previous.get(fullKey)?.state === 'MERGED') merged.state = 'MERGED'
           prIndexFull.set(fullKey, merged)
           const shortRepo = (merged.shortRepo || merged.repo.split('/').pop() || '').toLowerCase()
           if (shortRepo) {
@@ -2398,9 +2400,12 @@
           if (!payload?.repositories) return
           for (const repo of payload.repositories) {
             const shortRepo = repo.name.split('/').at(-1)
+            const localByPr = new Map(Object.values(repo.local || {}).map((info) => [info.pr, info]))
             for (const pr of repo.prs || []) {
               addEntry({
                 repo: repo.name,
+                loc: localByPr.get(pr.number),
+                repoArchived: Boolean(pr.repoArchived || repo.isArchived || repo.archived),
                 shortRepo,
                 number: pr.number,
                 title: pr.title || `#${pr.number}`,
@@ -2426,23 +2431,28 @@
           let add = 0, del = 0
           for (const s of Object.values(data.stats || {})) { add += s.additions || 0; del += s.deletions || 0 }
           const curState = String(meta.state || '').toUpperCase()
+          const listed = resolvePrMeta(curIdent.fullRepo, curIdent.number)
           const curEntry = {
             repo: curIdent.fullRepo,
             shortRepo: curIdent.shortRepo,
             number: curIdent.number,
             title: data.title || `#${curIdent.number}`,
-            updatedAt: meta.updatedAt || data.commits?.at(-1)?.date || '',
+            updatedAt: meta.updatedAt || listed?.updatedAt || data.commits?.at(-1)?.date || '',
+            repoArchived: isRepoArchived(meta) || listed?.repoArchived,
             additions: add,
             deletions: del,
             changedFiles: files.length,
             author: (typeof meta.author === 'string' ? meta.author : meta.author?.login) || '',
             url: curIdent.url || `https://github.com/${curIdent.fullRepo}/pull/${curIdent.number}`,
           }
-          if (curState) {
+          if (curState && (!listed || curState === 'MERGED')) {
             curEntry.state = curState
             curEntry.isDraft = Boolean(meta.isDraft ?? meta.draft)
           }
           addEntry(curEntry)
+        }
+        for (const [key, pr] of previous) {
+          if (pr.state === 'MERGED' && !prIndexFull.has(key)) addEntry(pr)
         }
       }
 
@@ -2799,47 +2809,31 @@
 
       // ===== Hub Sidebar Rendering & Zero-Reload PR Switching =====
       function collectHubRows() {
-        const map = new Map()
-        const ingest = (payload) => {
-          if (!payload?.repositories) return
-          for (const repo of payload.repositories) {
-            const shortRepo = repo.name.split('/').at(-1)
-            const localByPr = new Map()
-            for (const info of Object.values(repo.local || {})) {
-              if (info?.pr) localByPr.set(info.pr, info)
-            }
-            for (const pr of repo.prs || []) {
-              const key = `${repo.name}#${pr.number}`
-              const archived = Boolean(pr.repoArchived || repo.isArchived || repo.archived)
-              const loc = localByPr.get(pr.number) || map.get(key)?.loc || null
-              const stateRaw = String(pr.state || 'OPEN').toUpperCase()
-              const stateKey = archived ? 'archived' : stateRaw === 'MERGED' ? 'merged' : stateRaw === 'CLOSED' ? 'closed' : pr.isDraft ? 'draft' : 'open'
-              const group = archived || stateRaw === 'CLOSED' ? 'closed' : stateRaw === 'MERGED' ? 'merged' : 'open'
-              map.set(key, {
-                key,
-                repo: repo.name,
-                shortRepo,
-                number: pr.number,
-                href: `/r/${repo.name}/pr/${pr.number}/`,
-                title: pr.title || `#${pr.number}`,
-                stateKey,
-                group,
-                archived,
-                updated: pr.updatedAt || '',
-                ts: pr.updatedAt ? Date.parse(pr.updatedAt) : 0,
-                loc,
-                notes: loc?.notes || 0,
-                awaitingHuman: loc?.awaiting_human || 0,
-                reviewedFiles: loc?.reviewed_files || 0,
-                totalFiles: loc?.total_files || 0,
-                hay: `${repo.name} ${shortRepo} #${pr.number} ${pr.number} ${pr.title || ''} ${pr.author || ''}${archived ? ' archived' : ''}`.toLowerCase(),
-              })
-            }
-          }
+        const all = []
+        for (const pr of prIndexFull.values()) {
+          const { repo, shortRepo, number, title, updatedAt, loc } = pr
+          const { key: stateKey } = prStateInfo(pr)
+          const archived = stateKey === 'archived'
+          const group = archived || stateKey === 'closed' ? 'closed' : stateKey === 'merged' ? 'merged' : 'open'
+          all.push({
+            key: `${repo}#${number}`,
+            repo,
+            shortRepo,
+            number,
+            href: `/r/${repo}/pr/${number}/`,
+            title,
+            stateKey,
+            group,
+            archived,
+            updated: updatedAt,
+            ts: updatedAt ? Date.parse(updatedAt) : 0,
+            notes: loc?.notes || 0,
+            awaitingHuman: loc?.awaiting_human || 0,
+            reviewedFiles: loc?.reviewed_files || 0,
+            totalFiles: loc?.total_files || 0,
+            hay: `${repo} ${shortRepo} #${number} ${number} ${title} ${pr.author || ''}${archived ? ' archived' : ''}`.toLowerCase(),
+          })
         }
-        ingest(hubHistoryData)
-        ingest(hubOpenData)
-        const all = [...map.values()]
         all.sort((a, b) => (b.ts - a.ts) || a.title.localeCompare(b.title))
         return all
       }
@@ -2854,7 +2848,6 @@
 
       function renderHubSidebar() {
         if (!isHubMode) return
-        rebuildPrIndex()
         const failed = (hubOpenData?.repositories || []).filter((r) => r.failed).map((r) => r.name)
         $('#hubFailDot').hidden = !failed.length
         const busy = Boolean(hubOpenData?.syncing || hubHistoryData?.syncing)
@@ -2949,9 +2942,12 @@
           if (!res.ok) return false
           const tag = res.headers.get('ETag') || ''
           const json = await res.json()
+          const oldStatus = prStateInfo(data?.pr_meta).key
           if (scope === 'history') { hubHistoryData = json; hubHistoryEtag = tag }
           else { hubOpenData = json; hubOpenEtag = tag }
+          rebuildPrIndex()
           renderHubSidebar()
+          if (data && oldStatus !== prStateInfo(data.pr_meta).key) renderPrStatus()
           if (view === 'outline' && data) enhanceOverviewPrRefs()
           return !!json.syncing
         })()
@@ -3077,6 +3073,7 @@
         }
 
         updateShellModeClasses()
+        rebuildPrIndex()
         renderHubSidebar()
         if (!push) $('#hubList .hub-pr-item.is-active')?.scrollIntoView({ block: 'nearest' })
         const shortTitle = `${repo.split('/').pop()}#${number}`
@@ -4010,7 +4007,7 @@
         const archived = isRepoArchived(meta)
         const readOnlyPerm = isReadOnlyPermission(meta)
         const writable = canWritePrState(meta)
-        if (archived || !writable) { prPop = ''; prPopError = '' }
+        if (archived || !writable || st.raw === 'MERGED') { prPop = ''; prPopError = '' }
         const isOpen = st.raw === 'OPEN'
         const isClosed = st.raw === 'CLOSED'
 
@@ -4036,11 +4033,21 @@
         box.innerHTML = controls
       }
 
+      function overviewStatusHtml(st) {
+        return `${statusIconSvg(st.key)}<span>${esc(st.label)}</span>`
+      }
+
+      function renderPrStatus() {
+        const st = prStateInfo(data.pr_meta)
+        $('#chromeStatusIcon').innerHTML = statusIconSvg(st.key)
+        const status = $('#ovStatusValue')
+        if (status) status.innerHTML = overviewStatusHtml(st)
+        renderPrActions()
+      }
+
       function renderChrome() {
         if (!data) return
         document.body.dataset.view = view
-        const st = prStateInfo(data.pr_meta)
-        $('#chromeStatusIcon').innerHTML = statusIconSvg(st.key)
         $('#prTitle').textContent = data.title
         $('#prTitle').title = data.title
         document.title = data.title
@@ -4071,7 +4078,7 @@
             : `<span>${plural(files.length, 'file')}</span>`
         }
 
-        renderPrActions()
+        renderPrStatus()
       }
 
       function applyPrActionResult(res) {
@@ -4896,7 +4903,6 @@
 
       function enhanceOverviewPrRefs() {
         if (view !== 'outline' || !data) return Promise.resolve()
-        rebuildPrIndex()
         const opts = buildMarkdownOptions()
         const apply = (md) => {
           if (view !== 'outline') return
@@ -4922,7 +4928,6 @@
           if (btn) btn.textContent = prDescExpanded ? 'Collapse' : 'Show more'
         }
         const renderWith = (md) => {
-          rebuildPrIndex()
           const opts = buildMarkdownOptions()
           if (hasDesc && bodyEl.isConnected) {
             md.render(bodyEl, data.pr_body, '', opts)
@@ -5161,7 +5166,7 @@
             <aside class="ov-rail" aria-label="Review details">
               <div class="rail-section">
                 <div class="rail-sec-title">Status</div>
-                <div class="rail-status" id="ovStatusValue">${statusIconSvg(st.key)}<span>${esc(st.label)}</span></div>
+                <div class="rail-status" id="ovStatusValue">${overviewStatusHtml(st)}</div>
               </div>
               ${selectedCommit
                 ? `<div class="rail-section" id="ovScopeSection">
@@ -5537,7 +5542,10 @@
         data = json
         bySha = new Map(data.commits.map((c) => [c.sha, c]))
         if (selectedCommit && !bySha.has(selectedCommit)) selectedCommit = ''
+        const newlyMerged = activePr && data.pr_meta?.state === 'MERGED' &&
+          resolvePrMeta(activePr.repo, activePr.number)?.state !== 'MERGED'
         rebuildPrIndex()
+        if (newlyMerged) renderHubSidebar()
         $('#syncBanner').hidden = true
         pendingState = null
 
@@ -6745,6 +6753,7 @@
 
       // ===== Boot =====
       if (isHubMode) {
+        rebuildPrIndex()
         if (!activePr && !isNarrowShell()) {
           const all = collectHubRows()
           const pick = all.find((r) => r.group === 'open') || all[0] || null

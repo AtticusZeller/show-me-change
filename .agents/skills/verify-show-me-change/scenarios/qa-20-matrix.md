@@ -8,6 +8,7 @@
 1. **场景**：桌面 `1440×900` 打开 `/` 自动加载左侧 `#hubSidebar` 与首条 `Open` PR、点击其他 PR 零刷新切换（含 0ms 连续快切与 `pushState`/`popstate`）、`Open`/`Merged`/`Closed` 三分组、搜索与仓库胶囊筛选、`⤢`（`[`）折叠/恢复边栏。
 2. **验证与证据**：核对 `window.__hubShellToken` 切换前后不变、0ms 连续快切不卡 `Loading...`；折叠后 `#workspacePane` 宽度 `>= 95%` 视口且恢复后边栏宽 `250–270px`；`/api/pulls?scope=open&slim=1` 为 HTTP/1.1 + `gzip` + ETag `304`；hover 未打开 PR 返回 `204` 且零 `.sqlite3` 落盘；截图 `1440x900.png`、`hub-collapsed-1440.png`、`evidence/live/hub-1440x900.png`。
 3. **FAIL 红线**：切 PR 触发整页重载或快切卡死 `Loading...`；折叠边栏挤压主区；hover 生成 `.sqlite3`；归档 PR 混入 `Open`。
+4. **外部合并回归**：用 mock `gh` 模拟外部合并，分别让详情和列表先更新，再返回旧列表。无需刷新页面，检查顶栏与侧栏图标一致、同一 PR 只出现一次、`Open` 和 `Merged` 计数正确。
 
 ## QA-02：手机端 `Reviews` 列表/抽屉与 Sync 失败浮层防穿透
 1. **场景**：手机 `390×844` / `320×568` / `844×390` 全屏列表（`body.hub-list-only`）、PR 内 `#hubMenuBtn` 抽屉与同步失败浮层 `#hubSyncPop`。

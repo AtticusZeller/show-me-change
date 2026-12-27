@@ -11,6 +11,7 @@
 2. **同步失败浮层 `#hubSyncPop` 防遮挡与防穿透**：`#hubSyncPop` 必须位于 `#hubPopBackdrop` 之上确保 `#hubRetrySyncBtn` 可点；二次点击或聚焦 `#hubSyncBtn` 二次按 `Enter` 仅关闭浮层不发 `POST /api/sync`，点击外侧 PR 行不可穿透切换 PR。
 3. **纯 GitHub PR 路由与归档分组**：仅展示 GitHub PR（`/r/OWNER/REPO/pr/N/`；缺尾斜杠 `301` 补全，`/local/` 路由返 `404` 英文错误体）；归档仓库 PR 归入 `Closed` 并标示 `Archived`，不得混入 `Open`。
 4. **Hover 预热零副作用与暖态 SLA**：悬停未打开 PR 触发 `/api/state?prefetch=1` 须返 `204` 且零磁盘 `.sqlite3` 落盘；HTTP/1.1 Keep-Alive + `gzip` + SWR 暖态 `/api/state < 150ms`。
+5. **外部合并**：详情或列表确认 PR 已合并后，顶栏和侧栏应同步显示 `Merged`。迟到的 `Open` 响应不得让它回到 `Open` 分组。
 
 ### 验证手法与证据
 - 隔离 Hub（含 mock `gh`、≥2 仓库、`OPEN`/`MERGED` 与归档 PR）+ `verify-live.py` 4 视口只读巡检：核对零刷新切 PR 与 0ms 连续快切（`window.__hubShellToken` 不变）、`#focusToggleBtn` 折叠/恢复宽度、三分组展开、仓库胶囊精确筛选、`#hubSearchInput`/`Esc`、Sync 失败浮层（含键盘二次 `Enter`）与手机 `#hubMenuBtn` 抽屉。
