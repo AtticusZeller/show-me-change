@@ -1801,6 +1801,13 @@ def exercise_linear_w9c_features(browser, folder):
             "Original footer note.",
             "",
             "</details>",
+            "",
+            "<details>",
+            "<summary>Old checks</summary>",
+            "",
+            "Run the test suite.",
+            "",
+            "</details>",
         ]
         (root / "AGENTS.md").write_text("\n".join(md_lines) + "\n", encoding="utf-8")
 
@@ -1841,6 +1848,12 @@ def exercise_linear_w9c_features(browser, folder):
             "<details><summary>Release notes</summary>",
             "",
             "Updated footer note with Linear diff highlight.",
+            "",
+            "</details>",
+            "",
+            "<details><summary>Checks</summary>",
+            "",
+            "Run the test suite.",
             "",
             "</details>",
         ]
@@ -1991,7 +2004,7 @@ def exercise_linear_w9c_features(browser, folder):
                 assert "mode=preview" in page.url, page.url
                 expect(md_card.locator(".md-body .md-diff-add").first).to_be_visible()
                 expect(md_card.locator(".md-body .md-diff-del").first).to_be_visible()
-                expect(md_card.locator("details summary.md-diff-mod")).to_have_text("Release notes")
+                expect(md_card.locator("details summary.md-diff-mod")).to_have_text(["Release notes", "Checks"])
                 # Single-line replaced Markdown paragraph classifies as .md-diff-mod (not add-only)
                 expect(
                     md_card.locator(".md-body details .md-diff-mod", has_text="Updated footer note with Linear diff highlight.")
@@ -2053,8 +2066,8 @@ def exercise_linear_w9c_features(browser, folder):
                 expect(md_card.locator(".md-body .md-preview-fold")).to_have_count(0)
                 expect(md_card.locator(".md-body .md-diff-add")).to_have_count(0)
                 expect(md_card.locator(".md-body")).to_contain_text("Unchanged paragraph 3 describing offline bundle hygiene.")
-                expect(md_card.locator(".md-body details summary")).to_have_text("Release notes")
-                expect(md_card.locator(".md-body details p")).to_be_hidden()
+                expect(md_card.locator(".md-body details summary")).to_have_text(["Release notes", "Checks"])
+                expect(md_card.locator(".md-body details[open]")).to_have_count(0)
                 # In full mode, ⋯ menu shows exactly Show Markdown preview + Show source diff (no duplicate diff item)
                 md_card.locator("[data-file-menu]").click()
                 expect(page.locator('#floatingMenu [data-fmenu-mode="preview"]')).to_have_count(1)
