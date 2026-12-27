@@ -3572,12 +3572,12 @@
       }
 
       // ===== Linear Threads, Inline Reply, Edit & Draft Composer =====
-      function renderThreadInnerHtml(c, { showOutdatedTag = false } = {}) {
+      function renderThreadInnerHtml(c, { showOutdatedTag = false, showResolvedTag = true } = {}) {
         const agentReplied = isAgentWaiting(c)
         const outdatedTag = showOutdatedTag && c.outdated
           ? `<span class="c-outdated-tag" title="${esc(c.outdated_reason || '')}">${c.file ? 'Outdated' : 'Item updated'}</span>`
           : ''
-        const resolvedTag = c.resolved ? '<span class="c-resolved-tag">Resolved</span>' : ''
+        const resolvedTag = showResolvedTag && c.resolved ? '<span class="c-resolved-tag">Resolved</span>' : ''
         const timeStr = relTime(c.created, { withAgo: true })
         const replies = (c.replies || [])
           .map((r) => {
@@ -4386,7 +4386,7 @@
               return `<div class="stale-entry" data-stale-cid="${c.id}">
                 <div class="stale-entry-meta"><span>${esc(loc)}</span>${badges}</div>
                 ${c.quote ? `<div class="inbox-quote">${esc(c.quote)}</div>` : ''}
-                ${renderThreadCard(c)}
+                ${renderThreadCard(c, { showResolvedTag: false })}
               </div>`
             })
             .join('')
@@ -4962,16 +4962,33 @@
         return 'Implementation'
       }
 
+      let jumpedOutlineCid = null
+      let jumpedOutlineScope = ''
+
+      function topicReadButtonTitle(idx, allRead) {
+        const markable = topicGroups[idx] || []
+        const fileSet = new Set(markable)
+        let sharedTopics = 0
+        for (let i = 0; i < topicGroups.length; i++) {
+          if (i !== idx && (topicGroups[i] || []).some((f) => fileSet.has(f))) sharedTopics++
+        }
+        const n = markable.length
+        const fileLbl = `${n} file${n === 1 ? '' : 's'}`
+        const sharedNote = sharedTopics > 0 ? ` (shared across ${sharedTopics} other topic${sharedTopics === 1 ? '' : 's'})` : ''
+        return allRead ? `Clear review for ${fileLbl}${sharedNote}` : `Mark ${fileLbl} reviewed${sharedNote}`
+      }
+
       function buildOverviewFileGroups(active, items) {
         const activeSet = new Set(active)
         if (items.length) {
           const groups = []
           const seen = new Set()
           for (const g of [...new Set(items.map((i) => i.group))]) {
-            const files = [...new Set(items.filter((i) => i.group === g).flatMap((i) => i.files))].filter((f) => activeSet.has(f))
-            if (!files.length) continue
-            for (const f of files) seen.add(f)
-            groups.push({ name: g, files })
+            const grpFiles = [...new Set(items.filter((i) => i.group === g).flatMap((i) => i.files))].filter((f) => activeSet.has(f))
+            const uniq = grpFiles.filter((f) => !seen.has(f))
+            if (!uniq.length) continue
+            for (const f of uniq) seen.add(f)
+            groups.push({ name: g, files: uniq })
           }
           const rest = active.filter((f) => !seen.has(f))
           if (rest.length) groups.push({ name: 'Other', files: rest })
@@ -5039,6 +5056,13 @@
         hidePrHoverCard()
         closeFloatingMenu()
         if (isHubMode && !hubHistoryData) fetchHubScope('history')
+        const outlineScopeKey = `${apiBase}:${data?.review || ''}`
+        if (jumpedOutlineScope !== outlineScopeKey) {
+          jumpedOutlineCid = null
+        } else if (jumpedOutlineCid != null) {
+          const jumpedNote = data.comments.find((c) => c.id === jumpedOutlineCid)
+          if (!jumpedNote || !jumpedNote.resolved) jumpedOutlineCid = null
+        }
         const active = activeFiles()
         const activeSet = new Set(active)
         const labels = disambiguateLabels(active)
@@ -5064,22 +5088,25 @@
         if (isDraft) subParts.push('<span class="ov-warn-pill draft">Draft</span>')
         if (hasConflict) subParts.push('<span class="ov-warn-pill conflict">Merge conflicts</span>')
 
-        topicGroups = []
         const groups = [...new Set(items.map((i) => i.group))]
-        const topicsHtml = groups
-          .map((g, gIdx) => {
-            const rows = items.filter((i) => i.group === g)
-            const files = [...new Set(rows.flatMap((i) => i.files))].filter((f) => activeSet.has(f))
-            const markable = files.filter((f) => data.versions.files[f])
-            topicGroups[gIdx] = markable
+        const topicMeta = groups.map((g) => {
+          const rows = items.filter((i) => i.group === g)
+          const files = [...new Set(rows.flatMap((i) => i.files))].filter((f) => activeSet.has(f))
+          const markable = files.filter((f) => data.versions.files[f])
+          return { g, rows, files, markable }
+        })
+        topicGroups = topicMeta.map((m) => m.markable)
+        const topicsHtml = topicMeta
+          .map(({ g, rows, files, markable }, gIdx) => {
             const allRead = !selectedCommit && markable.length > 0 && markable.every(isFileRead)
+            const readBtnTitle = topicReadButtonTitle(gIdx, allRead)
             const readBtnHtml =
               !selectedCommit && markable.length > 0
-                ? `<button type="button" class="topic-read-btn" data-topic-read="${gIdx}" aria-pressed="${allRead}">${allRead ? '✓ Reviewed' : 'Mark all reviewed'}</button>`
+                ? `<button type="button" class="topic-read-btn" data-topic-read="${gIdx}" aria-pressed="${allRead}" title="${esc(readBtnTitle)}">${allRead ? '✓ Reviewed' : 'Mark all reviewed'}</button>`
                 : ''
             const listHtml = rows
               .map((item) => {
-                const notes = data.comments.filter((c) => !c.resolved && c.item === item.id && !c.file)
+                const notes = data.comments.filter((c) => (!c.resolved || c.id === jumpedOutlineCid) && c.item === item.id && !c.file)
                 return `<li class="topic-item" data-item-id="${esc(item.id)}">
                   <div class="item-row" role="button" tabindex="0" data-comment-item="${esc(item.id)}" aria-label="Comment on: ${esc(item.text)}" title="Click to add a comment">
                     <div class="item-text">${prose(item.text)}</div>
@@ -5149,23 +5176,43 @@
                 <div class="rail-sec-title">Status</div>
                 <div class="rail-status" id="ovStatusValue">${statusIconSvg(st.key)}<span>${esc(st.label)}</span></div>
               </div>
-              <div class="rail-section">
-                <div class="rail-rev-row">
-                  <span class="rail-sec-title" style="margin:0">Reviewed</span>
-                  <span class="read-stat" id="ovReviewedText">${readCount} / ${active.length} files</span>
-                </div>
-                <div class="rail-bar"><div class="rail-bar-fill" id="ovReviewedBar" style="width:${pct}%"></div></div>
-              </div>
+              ${selectedCommit
+                ? `<div class="rail-section" id="ovScopeSection">
+                    <div class="rail-rev-row" style="margin:0">
+                      <span class="rail-sec-title" style="margin:0">Scope</span>
+                      <span style="display:inline-flex;align-items:center;gap:4px">
+                        <span class="c-commit-tag">${esc(short(selectedCommit))}</span>
+                        <button type="button" class="scope-clear" data-clear-commit title="Show all commits" aria-label="Clear commit scope">✕</button>
+                      </span>
+                    </div>
+                  </div>`
+                : `<div class="rail-section">
+                    <div class="rail-rev-row">
+                      <span class="rail-sec-title" style="margin:0">Reviewed</span>
+                      <span class="read-stat" id="ovReviewedText">${readCount} / ${active.length} files</span>
+                    </div>
+                    <div class="rail-bar"><div class="rail-bar-fill" id="ovReviewedBar" style="width:${pct}%"></div></div>
+                  </div>`}
               <div class="rail-section">
                 <div class="rail-sec-title">Files changed</div>
                 <div class="rail-groups">${railGroupsHtml || '<span style="color:var(--faint);font-size:12px">No files</span>'}</div>
               </div>
             </aside>
           </div>`
+        const clearScopeBtn = $('[data-clear-commit]')
+        if (clearScopeBtn) {
+          clearScopeBtn.onclick = () => {
+            selectedCommit = ''
+            scopeOpen = false
+            hideCommitHoverCard()
+            renderView({ push: true })
+          }
+        }
         return hydratePrDescBody()
       }
 
       function updateOutlineReadVisuals() {
+        if (selectedCommit) return
         document.querySelectorAll('.topic-card[data-topic-idx]').forEach((card) => {
           const idx = Number(card.dataset.topicIdx)
           const markable = topicGroups[idx] || []
@@ -5175,6 +5222,7 @@
           if (btn) {
             btn.setAttribute('aria-pressed', String(allRead))
             btn.textContent = allRead ? '✓ Reviewed' : 'Mark all reviewed'
+            btn.title = topicReadButtonTitle(idx, allRead)
           }
           card.querySelectorAll('.file-chip[data-jump-file]').forEach((chip) => {
             const f = chip.dataset.jumpFile
@@ -5240,15 +5288,24 @@
             const loc = c.file
               ? `${c.file}${c.source_line ? ` : Line ${c.source_line}` : c.line ? ` : Diff line ${c.line}` : ''}`
               : item
-                ? item.text.slice(0, 48)
+                ? item.text
                 : c.item_text
-                  ? c.item_text.slice(0, 48)
+                  ? c.item_text
                   : 'Overview comment'
+            const commitTag = c.commit ? `<span class="c-commit-tag" style="flex-shrink:0">${esc(short(c.commit))}</span>` : ''
+            const isStaticResolvedGeneral = c.resolved && !c.file && !c.item
+            const headerHtml = isStaticResolvedGeneral
+              ? `<div class="inbox-loc" style="cursor:default;color:var(--sub)" title="${esc(loc)}">
+                  <span class="loc-text">${esc(loc)}</span>
+                  ${commitTag}
+                </div>`
+              : `<button type="button" class="inbox-loc" data-jump-cid="${c.id}" title="${esc(loc)}">
+                  <span class="loc-text">${esc(loc)}</span>
+                  ${commitTag}
+                  <span class="loc-arrow">↗</span>
+                </button>`
             return `<article class="inbox-card" data-cid="${c.id}">
-              <button type="button" class="inbox-loc" data-jump-cid="${c.id}" title="${esc(loc)}">
-                <span class="loc-text">${esc(loc)}</span>
-                <span class="loc-arrow">↗</span>
-              </button>
+              ${headerHtml}
               ${c.quote ? `<div class="inbox-quote">${esc(c.quote)}</div>` : ''}
               ${renderThreadInnerHtml(c, { showOutdatedTag: true })}
             </article>`
@@ -5285,6 +5342,7 @@
         }
         renderChrome()
         if (!skipHistory) syncUrl({ push })
+        if (view !== 'outline') jumpedOutlineCid = null
         if (view === 'inbox') {
           renderInbox()
           window.scrollTo(0, 0)
@@ -5446,8 +5504,40 @@
         const markable = topicGroups[idx] || []
         if (!markable.length) return
         const allRead = markable.every(isFileRead)
-        const ok = await setFilesRead(markable, !allRead)
-        if (ok) toast(!allRead ? 'All topic files marked reviewed' : 'Topic review cleared')
+        const nextRead = !allRead
+        const prevSnapshot = markable.map((f) => [f, isFileRead(f)])
+        const changedFiles = markable.filter((f) => isFileRead(f) !== nextRead)
+        const otherTopicsBefore = topicGroups.map((grp, i) => i !== idx && grp.length > 0 && grp.every(isFileRead))
+        const ok = await setFilesRead(markable, nextRead)
+        if (!ok) return
+        let rippleCount = 0
+        for (let i = 0; i < topicGroups.length; i++) {
+          if (i === idx) continue
+          const grp = topicGroups[i] || []
+          if (!grp.length) continue
+          if (grp.every(isFileRead) !== otherTopicsBefore[i]) rippleCount++
+        }
+        const n = changedFiles.length
+        const filesWord = n === 1 ? 'file' : 'files'
+        const msg = nextRead
+          ? rippleCount > 0
+            ? `Marked ${n} ${filesWord} reviewed (also completed ${rippleCount} shared topic${rippleCount === 1 ? '' : 's'})`
+            : `Marked ${n} ${filesWord} reviewed`
+          : rippleCount > 0
+            ? `Cleared ${n} shared ${filesWord} (also unmarked ${rippleCount} other topic${rippleCount === 1 ? '' : 's'})`
+            : `Cleared review for ${n} ${filesWord}`
+        toast(msg, {
+          duration: 4500,
+          actionLabel: 'Undo',
+          onAction: async () => {
+            const toMark = prevSnapshot.filter(([f, wasRead]) => wasRead && !isFileRead(f)).map(([f]) => f)
+            const toClear = prevSnapshot.filter(([f, wasRead]) => !wasRead && isFileRead(f)).map(([f]) => f)
+            let restored = true
+            if (toMark.length) restored = (await setFilesRead(toMark, true)) && restored
+            if (toClear.length) restored = (await setFilesRead(toClear, false)) && restored
+            if (restored) toast('Undone')
+          },
+        })
       }
 
       function applyIncomingState(json, etag, { keepComposer = false } = {}) {
@@ -6270,7 +6360,7 @@
             if (!itemBtn.isConnected || view !== 'outline') return
             if (getSelection()?.toString()) return
             openOutlineItemComposer(itemBtn)
-          }, 190)
+          }, 270)
           return
         }
 
@@ -6383,14 +6473,23 @@
               return
             }
             if (selectedCommit && !item.commits.includes(selectedCommit)) selectedCommit = ''
+            jumpedOutlineCid = c.resolved ? c.id : null
+            jumpedOutlineScope = `${apiBase}:${data?.review || ''}`
             view = 'outline'
             prevView = 'outline'
             renderView({ push: true })
-            const el = $(`[data-item-id="${CSS.escape(c.item)}"]`)
+            const threadEl = c.resolved
+              ? $(`.topic-item[data-item-id="${CSS.escape(c.item)}"] .inline-thread[data-cid="${c.id}"]`)
+              : null
+            const el = threadEl || $(`[data-item-id="${CSS.escape(c.item)}"]`)
             if (el) {
               el.classList.add('hit')
+              if (threadEl) { el.style.outline = '2px solid var(--accent)'; el.style.outlineOffset = '2px' }
               el.scrollIntoView({ block: 'center' })
-              setTimeout(() => el.classList.remove('hit'), 1600)
+              setTimeout(() => {
+                el.classList.remove('hit')
+                if (threadEl) { el.style.outline = ''; el.style.outlineOffset = '' }
+              }, 1600)
             }
           } else {
             const existing = view === 'outline' ? $(`#ovGeneralThreads .inline-thread[data-cid="${c.id}"]`) : null
@@ -6409,7 +6508,15 @@
               requestAnimationFrame(() => {
                 const el = $(`#ovGeneralThreads .inline-thread[data-cid="${c.id}"]`)
                 if (el) {
+                  el.classList.add('hit')
+                  el.style.outline = '2px solid var(--accent)'
+                  el.style.outlineOffset = '2px'
                   el.scrollIntoView({ block: 'center' })
+                  setTimeout(() => {
+                    el.classList.remove('hit')
+                    el.style.outline = ''
+                    el.style.outlineOffset = ''
+                  }, 1600)
                 } else {
                   prevView = 'outline'
                   inboxFilter = c.resolved ? 'resolved' : 'open'
@@ -6518,6 +6625,8 @@
           if (floatingMenuCtx) { closeFloatingMenu(); return }
           if (prPillMenuOpen) { closePrPillMenu(); return }
           if (prPop) { closePrPop(); return }
+          const editCancel = $('.c-edit-form [data-cancel-edit]')
+          if (editCancel) { editCancel.click(); return }
           if (hasLiveComposer()) { closeComposer(); return }
           if (!$('#hubSyncPop').hidden) { closeHubSyncPop(); return }
           if (scopeOpen) {
