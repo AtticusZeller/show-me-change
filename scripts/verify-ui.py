@@ -640,6 +640,28 @@ def _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mo
     expect(page.locator("#prDescToggle")).to_have_text("Show more")
     page.locator("#prDescToggle").click()
     expect(page.locator("#prDescToggle")).to_have_text("Collapse")
+    sections = page.locator("#prDescBody details")
+    expect(sections).to_have_count(2)
+    expect(page.locator("#prDescBody img, #prDescBody [onerror], #prDescBody [ontoggle]")).to_have_count(0)
+    first, second = sections.first, sections.last
+    expect(first.locator("summary")).to_have_text("方法和版本")
+    expect(second.locator("summary")).to_have_text("结果")
+    expect(first.locator("strong")).to_be_hidden()
+    expect(second.locator("code")).to_be_hidden()
+    first.locator("summary").click()
+    expect(first.locator("strong")).to_be_visible()
+    expect(first.locator("strong")).to_have_text("独立验证")
+    expect(first.locator("pre code")).to_contain_text("<summary>示例</summary>")
+    expect(second.locator("code")).to_be_hidden()
+    page.screenshot(path=folder / f"pr-details-{width}.png")
+    second.locator("summary").click()
+    expect(second.locator("li code")).to_have_text("<details>")
+    expect(first.locator("strong")).to_be_visible()
+    first.locator("summary").click()
+    expect(first.locator("strong")).to_be_hidden()
+    expect(second.locator("code")).to_be_visible()
+    second.locator("summary").click()
+    expect(second.locator("code")).to_be_hidden()
     page.evaluate("() => window.scrollTo(0, 220)")
     saved_outline_y = page.evaluate("() => window.scrollY")
     if saved_outline_y >= 100:
@@ -747,6 +769,11 @@ def exercise_pr_and_regressions(browser, url, folder):
         "## Summary\n\n"
         "Implements Linear-style PR actions, [docs](https://example.com), "
         "and relative link to [参数说明](docs/使用说明.md#参数说明).\n\n"
+        "<details>\n<summary>方法和版本</summary>\n\n"
+        "**独立验证**\n\n```html\n<details>\n<summary>示例</summary>\n</details>\n```\n\n</details>\n\n"
+        "<details> <summary>结果</summary>\n\n"
+        "- 检查 `<details>` 和 <img src=x onerror=alert(1)>\n</details>\n\n"
+        "<details ontoggle=alert(1)><summary>原始标签</summary>\n\n</details>\n\n"
         + "".join(f"- Change detail item {i} with extra explanation text.\n" for i in range(18))
     )
 
@@ -1767,7 +1794,11 @@ def exercise_linear_w9c_features(browser, folder):
             "",
             "## Footer",
             "",
+            "<details><summary>Release notes</summary>",
+            "",
             "Original footer note.",
+            "",
+            "</details>",
         ]
         (root / "AGENTS.md").write_text("\n".join(md_lines) + "\n", encoding="utf-8")
 
@@ -1805,7 +1836,11 @@ def exercise_linear_w9c_features(browser, folder):
             "",
             "## Footer",
             "",
+            "<details><summary>Release notes</summary>",
+            "",
             "Updated footer note with Linear diff highlight.",
+            "",
+            "</details>",
         ]
         (root / "AGENTS.md").write_text("\n".join(md_lines_new) + "\n", encoding="utf-8")
 
@@ -1956,7 +1991,7 @@ def exercise_linear_w9c_features(browser, folder):
                 expect(md_card.locator(".md-body .md-diff-del").first).to_be_visible()
                 # Single-line replaced Markdown paragraph classifies as .md-diff-mod (not add-only)
                 expect(
-                    md_card.locator(".md-body .md-diff-mod", has_text="Updated footer note with Linear diff highlight.")
+                    md_card.locator(".md-body details .md-diff-mod", has_text="Updated footer note with Linear diff highlight.")
                 ).to_be_visible()
                 # Modified Markdown table has warm amber left accent bar and thead diff red/green styling
                 table_styles = md_card.locator(".md-body").evaluate(
@@ -2015,6 +2050,8 @@ def exercise_linear_w9c_features(browser, folder):
                 expect(md_card.locator(".md-body .md-preview-fold")).to_have_count(0)
                 expect(md_card.locator(".md-body .md-diff-add")).to_have_count(0)
                 expect(md_card.locator(".md-body")).to_contain_text("Unchanged paragraph 3 describing offline bundle hygiene.")
+                expect(md_card.locator(".md-body details summary")).to_have_text("Release notes")
+                expect(md_card.locator(".md-body details p")).to_be_hidden()
                 # In full mode, ⋯ menu shows exactly Show Markdown preview + Show source diff (no duplicate diff item)
                 md_card.locator("[data-file-menu]").click()
                 expect(page.locator('#floatingMenu [data-fmenu-mode="preview"]')).to_have_count(1)
