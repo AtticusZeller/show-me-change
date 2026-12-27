@@ -2166,7 +2166,7 @@
       let pendingState = null
       let pendingRender = false
       let pendingHeadChanged = false
-      let pollInFlight = false
+      let stateInFlightSeq = -1
       let ptrDown = null
       let renderEpoch = 0
       let lazyObserver = null
@@ -2285,6 +2285,9 @@
           if (r.value.trim()) return true
         }
         return false
+      }
+      function hasOpenTransientMenu() {
+        return Boolean(floatingMenuCtx || prPillMenuOpen || prPop)
       }
       function isMobileViewport() {
         return window.matchMedia('(max-width: 780px), (max-height: 500px)').matches
@@ -2711,7 +2714,7 @@
           .then(async (r) => {
             if (seq !== prSwitchSeq) return null
             if (r.status === 404) { batchDiffsUnavailable = true; return null }
-            if (!r.ok) { batchDiffDone.add(scope.key); return null }
+            if (!r.ok) return null
             const j = await r.json().catch(() => null)
             if (seq !== prSwitchSeq) return null
             if (j && j.diffs && typeof j.diffs === 'object') {
@@ -2871,7 +2874,7 @@
         if (!bar) return
         if (!hubSelectedRepo) { bar.hidden = true; bar.innerHTML = ''; return }
         bar.hidden = false
-        bar.innerHTML = `<span class="hub-filter-chip">Repo <code>${esc(hubSelectedRepo)}</code><button type="button" id="hubClearRepo" aria-label="Clear repo filter">×</button></span>`
+        bar.innerHTML = `<span class="hub-filter-chip">Repo <code title="${esc(hubSelectedRepo)}">${esc(hubSelectedRepo)}</code><button type="button" id="hubClearRepo" aria-label="Clear repo filter">×</button></span>`
       }
 
       function renderHubSidebar() {
@@ -3006,7 +3009,18 @@
       async function triggerHubSync() {
         closeHubSyncPop()
         $('#hubSyncBtn')?.classList.add('spin')
-        try { await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }) } catch {}
+        try {
+          const res = await fetch('/api/sync', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+          if (!res.ok) {
+            $('#hubSyncBtn')?.classList.remove('spin')
+            toast(`Sync failed (${res.status})`, { duration: 3500 })
+            return
+          }
+        } catch (err) {
+          $('#hubSyncBtn')?.classList.remove('spin')
+          toast(err?.message ? `Sync failed: ${err.message}` : 'Sync failed', { duration: 3500 })
+          return
+        }
         await pollHubUntilSynced()
       }
 
@@ -3054,6 +3068,8 @@
         pendingHeadChanged = false
         prPop = ''
         prPopError = ''
+        prDeleteBranch = false
+        document.querySelectorAll('[data-delete-branch]').forEach((el) => { el.checked = false })
         prPillMenuOpen = false
         scopeOpen = false
         drafts.clear()
@@ -3087,8 +3103,15 @@
 
         updateShellModeClasses()
         renderHubSidebar()
-        $('#prTitle').textContent = `${repo.split('/').pop()}#${number}`
+        if (!push) $('#hubList .hub-pr-item.is-active')?.scrollIntoView({ block: 'nearest' })
+        const shortTitle = `${repo.split('/').pop()}#${number}`
+        $('#prTitle').textContent = shortTitle
         $('#prTitle').title = ''
+        document.title = shortTitle
+        document.body.dataset.view = view
+        document.querySelectorAll('#viewSwitch button').forEach((b) => {
+          b.setAttribute('aria-pressed', String(view === b.dataset.view))
+        })
         $('#chromeStats').innerHTML = ''
         $('#chromeStatusIcon').innerHTML = ''
         const pillWrap = $('#prPillWrap')
@@ -3097,7 +3120,7 @@
         if (viewBarMeta) viewBarMeta.innerHTML = ''
         const badge = $('#inboxBadge')
         if (badge) { badge.hidden = true; badge.textContent = ''; badge.classList.remove('has-agent'); badge.title = '' }
-        $('#inboxBtn')?.setAttribute('aria-pressed', 'false')
+        $('#inboxBtn')?.setAttribute('aria-pressed', String(view === 'inbox'))
         $('#syncBanner').hidden = true
         $('#prActions').hidden = true
         $('#prActions').innerHTML = ''
@@ -4554,9 +4577,11 @@
         if (card.dataset.loadingKey === loadKey && !force) return
         const epoch = renderEpoch
         card.dataset.loadingKey = loadKey
+        card.classList.remove('is-error')
 
         const cached = (needContent ? fileCache : diffCache).get(reqPath)
         if (!cached || cached instanceof Promise) {
+          card.dataset.loadedKey = ''
           bodyWrap.innerHTML = '<div class="file-comments-slot"></div><div class="file-loading">Loading...</div>'
         }
         try {
@@ -4570,6 +4595,7 @@
           ])
           if (epoch !== renderEpoch || !card.isConnected || card.dataset.loadingKey !== loadKey || !res) return
           card.dataset.loadedKey = loadKey
+          card.classList.remove('is-error')
           cardMdApi.delete(path)
 
           if (!needContent && typeof res.diff === 'string') {
@@ -4608,7 +4634,9 @@
           if (err?.name === 'AbortError') return
           if (epoch !== renderEpoch || !card.isConnected || card.dataset.loadingKey !== loadKey) return
           card.dataset.loadingKey = ''
-          bodyWrap.innerHTML = `<div class="file-comments-slot"></div><div class="empty">${esc(err.message)}</div>`
+          card.dataset.loadedKey = ''
+          card.classList.add('is-error')
+          bodyWrap.innerHTML = `<div class="file-comments-slot"></div><div class="empty">${esc(err.message)} <button type="button" class="btn sm" style="margin-left:8px;padding:3px 10px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--ink)" data-retry-card="${esc(path)}">Retry</button></div>`
         }
       }
 
@@ -5492,11 +5520,26 @@
         if (view !== 'files') window.scrollTo(0, y)
       }
 
+      function reloadFailedOrUnloadedCards() {
+        if (view !== 'files') return
+        const targets = []
+        for (const [path, card] of cardByPath) {
+          if (!card.isConnected || card.classList.contains('is-collapsed')) continue
+          const isErr = card.classList.contains('is-error')
+          const isUnloaded = !card.dataset.loadedKey && (visibleCards.has(path) || userExpandedFiles.has(path))
+          if (isErr || isUnloaded) targets.push(path)
+        }
+        if (!targets.length) return
+        ensureBatchDiffs()
+        for (const path of targets) loadFileCard(path, { force: true })
+      }
+
       async function fetchState(force = false, { keepComposer = false, manual = false } = {}) {
         if (isHubMode && !activePr) return false
-        if (pollInFlight && !force && !manual) return false
-        pollInFlight = true
         const seq = prSwitchSeq
+        if (stateInFlightSeq === seq && !force && !manual) return false
+        stateInFlightSeq = seq
+        if (manual) batchDiffDone.clear()
         const rbtn = $('#refreshBtn')
         if (manual && rbtn) rbtn.classList.add('is-spinning')
         try {
@@ -5511,28 +5554,52 @@
             const headers = !force && stateEtag ? { 'If-None-Match': stateEtag } : {}
             const res = await fetch(apiUrl('state' + (force ? '?refresh=1' : '')), { headers, signal: prAbortCtrl?.signal })
             if (seq !== prSwitchSeq) return false
-            if (res.status === 304) { if (manual) toast('Up to date'); return false }
+            if (res.status === 304) {
+              if (manual) {
+                reloadFailedOrUnloadedCards()
+                toast('Up to date')
+              }
+              return false
+            }
             json = await res.json().catch(() => ({}))
             if (!res.ok) throw new Error(json.error || `Failed to load (${res.status})`)
             etag = res.headers.get('ETag') || ''
           }
           if (seq !== prSwitchSeq) return false
-          if (data && hasLiveComposer() && !keepComposer) {
+          if (data && !keepComposer && (hasLiveComposer() || isEditingInput() || hasOpenTransientMenu())) {
+            const editing = hasLiveComposer() || isEditingInput()
             const headChanged = data.head !== json.head || data.base !== json.base
-            if (headChanged) { pendingState = { json, etag }; $('#syncBanner').hidden = false; return true }
+            if (!editing) {
+              pendingState = { json, etag }
+              return true
+            }
+            if (headChanged) {
+              pendingState = { json, etag }
+              $('#syncBanner').hidden = false
+              if (manual) toast('New updates available (draft preserved)')
+              return true
+            }
             applyIncomingState(json, etag, { keepComposer: true })
+            if (manual) {
+              reloadFailedOrUnloadedCards()
+              toast('Synced (draft preserved)')
+            }
             return true
           }
           applyIncomingState(json, etag, { keepComposer })
-          if (manual) toast('Synced')
+          if (manual) {
+            reloadFailedOrUnloadedCards()
+            toast('Synced')
+          }
           return true
         } catch (err) {
           if (err?.name === 'AbortError' || seq !== prSwitchSeq) return false
-          if (!data) $('#root').innerHTML = `<div class="empty">Failed to load review: ${esc(err.message)}</div>`
-          else if (manual || force) toast(err.message)
+          if (!data) {
+            $('#root').innerHTML = `<div class="empty">Failed to load review: ${esc(err.message)} <button type="button" class="btn sm" style="margin-left:8px;padding:3px 10px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--ink)" data-retry-state>Retry</button></div>`
+          } else if (manual || force) toast(err.message)
           return false
         } finally {
-          pollInFlight = false
+          if (stateInFlightSeq === seq) stateInFlightSeq = -1
           if (manual && rbtn) rbtn.classList.remove('is-spinning')
         }
       }
@@ -5551,6 +5618,7 @@
         prPop = ''
         prPopError = ''
         renderPrActions()
+        flushPendingIfIdle()
       }
 
       async function handlePrActionError(err, errElId = '') {
@@ -5777,8 +5845,15 @@
         if (hubGroupBtn) {
           const g = hubGroupBtn.dataset.hubToggleGroup
           hubGroupOpen[g] = !hubGroupOpen[g]
-          renderHubSidebar()
-          if ((g === 'merged' || g === 'closed') && hubGroupOpen[g] && !hubHistoryData) fetchHubScope('history')
+          const needHistory = (g === 'merged' || g === 'closed') && hubGroupOpen[g] && !hubHistoryData
+          const sec = hubGroupBtn.closest('.hub-group')
+          if (sec && !needHistory) {
+            sec.classList.toggle('is-collapsed', !hubGroupOpen[g])
+            hubGroupBtn.setAttribute('aria-expanded', String(hubGroupOpen[g]))
+          } else {
+            renderHubSidebar()
+            if (needHistory) fetchHubScope('history')
+          }
           return
         }
         const hubMoreBtn = t.closest('[data-hub-more]')
@@ -5789,10 +5864,11 @@
           return
         }
         if (t.closest('#hubSyncBtn')) {
-          const failed = (hubOpenData?.repositories || []).filter((r) => r.failed).map((r) => r.name)
           const pop = $('#hubSyncPop')
+          if (!pop.hidden) { closeHubSyncPop(); return }
+          const failed = (hubOpenData?.repositories || []).filter((r) => r.failed).map((r) => r.name)
           if (failed.length && pop.hidden) {
-            pop.innerHTML = `<p>Sync failed for ${plural(failed.length, 'repository', 'repositories')}:</p><ul>${failed.map((n) => `<li>${esc(n)}</li>`).join('')}</ul><button type="button" id="hubRetrySyncBtn">Retry sync</button>`
+            pop.innerHTML = `<p>Sync failed for ${plural(failed.length, 'repository', 'repositories')}:</p><ul>${failed.map((n) => `<li title="${esc(n)}">${esc(n)}</li>`).join('')}</ul><button type="button" id="hubRetrySyncBtn">Retry sync</button>`
             pop.hidden = false
             $('#hubPopBackdrop').hidden = false
             const btnRect = $('#hubSyncBtn').getBoundingClientRect()
@@ -5825,8 +5901,8 @@
         // Topbar & PR Actions
         if (t.closest('#copyLinkBtn')) { copyText(location.href, 'Link copied'); return }
         if (t.closest('[data-close-pr-pop]')) { closePrPop(); return }
-        if (t.closest('#prMergeTrigger')) { prPop = prPop === 'merge-confirm' ? '' : 'merge-confirm'; prPopError = ''; renderPrActions(); return }
-        if (t.closest('#prMergeMenuBtn')) { prPop = prPop === 'merge-menu' ? '' : 'merge-menu'; prPopError = ''; renderPrActions(); return }
+        if (t.closest('#prMergeTrigger')) { prPop = prPop === 'merge-confirm' ? '' : 'merge-confirm'; prPopError = ''; renderPrActions(); if (!prPop) flushPendingIfIdle(); return }
+        if (t.closest('#prMergeMenuBtn')) { prPop = prPop === 'merge-menu' ? '' : 'merge-menu'; prPopError = ''; renderPrActions(); if (!prPop) flushPendingIfIdle(); return }
         const methodOpt = t.closest('[data-merge-method]')
         if (methodOpt) { prMergeMethod = methodOpt.dataset.mergeMethod; renderPrActions(); return }
         if (t.closest('#prMergeNextBtn')) { prPop = 'merge-confirm'; prPopError = ''; renderPrActions(); return }
@@ -5838,6 +5914,7 @@
             const res = await apiPost('pr/merge', { method: prMergeMethod, delete_branch: prDeleteBranch })
             prPop = ''
             prPopError = ''
+            prDeleteBranch = false
             prActionBusy = false
             await applyPrActionResult(res)
             toast('PR merged')
@@ -5882,6 +5959,9 @@
           return
         }
         if (t.closest('#refreshBtn')) { fetchState(true, { manual: true }); return }
+        if (t.closest('[data-retry-state]')) { if (!data) $('#root').innerHTML = '<div class="empty">Loading...</div>'; fetchState(true, { manual: true }); return }
+        const retryCardBtn = t.closest('[data-retry-card]')
+        if (retryCardBtn) { loadFileCard(retryCardBtn.dataset.retryCard, { force: true }); return }
         if (t.closest('#prDescToggle')) {
           prDescExpanded = !prDescExpanded
           $('#prDescClip')?.classList.toggle('is-collapsed', !prDescExpanded)
@@ -6543,14 +6623,27 @@
         renderView({ skipHistory: true, restoreOutlineScroll: goingOutline, scrollToSelected: Boolean(selectedFile) })
       })
 
+      function flushPendingIfIdle() {
+        if (pendingState && !hasOpenTransientMenu() && !hasLiveComposer() && !isEditingInput()) {
+          flushPendingUpdates()
+        }
+      }
+      const transientMenuFlushObserver = new MutationObserver(() => {
+        if (!hasOpenTransientMenu()) flushPendingIfIdle()
+      })
+      const floatingMenuEl = $('#floatingMenu')
+      if (floatingMenuEl) transientMenuFlushObserver.observe(floatingMenuEl, { attributes: true, attributeFilter: ['hidden'] })
+      const prPillWrapEl = $('#prPillWrap')
+      if (prPillWrapEl) transientMenuFlushObserver.observe(prPillWrapEl, { attributes: true, attributeFilter: ['class'] })
+
       document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && !hasLiveComposer() && !isEditingInput()) fetchState(false)
+        if (!document.hidden && !hasLiveComposer() && !isEditingInput() && !hasOpenTransientMenu()) fetchState(false)
       })
       window.addEventListener('focus', () => {
-        if (!document.hidden && !hasLiveComposer() && !isEditingInput()) fetchState(false)
+        if (!document.hidden && !hasLiveComposer() && !isEditingInput() && !hasOpenTransientMenu()) fetchState(false)
       })
       setInterval(() => {
-        if (data && !document.hidden && !hasLiveComposer() && !isEditingInput()) fetchState(false)
+        if (data && !document.hidden && !hasLiveComposer() && !isEditingInput() && !hasOpenTransientMenu()) fetchState(false)
       }, 4000)
 
       // ===== Boot =====
