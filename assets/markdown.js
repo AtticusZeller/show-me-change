@@ -926,7 +926,7 @@ function classifyBlockRange(
   if (addedCount === 0) {
     return hasInteriorDeletion || hasBoundaryDeletion ? 'md-diff-mod' : null
   }
-  if (addedCount === linesToCheck.length && !hasInteriorDeletion) {
+  if (addedCount === linesToCheck.length && !hasInteriorDeletion && !hasBoundaryDeletion) {
     return 'md-diff-add'
   }
   return 'md-diff-mod'
