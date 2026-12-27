@@ -444,8 +444,6 @@ export function render(body, source, currentPath = '', options = {}) {
   return api
 }
 
-export const renderMarkdown = render
-
 function parseUnifiedPatch(patch) {
   const lines = patch.replace(/\r\n/g, '\n').split('\n')
   const hunks = []
@@ -463,10 +461,7 @@ function parseUnifiedPatch(patch) {
         oldStart,
         oldCount: oldLeft,
         oldLeft,
-        newStart,
-        newCount: newLeft,
         newLeft,
-        oldLine: oldStart,
         newLine: newLeft === 0 ? newStart + 1 : newStart,
         entries: [],
       }
@@ -483,21 +478,18 @@ function parseUnifiedPatch(patch) {
 
     const prefix = line[0]
     if (prefix === '+' && current.newLeft > 0) {
-      current.entries.push({ type: 'add', text: line.slice(1), oldLine: null, newLine: current.newLine })
+      current.entries.push({ type: 'add', text: line.slice(1), newLine: current.newLine })
       current.newLine++
       current.newLeft--
     } else if (prefix === '-' && current.oldLeft > 0) {
-      current.entries.push({ type: 'del', text: line.slice(1), oldLine: current.oldLine, newLine: current.newLine })
-      current.oldLine++
+      current.entries.push({ type: 'del', text: line.slice(1), newLine: current.newLine })
       current.oldLeft--
     } else if ((prefix === ' ' || line === '') && current.oldLeft > 0 && current.newLeft > 0) {
       current.entries.push({
         type: 'ctx',
         text: prefix === ' ' ? line.slice(1) : '',
-        oldLine: current.oldLine,
         newLine: current.newLine,
       })
-      current.oldLine++
       current.newLine++
       current.oldLeft--
       current.newLeft--
@@ -506,20 +498,17 @@ function parseUnifiedPatch(patch) {
 
   if (hunks.length) return hunks
 
-  const fallback = { hasHeader: false, oldStart: 1, newStart: 1, entries: [] }
-  let oldLine = 1
+  const fallback = { hasHeader: false, entries: [] }
   let newLine = 1
   for (const line of lines) {
     if (/^(?:diff --git |index |--- |\+\+\+ |\\)/.test(line)) continue
     if (line.startsWith('+')) {
-      fallback.entries.push({ type: 'add', text: line.slice(1), oldLine: null, newLine })
+      fallback.entries.push({ type: 'add', text: line.slice(1), newLine })
       newLine++
     } else if (line.startsWith('-')) {
-      fallback.entries.push({ type: 'del', text: line.slice(1), oldLine, newLine })
-      oldLine++
+      fallback.entries.push({ type: 'del', text: line.slice(1), newLine })
     } else if (line.startsWith(' ')) {
-      fallback.entries.push({ type: 'ctx', text: line.slice(1), oldLine, newLine })
-      oldLine++
+      fallback.entries.push({ type: 'ctx', text: line.slice(1), newLine })
       newLine++
     }
   }
@@ -618,10 +607,7 @@ function extractPatchChanges(patch, sourceLines) {
           i++
         }
         const atNewLine = entries[startIdx].newLine + delta
-        const adjacentToAdd =
-          (startIdx > 0 && entries[startIdx - 1].type === 'add') ||
-          (i < entries.length && entries[i].type === 'add')
-        deletionGroups.push({ lines, atNewLine, adjacentToAdd, aligned })
+        deletionGroups.push({ lines, atNewLine, aligned })
         continue
       }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-skill=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$(dirname "$0")/.." && pwd)
 repo=${1:?Pass the path to a backnotprop/plannotator checkout with v0.29.54}
 ref=a89feee6f4041d7ec2cc3b4cd470d71f163b04d0
 work=$(mktemp -d)
@@ -41,4 +41,4 @@ bun build tools.ts --target=browser --format=esm --outfile=tools.js
   cat package/LICENSE
   printf '\n*/\n'
   cat tools.js
-} >"$skill/assets/review-tools.js"
+} >"$root/assets/review-tools.js"
