@@ -27,8 +27,8 @@ python3 scripts/hub.py --root ~/dev --port 42739
 ### 审阅工作区
 
 - **顶栏 PR 胶囊与操作**：点击 `[repo#N]` 打开快捷下拉菜单（GitHub 原页、复制 GitHub URL / 分支名 / checkout 命令 / PR 编号等）；支持 `Squash & Merge` / `Merge commit` / `Rebase & Merge`（二次确认）、`Close PR`（二次确认）与 `Reopen PR`。归档仓库进入 `Archived` 只读态，只读权限仓库显示 `Read-only`。
-- **`Overview`（双栏概览）**：左侧展示标题、作者/分支、无边框中文主题摘要（支持 `Mark all reviewed` / `✓ Reviewed` 联级提示与 `Undo` 撤销、点击条目展开内联批注）、可折叠 `PR Description`（自动渲染 PR 内链胶囊，支持悬停预览卡与零刷新跳转）、底部 `Leave a comment...` 通用批注框及 `Activity` 时间线；右侧吸顶元信息栏展示 `Status`、`Reviewed X / Y files` 进度条与按主题去重或语义分组的 `Files changed` 缩进树。
-- **`Diff`（多文件代码流）**：子工具栏提供 `Files N` 文件树折叠与双行 `Commits N` 提交筛选弹层（含悬停详情卡），侧栏支持 `Filter files...` 过滤与 `j` / `k` / `r` 快捷键；多块差异提供 `↕ N unchanged lines` 上下文展开。文件阅读支持 `diff` / `preview` / `full` 三态：仅 Markdown 卡片在悬停或键盘聚焦时于右上展示纯图标 `[</>|doc]` 切换（`preview` 支持可视化增删改高亮、未改块与表格行折叠、修改表格琥珀色左边框、目录锚点、宽表格横滚与折叠 YAML frontmatter）及圆形文件批注按钮；非 Markdown 源码卡片无模式切换胶囊，源码与完整全文统一经卡片 `⋯` 菜单 `View full file` 进入 `full` 模式（悬停提供 `Back to diff` 返回）。左槽悬浮 `💬` 气泡打开 Draft 批注卡，代码正文可自由拖选复制。勾选 `☐ Reviewed` 自动折叠卡片；若后续提交修改已阅文件，自动解除已阅展开并展示橙色 `Modified after review` 胶囊（重勾后消退并折叠），过期批注收敛在卡片内 `.stale-banner`。
+- **`Overview`（双栏概览）**：左侧展示标题、作者/分支、无边框中文主题摘要（支持 `Mark all reviewed` / `✓ Reviewed` 联级提示与 `Undo` 撤销、点击条目展开内联批注）、可折叠 `PR Description`（自动渲染 PR 内链胶囊，支持悬停预览卡与零刷新跳转）、`Activity` 时间线及底部 `Leave a comment...` 通用批注框；右侧吸顶元信息栏展示 `Status`、`Reviewed X / Y files` 进度条与按主题去重或语义分组的 `Files changed` 缩进树。
+- **`Diff`（多文件代码流）**：子工具栏提供 `Files N` 文件树折叠与双行 `Commits N` 提交筛选弹层（含悬停详情卡），侧栏支持 `Filter files...` 过滤与 `j` / `k` / `r` 快捷键；多块差异提供 `↕ N unchanged lines` 上下文展开。文件阅读支持 `diff` / `preview` / `full` 三态：仅 Markdown 卡片在悬停或键盘聚焦时于右上展示纯图标 `[</>|doc]` 切换（`preview` 支持可视化增删改高亮、未改块与表格行折叠、修改表格琥珀色左边框、目录锚点、宽表格横滚与折叠 YAML frontmatter）及圆形文件批注按钮；非 Markdown 源码卡片无模式切换胶囊，源码与完整全文统一经卡片 `⋯` 菜单 `View full file` 进入 `full` 模式（悬停提供 `Back to diff` 返回）。左槽悬浮 `💬` 气泡打开 Draft 批注卡，代码正文可自由拖选复制。勾选 `☐ Reviewed` 自动折叠卡片；若后续提交修改已阅文件，自动解除已阅展开并展示橙色 `Modified after review` 胶囊（重勾后消退并折叠），过期批注收敛在卡片内 `Outdated comments (N)` 横幅。
 - **`Comments`（批注收件箱与线程卡片）**：集中查看 `Unresolved` / `Resolved` 线程并置顶 `Agent replied`；线程卡片底部常驻 `Leave a reply...` 回复框，悬停展示 `Resolve` 与 `⋯` 菜单（支持 `Edit...`、`Resolve` / `Reopen`、复制以及在 Web 端直接 `Delete` 任意批注），点 `↗` 精准跳回对应文件行或概览条目（含已解决条目线程）。
 
 ### 数据与存储
@@ -55,9 +55,5 @@ show-me-change --repo ~/dev/skills --pr 144 update outline.json --replace --expe
 面向用户的 `show-me-change` 技能位于独立的 `skills` 仓库；未生成概览的 PR 同样可直接审阅代码与批注。
 
 ## 验证与离线组件
-
-```bash
-bash .agents/skills/verify-show-me-change/scripts/run-verify.sh --live http://127.0.0.1:42739 --out /tmp/smc-verify-run
-```
 
 完整 7 合一门禁契约、Playwright Chromium 离线安装、分主题验证手册与 20 人 QA 矩阵见 [verify-show-me-change](.agents/skills/verify-show-me-change/SKILL.md)；浏览器离线依赖构建与许可证见 [references/runtime.md](references/runtime.md)。
