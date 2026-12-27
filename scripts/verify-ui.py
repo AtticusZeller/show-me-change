@@ -1774,6 +1774,7 @@ def exercise_linear_w9c_features(browser, folder):
         (root / "scripts").mkdir()
         (root / "tests").mkdir()
         (root / "README.md").write_text("# Root Guide\n\nBase root doc.\n", encoding="utf-8")
+        stable_section = ["", "<details><summary>Stable</summary>", "", "Unchanged.", "", "</details>"]
         md_lines = [
             "# Architecture Guide",
             "",
@@ -1808,6 +1809,11 @@ def exercise_linear_w9c_features(browser, folder):
             "Run the test suite.",
             "",
             "</details>",
+            "",
+            "<details><summary>Obsolete</summary>",
+            "Old instructions.",
+            "</details>",
+            *stable_section,
         ]
         (root / "AGENTS.md").write_text("\n".join(md_lines) + "\n", encoding="utf-8")
 
@@ -1854,6 +1860,13 @@ def exercise_linear_w9c_features(browser, folder):
             "<details><summary>Checks</summary>",
             "",
             "Run the test suite.",
+            "",
+            "</details>",
+            *stable_section,
+            "",
+            "<details><summary>Next steps</summary>",
+            "",
+            "New instructions.",
             "",
             "</details>",
         ]
@@ -2005,6 +2018,8 @@ def exercise_linear_w9c_features(browser, folder):
                 expect(md_card.locator(".md-body .md-diff-add").first).to_be_visible()
                 expect(md_card.locator(".md-body .md-diff-del").first).to_be_visible()
                 expect(md_card.locator("details summary.md-diff-mod")).to_have_text(["Release notes", "Checks"])
+                expect(md_card.locator("details:not([open]) summary")).to_have_text("Stable")
+                expect(md_card.locator("details[open] summary.md-diff-add")).to_have_text("Next steps")
                 # Single-line replaced Markdown paragraph classifies as .md-diff-mod (not add-only)
                 expect(
                     md_card.locator(".md-body details .md-diff-mod", has_text="Updated footer note with Linear diff highlight.")
@@ -2066,7 +2081,9 @@ def exercise_linear_w9c_features(browser, folder):
                 expect(md_card.locator(".md-body .md-preview-fold")).to_have_count(0)
                 expect(md_card.locator(".md-body .md-diff-add")).to_have_count(0)
                 expect(md_card.locator(".md-body")).to_contain_text("Unchanged paragraph 3 describing offline bundle hygiene.")
-                expect(md_card.locator(".md-body details summary")).to_have_text(["Release notes", "Checks"])
+                expect(md_card.locator(".md-body details summary")).to_have_text(
+                    ["Release notes", "Checks", "Stable", "Next steps"]
+                )
                 expect(md_card.locator(".md-body details[open]")).to_have_count(0)
                 # In full mode, ⋯ menu shows exactly Show Markdown preview + Show source diff (no duplicate diff item)
                 md_card.locator("[data-file-menu]").click()

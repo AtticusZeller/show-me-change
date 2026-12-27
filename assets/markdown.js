@@ -982,7 +982,8 @@ function classifyBlockRange(
     deletionGroups.some((g) => {
       if (!g.aligned || !g.lines.length) return false
       if (boundaryKind === 'summary') {
-        return g.atNewLine === minLine && g.lines.some((line) => DETAILS_START.test(line.trimStart()))
+        if (!addedLines.has(minLine) || g.atNewLine !== minLine) return false
+        return g.lines.some((line) => DETAILS_START.test(line.trimStart()))
       }
       if (g.atNewLine === minLine) {
         return matchesBoundaryDeletionLine(g.lines[g.lines.length - 1], boundaryKind, 'head')
