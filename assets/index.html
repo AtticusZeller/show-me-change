@@ -1854,7 +1854,7 @@
     </style>
   </head>
   <body>
-    <div class="app-shell" id="appShell">
+    <div class="app-shell">
       <aside class="hub-sidebar" id="hubSidebar" aria-label="Pull Requests">
         <div class="hub-head" id="hubHead">
           <div class="hub-head-row">
@@ -1866,7 +1866,7 @@
               </button>
             </div>
           </div>
-          <div class="hub-search-wrap" id="hubSearchWrap">
+          <div class="hub-search-wrap">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
             <input id="hubSearchInput" type="search" placeholder="Search PRs or repos..." aria-label="Search PRs or repos" autocomplete="off" />
           </div>
@@ -1879,7 +1879,7 @@
       <div class="hub-sync-pop" id="hubSyncPop" hidden></div>
 
       <div class="workspace-pane" id="workspacePane">
-        <header class="chrome-bar" id="chromeBar">
+        <header class="chrome-bar">
           <div class="chrome-left">
             <button type="button" class="icon-btn chrome-menu-btn" id="hubMenuBtn" aria-label="Open reviews list" title="Reviews">
               <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
@@ -1908,7 +1908,7 @@
           </div>
         </header>
 
-        <div class="view-bar" id="viewBar">
+        <div class="view-bar">
           <nav class="view-tabs" id="viewSwitch" aria-label="Review view">
             <button type="button" data-view="outline" aria-pressed="false">Overview</button>
             <button type="button" data-view="files" aria-pressed="false">Diff</button>
@@ -1958,12 +1958,9 @@
             }
             if (!act) return
             base = '/r/' + act.repo + '/pr/' + act.number
-            window.__bootBase = base
           } catch (e) {
             return
           }
-        } else {
-          window.__bootBase = '.'
         }
         window.__bootState = fetch(base + '/api/state')
           .then(function (r) {
@@ -2092,11 +2089,7 @@
       }
 
       // ===== Hub Single-Shell State =====
-      const hubBoot = window.__hubBoot || (() => {
-        const el = $('#hubBoot')
-        if (!el) return null
-        try { return JSON.parse(el.textContent) } catch { return null }
-      })()
+      const hubBoot = window.__hubBoot || null
       const isHubMode = Boolean(hubBoot && hubBoot.hub)
       let hubOpenData = isHubMode ? hubBoot.open || null : null
       let hubHistoryData = null
@@ -2533,9 +2526,6 @@
         if (m === 'preview' && !isMd(path)) return 'diff'
         return m
       }
-      function isFileFull(path) {
-        return getFileMode(path) === 'full'
-      }
       function isFileRenderedView(path) {
         const m = getFileMode(path)
         return m === 'preview' || m === 'full'
@@ -2615,9 +2605,8 @@
         }
         if (selectedCommit) u.searchParams.set('commit', selectedCommit)
         const nextUrl = u.toString()
-        const st = { repo: activePr?.repo || '', number: activePr?.number || 0, view, selectedFile, selectedCommit }
-        if (push && nextUrl !== location.href) history.pushState(st, '', u)
-        else history.replaceState(st, '', u)
+        if (push && nextUrl !== location.href) history.pushState(null, '', u)
+        else history.replaceState(null, '', u)
       }
 
       async function apiPost(path, body) {
@@ -2838,7 +2827,6 @@
                 archived,
                 updated: pr.updatedAt || '',
                 ts: pr.updatedAt ? Date.parse(pr.updatedAt) : 0,
-                author: pr.author || '',
                 loc,
                 notes: loc?.notes || 0,
                 awaitingHuman: loc?.awaiting_human || 0,
@@ -3382,7 +3370,7 @@
           ? `data-expand-tail="${tailFrom}" title="Expand unchanged lines below"`
           : `data-expand-all data-expand-start="${start}" data-expand-end="${end}" title="Expand all ${count} hidden lines"`
         const hintEl = ctxHint ? `<span class="hunk-ctx-hint">${esc(ctxHint)}</span>` : ''
-        return `<div class="hunk-sep" data-hunk-sep="${tailFrom ? 'tail' : `${start}-${end}`}" data-dir="${dir || 'both'}" data-ctx="${esc(ctxHint)}">
+        return `<div class="hunk-sep" data-dir="${dir || 'both'}" data-ctx="${esc(ctxHint)}">
           <div class="hunk-gutter">${gutterBtns}</div>
           <div class="hunk-track">
             ${hintEl}
@@ -3586,7 +3574,7 @@
           .join('')
         const resolveTip = c.resolved ? 'Reopen thread' : 'Resolve thread'
         return `
-          <div class="c-item" data-comment-root="${c.id}">
+          <div class="c-item">
             <div class="c-head">
               <span class="c-avatar">Y</span>
               <div class="c-head-meta">
@@ -3622,7 +3610,6 @@
         if (!bodyEl) return
         const form = document.createElement('form')
         form.className = 'c-edit-form'
-        form.dataset.editForm = String(cid)
         form.innerHTML = `
           <textarea class="c-edit-input" required maxlength="8000" aria-label="Edit comment"></textarea>
           <div class="c-edit-foot">
@@ -3719,7 +3706,7 @@
       }
 
       function openComposer(anchorEl, context, { bare = false, inside = false, placeholder = 'Leave a comment...', draftKey = '' } = {}) {
-        const key = JSON.stringify([context.reply || '', context.item || '', context.file || '', context.line || draftKey || ''])
+        const key = JSON.stringify([context.item || '', context.file || '', context.line || draftKey || ''])
         if (activeComposer && activeComposer.el?.isConnected && activeComposer.key === key) {
           closeComposer()
           return
@@ -3793,7 +3780,6 @@
                     if (latestVer && latestVer !== prevItemVer) {
                       const sha = selectedCommit || latestItem.commits.filter((s) => bySha.has(s)).at(-1) || data.head
                       context = { ...context, commit: sha, expected_item_version: latestVer }
-                      if (activeComposer && activeComposer.el === el) activeComposer.context = context
                       conflictMsg = 'Item updated above. Review the latest text, then submit again.'
                     }
                   }
@@ -3818,7 +3804,7 @@
         }
         if (inside) anchorEl.prepend(el)
         else anchorEl.after(el)
-        activeComposer = { key, el, context, openedAt: Date.now() }
+        activeComposer = { key, el, openedAt: Date.now() }
         ta.focus({ preventScroll: true })
         if (scroller) scroller.scrollLeft = prevScrollLeft
         const rect = el.getBoundingClientRect()
@@ -4088,17 +4074,9 @@
         renderPrActions()
       }
 
-      async function applyPrActionResult(res) {
+      function applyPrActionResult(res) {
         if (res && typeof res === 'object' && Array.isArray(res.commits) && res.stats) {
           applyIncomingState(res, '')
-        } else {
-          if (res && typeof res === 'object' && res.pr_meta) {
-            data.pr_meta = res.pr_meta
-            rebuildPrIndex()
-            renderChrome()
-            if (view === 'outline') renderOutline()
-          }
-          await fetchState(true)
         }
         if (isHubMode) {
           fetchHubScope('open').then((busy) => { if (busy) pollHubUntilSynced() })
@@ -4600,9 +4578,7 @@
             const mdEl = $('.md-body', bodyWrap)
             const patch = patchRes?.diff || ''
             const opts = buildMarkdownOptions()
-            const api = typeof md.renderMarkdownDiffPreview === 'function'
-              ? md.renderMarkdownDiffPreview(mdEl, res.content, patch, path, opts)
-              : md.render(mdEl, res.content, path, opts)
+            const api = md.renderMarkdownDiffPreview(mdEl, res.content, patch, path, opts)
             markModifiedMdTables(mdEl)
             cardMdApi.set(path, api)
             mountFileCommentsForCard(path)
@@ -4762,7 +4738,7 @@
 
         const cardsHtml = orderedFiles.map(renderFileCardSkeleton).join('')
         $('#root').innerHTML = `
-          <div class="diff-subbar" id="diffSubbar">
+          <div class="diff-subbar">
             <button type="button" class="sub-pill-btn" id="filesTreeToggle" aria-pressed="${!filesTreeCollapsed}" title="Toggle file tree">
               ${SVG.filesTree}<span>Files</span><span class="sub-cnt">${paths.length}</span>
             </button>
@@ -4925,10 +4901,8 @@
         const apply = (md) => {
           if (view !== 'outline') return
           const bodyEl = $('#prDescBody')
-          if (bodyEl && typeof md.enhancePrRefs === 'function') md.enhancePrRefs(bodyEl, opts)
-          if (typeof md.enhancePrRefs === 'function') {
-            document.querySelectorAll('.topic-item .item-text, .topic-card h2').forEach((el) => md.enhancePrRefs(el, opts))
-          }
+          if (bodyEl) md.enhancePrRefs(bodyEl, opts)
+          document.querySelectorAll('.topic-item .item-text, .topic-card h2').forEach((el) => md.enhancePrRefs(el, opts))
         }
         if (mdMod) { apply(mdMod); return Promise.resolve() }
         return ensureMdMod().then(apply).catch(() => {})
@@ -4954,9 +4928,7 @@
             md.render(bodyEl, data.pr_body, '', opts)
             syncOverflow()
           }
-          if (typeof md.enhancePrRefs === 'function') {
-            document.querySelectorAll('.topic-item .item-text, .topic-card h2').forEach((el) => md.enhancePrRefs(el, opts))
-          }
+          document.querySelectorAll('.topic-item .item-text, .topic-card h2').forEach((el) => md.enhancePrRefs(el, opts))
         }
         if (!hasDesc && !document.querySelector('.topic-item .item-text')) return Promise.resolve()
         if (mdMod) { renderWith(mdMod); return Promise.resolve() }
@@ -5373,7 +5345,7 @@
         }
       }
 
-      function selectFile(path, { push = true, expand = true, scroll = true } = {}) {
+      function selectFile(path, { expand = true } = {}) {
         if (!path) return
         $('#mDrawer').hidden = true
         $('#mPick')?.setAttribute('aria-expanded', 'false')
@@ -5383,12 +5355,12 @@
           userCollapsedFiles.delete(path)
           setCardCollapsed(path, false, { instant: true })
         }
-        syncUrl({ push })
+        syncUrl({ push: true })
         updateActiveFileChrome()
         revealSidebarFile(path)
         const card = cardByPath.get(path)
         if (card) {
-          if (scroll && !jumpTarget) {
+          if (!jumpTarget) {
             activeJumpPin = { file: path, until: Date.now() + 1200 }
             scrollSpyLockUntil = Math.max(scrollSpyLockUntil, Date.now() + 1200)
             card.scrollIntoView({ behavior: 'instant', block: 'start' })
@@ -5424,8 +5396,8 @@
           updateSidebarBadges()
         }
         try {
-          const payload = { items: {}, files: filesPayload }
-          if (!next) payload.expected = { items: {}, files: expectedFiles }
+          const payload = { files: filesPayload }
+          if (!next) payload.expected = { files: expectedFiles }
           data.reviewed = await apiPost('reviewed', payload)
           if (view === 'outline') {
             for (const p of Object.keys(filesPayload)) {
@@ -5507,7 +5479,7 @@
               if (!isFileRead(orderedFiles[i])) { nextUnread = orderedFiles[i]; break }
             }
           }
-          if (nextUnread) selectFile(nextUnread, { push: true, expand: true, scroll: true })
+          if (nextUnread) selectFile(nextUnread)
           else toast('All files reviewed')
         } finally {
           markReadNextBusy = false
@@ -6145,7 +6117,7 @@
 
         // File Tree, Cards, Floating Mode & File Menu
         const openFile = t.closest('[data-open-file]')
-        if (openFile) { selectFile(openFile.dataset.openFile, { push: true, expand: true, scroll: true }); return }
+        if (openFile) { selectFile(openFile.dataset.openFile); return }
         const jumpFile = t.closest('[data-jump-file]')
         if (jumpFile) {
           if (view === 'outline') outlineScrollY = window.scrollY
@@ -6324,12 +6296,12 @@
         }
         if (t.closest('#mPrev')) {
           const i = orderedFiles.indexOf(selectedFile)
-          if (i > 0) selectFile(orderedFiles[i - 1], { push: true, expand: true, scroll: true })
+          if (i > 0) selectFile(orderedFiles[i - 1])
           return
         }
         if (t.closest('#mNext')) {
           const i = orderedFiles.indexOf(selectedFile)
-          if (i >= 0 && i < orderedFiles.length - 1) selectFile(orderedFiles[i + 1], { push: true, expand: true, scroll: true })
+          if (i >= 0 && i < orderedFiles.length - 1) selectFile(orderedFiles[i + 1])
           return
         }
         const inboxTab = t.closest('#inboxSeg button[data-inbox]')
@@ -6700,7 +6672,7 @@
         if (view === 'files' && (e.key === 'j' || e.key === 'k')) {
           const i = orderedFiles.indexOf(selectedFile)
           const next = e.key === 'j' ? orderedFiles[i + 1] : orderedFiles[i - 1]
-          if (next) { e.preventDefault(); selectFile(next, { push: true, expand: false, scroll: true }) }
+          if (next) { e.preventDefault(); selectFile(next, { expand: false }) }
           return
         }
         if (view === 'files' && e.key === 'r') { e.preventDefault(); markReadAndNext() }
@@ -6779,7 +6751,7 @@
           if (pick) {
             activePr = { repo: pick.repo, number: pick.number }
             apiBase = `/r/${activePr.repo}/pr/${activePr.number}`
-            history.replaceState({ repo: pick.repo, number: pick.number, view: 'outline' }, '', `/r/${pick.repo}/pr/${pick.number}/`)
+            history.replaceState(null, '', `/r/${pick.repo}/pr/${pick.number}/`)
           }
         }
         updateShellModeClasses()
