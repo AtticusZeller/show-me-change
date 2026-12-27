@@ -255,9 +255,8 @@ else:
                     desktop.locator('[data-hub-group="open"] .hub-pr-item[data-hub-repo="demo/alpha"][data-hub-pr="12"]')
                 ).to_have_class(re.compile(r"\bis-active\b"))
                 expect(desktop.locator("#hubSyncBtn")).not_to_have_class(re.compile(r"\bspin\b"))
-                expect(desktop.locator("#prReviewBtn")).to_have_count(0)
+                expect(desktop.locator("#prActions button", has_text="Approve")).to_have_count(0)
                 expect(desktop.locator("#prGhBtn")).to_have_attribute("href", "https://github.com/demo/alpha/pull/12")
-                expect(desktop.locator(".local-pill")).to_have_count(0)
                 expect(desktop.locator('a[href*="/local/"]')).to_have_count(0)
                 expect(desktop.locator("#hubList")).not_to_contain_text("同名本地记录")
                 assert desktop.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -304,6 +303,19 @@ else:
 
                 desktop.go_back()
                 expect(desktop.locator("#prTitle")).to_have_text("alpha 示例改动")
+                assert "/r/demo/alpha/pr/12/" in desktop.url, desktop.url
+                assert desktop.evaluate("() => window.__hubShellToken") == "same-doc"
+
+                # Rapid 0ms consecutive PR switches settle cleanly without getting stuck on Loading...
+                beta_item = desktop.locator('.hub-pr-item[data-hub-repo="demo/beta"][data-hub-pr="12"]')
+                alpha_item = desktop.locator('.hub-pr-item[data-hub-repo="demo/alpha"][data-hub-pr="12"]')
+                beta_item.click()
+                alpha_item.click()
+                beta_item.click()
+                alpha_item.click()
+                expect(desktop.locator("#prTitle")).to_have_text("alpha 示例改动")
+                expect(desktop.locator(".overview-layout")).to_be_visible()
+                expect(desktop.locator("#root")).not_to_contain_text("Loading...")
                 assert "/r/demo/alpha/pr/12/" in desktop.url, desktop.url
                 assert desktop.evaluate("() => window.__hubShellToken") == "same-doc"
 
@@ -406,6 +418,15 @@ else:
                 desktop.wait_for_timeout(150)
                 assert len(sync_posts) == 0, f"Second click on Sync misfired /api/sync: {sync_posts}"
 
+                # Keyboard 2nd Enter on focused #hubSyncBtn closes #hubSyncPop with 0 POST /api/sync
+                desktop.locator("#hubSyncBtn").focus()
+                desktop.keyboard.press("Enter")
+                expect(desktop.locator("#hubSyncPop")).to_be_visible()
+                desktop.keyboard.press("Enter")
+                expect(desktop.locator("#hubSyncPop")).to_be_hidden()
+                desktop.wait_for_timeout(150)
+                assert len(sync_posts) == 0, f"Keyboard 2nd Enter on Sync misfired /api/sync: {sync_posts}"
+
                 # Outside click over another PR row closes popover without switching PR
                 desktop.locator("#hubSyncBtn").click()
                 expect(desktop.locator("#hubSyncPop")).to_be_visible()
@@ -424,11 +445,10 @@ else:
                 expect(desktop.locator("#hubSyncBtn")).not_to_have_class(re.compile(r"\bspin\b"))
                 assert len(sync_posts) == 1, sync_posts
 
-                # 8. Floating Source/Preview + left-gutter 💬 Draft comment + Reviewed + CLI regression
+                # 8. Hover-only Markdown diff preview toggle + left-gutter 💬 Draft comment + Reviewed + CLI regression
                 desktop.locator('#viewSwitch button[data-view="files"]').click()
                 doc_card = desktop.locator('.file-card[data-file="doc.md"]')
                 expect(doc_card.locator(".file-body")).to_contain_text("alpha 改后的全文")
-                expect(doc_card.locator(".file-head .file-mode")).to_have_count(0)
                 desktop.mouse.move(10, 10)
                 desktop.wait_for_timeout(200)
                 hub_float_off = doc_card.locator(".card-float-tools").evaluate(
@@ -597,7 +617,7 @@ else:
                 phone.locator("#hubBackdrop").tap(position={"x": 360, "y": 400})
                 expect(phone.locator("body")).not_to_have_class(re.compile(r"\bhub-drawer-open\b"))
 
-                # Diff -> Full Markdown + YAML frontmatter XSS escaping on mobile
+                # Diff -> Markdown Preview + YAML frontmatter XSS escaping on mobile
                 phone.locator('#viewSwitch button[data-view="files"]').tap()
                 p_card = phone.locator('.file-card[data-file="doc.md"]')
                 expect(p_card.locator(".file-body")).to_contain_text("beta 改后的全文")

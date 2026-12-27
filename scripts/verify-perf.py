@@ -453,7 +453,6 @@ def verify_sla_5_playwright_first_paint(base_url: str) -> dict:
             first_paint_ms = (time.perf_counter() - t0) * 1000.0
 
             expect(page.locator("#fileStream .file-card")).to_have_count(FILE_COUNT)
-            expect(page.locator(".file-head .file-mode")).to_have_count(0)
             page.locator('#sidebar .tree-file[data-open-file="src/mod_30.py"]').click()
             mod30 = page.locator('#fileStream .file-card[data-file="src/mod_30.py"]')
             expect(mod30.locator(".diff-body .dline").first).to_be_visible()

@@ -5,39 +5,39 @@
 ---
 
 ## QA-01：桌面端单壳 `Reviews` 边栏、聚焦折叠与零刷新切 PR
-1. **场景**：桌面 `1440×900` 打开 `/` 自动加载左侧 `#hubSidebar` 与首条 `Open` PR、点击其他 PR 零刷新切换（`pushState`/`popstate`）、`Open`/`Merged`/`Closed` 三分组、搜索与仓库胶囊筛选、`⤢`（`[`）折叠/恢复边栏。
-2. **验证与证据**：核对 `window.__hubShellToken` 切换前后不变；折叠后 `#workspacePane` 宽度 `>= 95%` 视口且恢复后边栏宽 `250–270px`；`/api/pulls?scope=open&slim=1` 为 HTTP/1.1 + `gzip` + ETag `304`；hover 未打开 PR 返回 `204` 且零 `.sqlite3` 落盘；截图 `1440x900.png`、`hub-collapsed-1440.png`、`evidence/live/hub-1440x900.png`。
-3. **FAIL 红线**：切 PR 触发整页重载；折叠边栏挤压主区；hover 生成 `.sqlite3`；归档 PR 混入 `Open`。
+1. **场景**：桌面 `1440×900` 打开 `/` 自动加载左侧 `#hubSidebar` 与首条 `Open` PR、点击其他 PR 零刷新切换（含 0ms 连续快切与 `pushState`/`popstate`）、`Open`/`Merged`/`Closed` 三分组、搜索与仓库胶囊筛选、`⤢`（`[`）折叠/恢复边栏。
+2. **验证与证据**：核对 `window.__hubShellToken` 切换前后不变、0ms 连续快切不卡 `Loading...`；折叠后 `#workspacePane` 宽度 `>= 95%` 视口且恢复后边栏宽 `250–270px`；`/api/pulls?scope=open&slim=1` 为 HTTP/1.1 + `gzip` + ETag `304`；hover 未打开 PR 返回 `204` 且零 `.sqlite3` 落盘；截图 `1440x900.png`、`hub-collapsed-1440.png`、`evidence/live/hub-1440x900.png`。
+3. **FAIL 红线**：切 PR 触发整页重载或快切卡死 `Loading...`；折叠边栏挤压主区；hover 生成 `.sqlite3`；归档 PR 混入 `Open`。
 
 ## QA-02：手机端 `Reviews` 列表/抽屉与 Sync 失败浮层防穿透
 1. **场景**：手机 `390×844` / `320×568` / `844×390` 全屏列表（`body.hub-list-only`）、PR 内 `#hubMenuBtn` 抽屉与同步失败浮层 `#hubSyncPop`。
-2. **验证与证据**：模拟单仓同步失败，验证首次点 `#hubSyncBtn` 弹浮层（0 次 `/api/sync`）→ 二次点 `#hubSyncBtn` 关闭（0 次 `/api/sync`）→ 点外侧 PR 行不穿透跳转 → 点 `#hubRetrySyncBtn` 重试并清红点；截图 `390x844.png`、`390x844-drawer.png`、`evidence/live/hub-390x844.png`。
-3. **FAIL 红线**：`#hubPopBackdrop` 遮挡 `#hubRetrySyncBtn`；二次点 Sync 误发同步；点击外侧穿透切 PR。
+2. **验证与证据**：模拟单仓同步失败，验证首次点 `#hubSyncBtn` 弹浮层（0 次 `/api/sync`）→ 二次点 `#hubSyncBtn` 或聚焦按二次 `Enter` 关闭（0 次 `/api/sync`）→ 点外侧 PR 行不穿透跳转 → 点 `#hubRetrySyncBtn` 重试并清红点；截图 `390x844.png`、`390x844-drawer.png`、`evidence/live/hub-390x844.png`。
+3. **FAIL 红线**：`#hubPopBackdrop` 遮挡 `#hubRetrySyncBtn`；二次点击或键盘二次 `Enter` 误发同步；点击外侧穿透切 PR。
 
-## QA-03：桌面端 `Diff` 多文件流、`Filter files...`、悬浮切换与上下文展开
-1. **场景**：`Diff` 视图 `Files N`、`Filter files...`、单次批量 `/api/diffs`（`diffs=1, range=0`）、悬浮 `.card-float-tools`（`[Diff | Full]` / `[Source | Preview]` 与圆形文件批注按钮）、`↕ N unchanged lines` 上下文展开。
-2. **验证与证据**：断言 `.file-head .file-mode` 为 `0`；核对单次 `/api/diffs`、点击 `.hunk-expand-pill` 展开 `.dline.ctx-expanded`、侧栏新增文件绿名 `.is-added` 与批注计数胶囊 `.tree-cnt-pill`；截图 `desktop-multi-file-stream.png`、`evidence/live/pr-*-1440x900.png`。
-3. **FAIL 红线**：退化回逐文件 `/api/range`；出现静态 `.file-head .file-mode`；`↕ N unchanged lines` 展开失败；超长行横滚底色截断。
+## QA-03：桌面端 `Diff` 多文件流、`Filter files...`、三态切换与上下文展开
+1. **场景**：`Diff` 视图 `Files N`、`Filter files...`、单次批量 `/api/diffs`（`diffs=1, range=0`）、仅 `.md` 悬停 `.float-mode-pill`（非 `.md` 卡片 0 个 `.float-mode-pill`，经 `⋯ -> View full file` 进 `full` + 悬停 `.float-back-diff`）、`↕ N unchanged lines` 上下文展开、滚到底部 Scroll-Spy 锁定与折叠卡片 `⋯ -> Add file comment`。
+2. **验证与证据**：断言非 `.md` 卡片 `.float-mode-pill` 为 `0`、`.md` 默认隐藏（`opacity: 0; pointer-events: none`）；核对单次 `/api/diffs`、点击 `.hunk-expand-pill` 展开 `.dline.ctx-expanded`、滚到底部锁定末文件、折叠未加载卡片 `⋯ -> Add file comment` 异步加载后 `.composer` 仍开启；截图 `desktop-multi-file-stream.png`、`w12-code-card-hover.png`、`evidence/live/pr-*-1440x900.png`。
+3. **FAIL 红线**：退化回逐文件 `/api/range`；源码卡片出现 `.float-mode-pill`；`↕ N unchanged lines` 展开失败；滚到底部回跳倒数第二文件；异步加载冲掉 `.composer`。
 
 ## QA-04：手机端代码 `Diff` 触屏阅读与 `#mDrawer` 文件抽屉
-1. **场景**：手机 `390×844` 紧凑顶栏 `.m-bar`、`#mPick` 打开 `#mDrawer`、筛选 `#mFileFilterInput`、`#mMode` 切换（Markdown 为 `Source`/`Preview`，源码为 `Diff`/`Full`）及触屏横滑。
+1. **场景**：手机 `390×844` 紧凑顶栏 `.m-bar`、`#mPick` 打开 `#mDrawer`、筛选 `#mFileFilterInput`、`#mMode` 切换（Markdown 为 `Source`/`Preview`/`Full`，源码为 `Diff`/`Full`）及触屏横滑。
 2. **验证与证据**：验证关抽屉或滑屏后 `.composer` 数为 `0`、`.file-head` `position === 'static'`、`#mMode` 文案与 `aria-pressed` 一致；截图 `evidence/live/pr-*-390x844.png`。
 3. **FAIL 红线**：关抽屉或滑屏误弹批注框；手机吸顶重叠；横向溢出。
 
-## QA-05：Markdown `Preview` 差异高亮、相对链接、Frontmatter 与宽表格
-1. **场景**：通过悬浮 `[Source | Preview]`（移动端 `#mMode`）审阅含相对链接、YAML frontmatter、8+ 列宽表格、目录 `#锚点` 与差异改动的 `.md` 文件。
-2. **验证与证据**：核对 `.md-body` 内 `.md-diff-add`/`.md-diff-del` 可视化差异高亮、`.table-wrap` 横滚、锚点 `rect.top >= headBottom`、frontmatter 内 `strong` 节点为 `0`；截图 `w9c-md-preview.png`、`evidence/live/pr-*-md-full-1440x900.png`。
-3. **FAIL 红线**：相对链接崩溃；宽表格挤成单字竖条；锚点被吸顶遮挡；HTML 标签未转义。
+## QA-05：Markdown `Preview` 折叠差异高亮、相对链接、Frontmatter 与宽表格
+1. **场景**：通过仅 `.md` 悬停纯图标 `[</>|doc]`（移动端 `#mMode`）审阅含相对链接、YAML frontmatter、8+ 列宽表格、目录 `#锚点`、单行替换段落与差异改动的 `.md` 文件，并经卡片 `⋯ -> View full file` 区分 `preview` 与 `full`。
+2. **验证与证据**：核对 `.md-body.is-md-preview` 内 `.md-preview-fold` 折叠未改块/表格行、`.md-diff-add`/`.md-diff-del`/`.md-diff-mod` 高亮与 `.table-wrap.md-diff-table-mod` 琥珀色左边框、`.table-wrap` 横滚、锚点 `rect.top >= headBottom`、frontmatter 内 `strong` 节点为 `0`；截图 `w9c-md-preview.png`、`evidence/live/pr-*-md-preview-1440x900.png`。
+3. **FAIL 红线**：相对链接崩溃；单行替换未标 `.md-diff-mod`；宽表格挤成单字竖条；锚点被吸顶遮挡；HTML 标签未转义；移开鼠标悬浮工具栏常驻。
 
 ## QA-06：源码 `Full` 阅读与 `>3000` 行大文件分块行号对齐
-1. **场景**：源码/空/删/二进制文件通过悬浮 `[Diff | Full]` 切换阅读，含 3500 行大文件分块渲染（`.raw-chunk-row`）。
+1. **场景**：源码/空/删/二进制文件通过卡片 `⋯` 菜单 `View full file`（及悬停 `Back to diff`）切换阅读，含 3500 行大文件分块渲染（`.raw-chunk-row`）。
 2. **验证与证据**：检查首尾 `.raw-chunk-row` 的 `.rn` 与 `.rc` `lineHeight === '20px'` 且高度差 `< 1px`。
 3. **FAIL 红线**：大文件底部行号错位或主线程卡死。
 
-## QA-07：双栏 `Overview`、语义 `Files changed` 树、PR 内链胶囊与通用批注
-1. **场景**：`Overview` 主题摘要与 `Mark all reviewed`、可折叠 `PR Description` 与 `.pr-ref-pill` 内链胶囊、底部 `#ovCommentForm`（`Leave a comment...`）创建 PR 通用批注、右侧 `.ov-rail` 语义缩进树。
-2. **验证与证据**：断言 `.ov-rail` 不含 `(root)` 且呈现语义分组；悬停 `.pr-ref-pill` 显示 `#prHoverCard`、点击零刷新跳转目标 PR 并可 `go_back()`；底部提交生成 `#ovGeneralThreads .inline-thread`（支持内联回复、编辑与直接删除）；往返 `Diff` 保留 `outlineScrollY`；截图 `overview.png`、`w9c-pr-hover-card.png`、`w9c-overview-comment.png`。
-3. **FAIL 红线**：右侧栏出现 `(root)` 或窄屏溢出；PR 内链胶囊触发整页刷新；底部通用批注无法提交。
+## QA-07：双栏 `Overview`、去重 `Files changed` 树、共享主题 `Undo` 与通用批注
+1. **场景**：`Overview` 主题摘要与 `Mark all reviewed`（含跨主题共享文件联级提示 + `Undo`）、可折叠 `PR Description` 与 `.pr-ref-pill` 内链胶囊、底部 `#ovCommentForm`（`Leave a comment...`）创建 PR 通用批注、右侧 `.ov-rail` 去重缩进树。
+2. **验证与证据**：断言 `.ov-rail` 不含 `(root)` 且共享文件仅出现 1 次；点击共享主题 `Mark all reviewed` 弹出含 `Undo` 的 Toast 且点 `Undo` 还原所有受影响主题；悬停 `.pr-ref-pill` 显示 `#prHoverCard`、点击零刷新跳转目标 PR 并可 `go_back()`；底部提交生成 `#ovGeneralThreads .inline-thread`；往返 `Diff` 保留 `outlineScrollY`；截图 `overview.png`、`w9c-pr-hover-card.png`、`w9c-overview-comment.png`。
+3. **FAIL 红线**：右侧栏出现 `(root)` 或重复共享文件；`Undo` 未还原联级状态；PR 内链胶囊触发整页刷新；底部通用批注无法提交。
 
 ## QA-08：`Overview` 条目内联批注、长代码换行与 `expected_item_version` 400 防护
 1. **场景**：点击概览条目文本展开内联批注、双击选中长 `` `code` `` 不误弹，以及条目更新时的并发版本冲突保护。
@@ -59,15 +59,15 @@
 2. **验证与证据**：在 `1440` / `390` / `360` / `844×390` 核对弹层边界在 `[0, innerWidth]` 内、`Esc` 关闭、单提交 `/api/diffs?commit=...` 与 Git 净差异 100% 吻合；截图 `commits-popover.png`。
 3. **FAIL 红线**：弹层溢出视口；切单提交统计错乱；移动端缺少清除入口。
 
-## QA-12：`Comments` 收件箱线程操作与 >5 文件懒加载精准跳转
-1. **场景**：`Comments` 收件箱切换 `Unresolved`/`Resolved`、底部常驻 `Leave a reply...`、悬停 `Resolve`（含 `Undo` Toast）与 `⋯` 菜单（`Edit...`、`Reopen`、直接 `Delete`）及 `↗` 跳回第 6–10 个懒加载文件。
-2. **验证与证据**：冷上下文 `?panel=comments` 点第 9 个文件批注的 `↗`，待第 8 个文件懒加载完成并静置 1 秒，校验目标行仍在视口内且侧栏 `aria-current="true"` 锁定在第 9 个文件；切回 `Comments` 时 `window.scrollY === 0`；同时确认 CLI `delete` 仍拒绝删除未解决线程；核对 `e2e-report.json` 中 `f9_jump_check`。
-3. **FAIL 红线**：懒加载顶偏目标行或抢走侧栏高亮；CLI `delete` 越权删除未解决线程；手机长路径裁切 `↗`。
+## QA-12：`Comments` 收件箱线程操作、已解决条目跳转与 >5 文件懒加载跳转
+1. **场景**：`Comments` 收件箱切换 `Unresolved`/`Resolved`、底部常驻 `Leave a reply...`、悬停 `Resolve`（含 `Undo` Toast）与 `⋯` 菜单（`Edit...` 且焦点在 Save 按钮按 `Escape` 关闭、`Reopen`、直接 `Delete`），以及 `↗` 跳回第 6–10 个懒加载文件或已解决 Overview 条目。
+2. **验证与证据**：冷上下文 `?panel=comments` 点第 9 个文件批注的 `↗`，待第 8 个文件懒加载完成并静置 1 秒，校验目标行仍在视口内且侧栏 `aria-current="true"` 锁定在第 9 个文件；点已解决 Overview 条目批注 `↗` 后 Overview 渲染 `.inline-thread[data-cid]`；编辑表单聚焦 Save 按 `Escape` 仅关闭 `.c-edit-form`；切回 `Comments` 时 `window.scrollY === 0`；CLI `delete` 仍拒绝删除未解决线程；核对 `e2e-report.json` 中 `f9_jump_check`。
+3. **FAIL 红线**：懒加载顶偏目标行或抢走侧栏高亮；已解决条目跳转不展示线程；Save 焦点按 `Escape` 无响应或踢出 Inbox；CLI `delete` 越权删除未解决线程。
 
 ## QA-13：URL 深链直达、刷新、`/local/` 404 与单壳前进/后退
-1. **场景**：直达并 `reload()` `/r/OWNER/REPO/pr/N/`、`?view=outline`、`?view=files`、`?file=<path>`、`?file=<path>&mode=full`、`?panel=comments`、`?commit=<sha>&file=<path>`；缺尾斜杠 `301`、`/local/` 严格 `404`；单壳切 PR 后 `go_back()` 零刷新还原。
+1. **场景**：直达并 `reload()` `/r/OWNER/REPO/pr/N/`、`?view=outline`、`?view=files`、`?file=<path>`、`?file=<path>&mode=preview`、`?file=<path>&mode=full`、`?panel=comments`、`?commit=<sha>&file=<path>`；缺尾斜杠 `301`、`/local/` 严格 `404`；单壳切 PR 后 `go_back()` 零刷新还原。
 2. **验证与证据**：记录状态码、`location.href`、激活视图与 `window.__hubShellToken`。
-3. **FAIL 红线**：刷新 `?file=...` 被踢回 Overview；`/local/` 返回 200；英文错误体混入中文。
+3. **FAIL 红线**：刷新 `?file=...` 被踢回 Overview；`?mode=preview` 与 `?mode=full` 混淆；`/local/` 返回 200；英文错误体混入中文。
 
 ## QA-14：回前台同步、编写中防冲突与 `pendingRender`
 1. **场景**：编写批注期间后台新评论 `200` 后继轮询 `304`，关闭输入框立即冲刷 `pendingRender`；`head` 变更弹 `#syncBanner` 且保留草稿；`base` 变更提交行批注返回 `400` 仅发 1 次 POST。
@@ -75,13 +75,13 @@
 3. **FAIL 红线**：304 吞掉编写期间的新回复；冲突清空草稿或静默重发。
 
 ## QA-15：桌面键盘快捷键与焦点流
-1. **场景**：`/` 聚焦边栏搜索、`[` 折叠/恢复左侧 `Reviews` 边栏、`j`/`k` 切文件、`r` 标已阅并跳下一未阅文件、`Esc` 逐层关闭菜单/浮层/输入框/抽屉/收件箱、`Ctrl/Cmd+Enter` 提交批注。
+1. **场景**：`/` 聚焦边栏搜索、`[` 折叠/恢复左侧 `Reviews` 边栏、`j`/`k` 切文件、`r` 标已阅并跳下一未阅文件、`Esc` 逐层关闭菜单/浮层/编辑表单/输入框/抽屉/收件箱、`Ctrl/Cmd+Enter` 提交批注。
 2. **验证与证据**：连续按 `r` 5 次目标文件卡片顶沿保持在 `80–116px`；输入态零误触；收件箱回复框聚焦后 2 次 `Esc` 逐层退出。
 3. **FAIL 红线**：连续 `r` 过冲；输入框打字误触发快捷键；单次 `Esc` 穿透两层。
 
 ## QA-16：PR 胶囊下拉菜单、PR 操作栏即时迁组与归档只读态
 1. **场景**：点击 `#prGhBtn` 打开 `#prPillMenu`（GitHub 链接与多格式复制）；隔离仓 + mock `gh` 执行 `Squash & Merge` / `Close PR` / `Reopen PR` 并观察左侧边栏零刷新迁组；核验归档仓库与只读权限边界。
-2. **验证与证据**：审计 `gh_calls.jsonl`（确认前 0 调用、确认后带 `-R`）；归档 PR 仅 1 枚可见 `#heroArchivedPill` + `#prGhBtn`、0 写按钮、直调 POST 返回 `400` 英文友好提示；`READ` 权限显示 `Read-only`；截图 `w9c-pr-pill-menu-1440.png`、`archived-readonly.png`。
+2. **验证与证据**：审计 `gh_calls.jsonl`（确认前 0 调用、确认后带 `-R`，无 `Approve` 按钮或 `gh pr review` 调用）；归档 PR 仅 1 枚可见 `#heroArchivedPill` + `#prGhBtn`、0 写按钮、直调 POST 返回 `400` 英文友好提示；`READ` 权限显示 `Read-only`；截图 `w9c-pr-pill-menu-1440.png`、`archived-readonly.png`。
 3. **FAIL 红线**：PR 胶囊菜单缺项或溢屏；单击误合并；操作后左侧边栏未迁组；归档 PR 暴露写按钮或泄露堆栈。
 
 ## QA-17：HTTP/1.1 Keep-Alive、Gzip、SWR 暖态与 30 文件首屏 SLA
@@ -91,15 +91,15 @@
 
 ## QA-18：安卓窄屏（`360×740` / `320×568`）与手机横屏（`844×390`）
 1. **场景**：在 `360×740`、`320×568`、`844×390` 遍历 `/` → PR `Overview` → `#hubMenuBtn` 抽屉 → `Diff`（`.m-bar` + `#mDrawer` + `.m-commits`）→ `Comments`。
-2. **验证与证据**：全视图 `scrollWidth <= innerWidth`；截图 `mobile-360-hub.png`、`mobile-360-pr.png`、`evidence/live/hub-360x740.png`、`evidence/live/hub-844x390.png`。
-3. **FAIL 红线**：任意视口横向溢出或抽屉/弹层超出视口。
+2. **验证与证据**：全视图 `scrollWidth <= innerWidth`；360px 视口下 `#chromeStatusIcon` 隐藏且与 `#prGhBtn` 零重叠；截图 `mobile-360-hub.png`、`mobile-360-pr.png`、`evidence/live/hub-360x740.png`、`evidence/live/hub-844x390.png`。
+3. **FAIL 红线**：任意视口横向溢出、顶栏图标与 `#prGhBtn` 重叠或抽屉/弹层超出视口。
 
 ## QA-19：10 文件多轮人机协作闭环（未改保留、`Modified after review` 与 V3 CLI）
-1. **场景**：`verify-e2e.py` 场景 1 全流程——Overview 语义树/PR 内链胶囊/通用批注、Diff 悬浮 `Source/Preview` 差异高亮、`↕ N unchanged lines`、左槽 `💬` Draft 批注、编辑与直接删除、Round 2 仅改 `f01` + `batch`/`update`、Round 3 未改保留与 `Modified after review` 闭环、`f09` 懒加载跳转及 `ready: true` 收口。
+1. **场景**：`verify-e2e.py` 场景 1 全流程——Overview 语义树/PR 内链胶囊/通用批注、Diff 悬停 Markdown 预览与差异高亮、`↕ N unchanged lines`、左槽 `💬` Draft 批注、编辑与直接删除、Round 2 仅改 `f01` + `batch`/`update`、Round 3 未改保留与 `Modified after review` 闭环、`f09` 懒加载跳转及 `ready: true` 收口。
 2. **验证与证据**：`<out>/evidence/e2e/e2e-report.json` 及截图，最终 `ready=true, read=10, stale=[], open=0`。
 3. **FAIL 红线**：未改文件批注误标 `outdated`；`Modified after review` 闭环失效；`batch`/`update` 数据不一致。
 
 ## QA-20：代码静态检查与 7 合一门禁交付闭环
-1. **场景**：交付前执行 `uv run ruff check scripts` 与 `run-verify.sh --live http://127.0.0.1:42739` 全量 7 套件（均为必跑，不可跳过）并肉眼核对截图。
+1. **场景**：交付前执行 `uv run --no-project ruff check scripts` 与 `run-verify.sh --live http://127.0.0.1:42739` 全量 7 套件（均为必跑，不可跳过）并肉眼核对截图。
 2. **验证与证据**：`ruff` 0 错误；`<out>/summary.json` 顶层字段 `passed=true`、全部 7 套 `suites` 为 `passed`、`leaked_pids=[]`、`write_attempts=[]`、`max_warm_state_ms < 150`；肉眼检查 `<out>/evidence/` 全套桌面与手机截图。
 3. **FAIL 红线**：任意套件失败或跳过；线上触发非 `GET`/`HEAD` 请求；存在泄漏进程或未核对截图。

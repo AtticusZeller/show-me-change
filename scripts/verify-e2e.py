@@ -535,12 +535,12 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
     attach_monitors(page, errors)
     page.goto(f"{url}/r/demo/webapp/pr/101/")
 
-    # Single-shell defaults to Overview with dual-column rail and NO Approve button
+    # Single-shell defaults to Overview with dual-column rail and zero Approve button
     expect(page.locator('#viewSwitch button[data-view="outline"]')).to_have_text("Overview")
     expect(page.locator('#viewSwitch button[data-view="outline"]')).to_have_attribute("aria-pressed", "true")
     expect(page.locator('#viewSwitch button[data-view="files"]')).to_have_text("Diff")
     expect(page.locator("#inboxBtn .lbl")).to_have_text("Comments")
-    expect(page.locator("#prReviewBtn")).to_have_count(0)
+    expect(page.locator("#prActions button", has_text="Approve")).to_have_count(0)
     expect(page.locator(".overview-layout")).to_be_visible()
     expect(page.locator(".ov-rail")).to_be_visible()
     expect(page.locator(".topic-card")).to_have_count(4)
@@ -631,8 +631,7 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
     assert_no_overflow(page, "s1-desktop-files")
     page.screenshot(path=out / "desktop-multi-file-stream.png")
 
-    # No static .file-mode in file headers; non-Markdown cards NEVER render .float-mode-pill (Full via ⋯ menu + Back to diff)
-    expect(f1.locator(".file-head .file-mode")).to_have_count(0)
+    # Non-Markdown cards NEVER render .float-mode-pill (Full via ⋯ menu + Back to diff)
     expect(f1.locator(".float-mode-pill")).to_have_count(0)
     f1.locator("[data-file-menu]").click()
     page.locator('#floatingMenu [data-fmenu-mode="full"]').click()
@@ -646,7 +645,6 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
     page.locator('#sidebar .tree-file[data-open-file="src/f10_guide.md"]').click()
     f10 = card_loc(page, "src/f10_guide.md")
     expect(f10.locator(".diff-body .dline").first).to_be_visible()
-    expect(f10.locator(".file-head .file-mode")).to_have_count(0)
     page.mouse.move(10, 10)
     page.wait_for_timeout(200)
     f10_float_off = f10.locator(".card-float-tools").evaluate(
@@ -983,7 +981,7 @@ def run_scenario_2_pr_actions_hub_sync(browser, url, gh_log: Path, errors: dict)
     page.locator('[data-hub-group="open"] .hub-pr-item[data-hub-repo="demo/webapp"][data-hub-pr="102"]').click()
     expect(page.locator("#prTitle")).to_have_text("发布动作流合并验证")
     expect(page.locator("#prActions")).to_be_visible()
-    expect(page.locator("#prReviewBtn")).to_have_count(0)
+    expect(page.locator("#prActions button", has_text="Approve")).to_have_count(0)
     expect(page.locator("#ovStatusValue")).to_contain_text("Open")
     assert page.evaluate("() => window.__e2eShellToken") == "same-doc"
 
@@ -1086,14 +1084,13 @@ def run_scenario_3_archived_readonly(browser, url, out: Path, errors: dict) -> d
     arch_row.click()
     expect(page.locator("#prTitle")).to_have_text("归档仓库历史补丁")
     expect(page.locator("#prActions")).to_be_visible()
-    expect(page.locator("#prArchivedBadge")).to_have_count(0)
     expect(page.locator("#heroArchivedPill")).to_be_visible()
     expect(page.locator("#heroArchivedPill")).to_have_text("Archived")
     archived_pills = page.evaluate(
         "() => [...document.querySelectorAll('.pr-state-pill.archived')].filter(el => el.getBoundingClientRect().width > 0).length"
     )
     assert archived_pills == 1, f"Expected exactly 1 Archived badge on archived PR page, got {archived_pills}"
-    expect(page.locator("#prReviewBtn")).to_have_count(0)
+    expect(page.locator("#prActions button", has_text="Approve")).to_have_count(0)
     expect(page.locator("#prMergeTrigger")).to_have_count(0)
     expect(page.locator("#prMergeMenuBtn")).to_have_count(0)
     expect(page.locator("#prReopenBtn")).to_have_count(0)
@@ -1141,7 +1138,6 @@ def run_scenario_4_pure_pr_hub_invariant(browser, url, root: Path, env: dict, er
 
     page.goto(url)
     expect(page.locator("#hubList .hub-pr-item").first).to_be_visible()
-    expect(page.locator(".local-pill")).to_have_count(0)
     expect(page.locator('a[href*="/local/"]')).to_have_count(0)
     expect(page.locator("#hubList")).not_to_contain_text("未绑定PR的本地草稿")
     expect(page.locator("#hubList")).not_to_contain_text("local-only")

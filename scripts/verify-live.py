@@ -53,7 +53,6 @@ SHELL_CHROME_SELECTOR = (
     ".stale-banner > summary, #inboxSeg, .empty"
 )
 ARCHIVED_WRITE_SELECTORS = (
-    "#prReviewBtn",
     "#prMergeTrigger",
     "#prMergeMenuBtn",
     "#prCloseMenuBtn",
@@ -233,16 +232,14 @@ def count_local_cards(page) -> dict:
     return page.evaluate(
         """() => {
           const localLinks = document.querySelectorAll("a[href*='/local/']").length;
-          const localPills = document.querySelectorAll(".local-pill").length;
           let localBadges = 0;
           for (const el of document.querySelectorAll('.hub-sig, .hub-repo-pill, .badge')) {
             if ((el.textContent || '').trim().toLowerCase() === 'local') localBadges += 1;
           }
           return {
             local_links: localLinks,
-            local_pills: localPills,
             local_badges: localBadges,
-            total: localLinks + localPills + localBadges,
+            total: localLinks + localBadges,
           };
         }"""
     )
@@ -290,8 +287,8 @@ def verify_hub_viewports(
                     "() => (document.querySelector('#prTitle')?.textContent || '').trim().length > 0",
                     timeout=15000,
                 )
-                if page.locator("#prReviewBtn").count() > 0:
-                    vp_errors.append(f"hub {vp_label}: unexpected #prReviewBtn (Approve button) rendered")
+                if page.locator("#prActions button", has_text="Approve").count() > 0:
+                    vp_errors.append(f"hub {vp_label}: unexpected Approve button rendered in #prActions")
             else:
                 body_cls = page.locator("body").get_attribute("class") or ""
                 if "hub-list-only" not in body_cls.split():
@@ -378,8 +375,8 @@ def verify_hub_viewports(
                     vp_errors.append(f"hub {vp_label} sidebar switch triggered full page reload (token={token!r})")
                 else:
                     zero_reload_switched = target_href
-                if page.locator("#prReviewBtn").count() > 0:
-                    vp_errors.append(f"hub {vp_label}: unexpected #prReviewBtn after sidebar PR switch")
+                if page.locator("#prActions button", has_text="Approve").count() > 0:
+                    vp_errors.append(f"hub {vp_label}: unexpected Approve button after sidebar PR switch")
         except PlaywrightError as exc:
             vp_errors.append(f"hub {vp_label} exception: {exc}")
         finally:
@@ -497,12 +494,9 @@ def select_candidate_prs(base_url: str, max_prs: int) -> tuple[list[dict], dict]
 
 
 def assert_archived_controls(page, errors: list[str], label: str) -> dict:
-    if page.locator("#prReviewBtn").count() > 0:
-        errors.append(f"{label}: removed #prReviewBtn (Approve button) must not be rendered")
+    if page.locator("#prActions button", has_text="Approve").count() > 0:
+        errors.append(f"{label}: unexpected Approve button rendered in #prActions")
     hero_pill = page.locator("#heroArchivedPill")
-    pr_pill = page.locator("#prArchivedBadge")
-    if pr_pill.count() > 0:
-        errors.append(f"{label}: duplicate #prArchivedBadge should not be rendered")
     has_pill = hero_pill.count() > 0 and hero_pill.first.is_visible()
     if not has_pill:
         return {"is_archived": False, "write_buttons_found": []}
@@ -552,11 +546,10 @@ def verify_single_pr(
         "overview_dual_column": False,
         "rail_no_root": False,
         "pr_pill_menu": False,
-        "no_static_file_mode": False,
         "files_stream_cards": 0,
         "file_filter_checked": False,
         "floating_mode_checked": None,
-        "md_full_checked": None,
+        "md_preview_checked": None,
         "comments_panel_checked": False,
         "scope_popover_desktop": None,
         "drawer_390": None,
@@ -639,14 +632,6 @@ def verify_single_pr(
             timeout=10000,
         )
         page.locator(".file-card[data-file], #root .empty").first.wait_for(state="visible", timeout=20000)
-
-        static_mode_count = page.locator(".file-head .file-mode").count()
-        if static_mode_count > 0:
-            pr_errors.append(
-                f"{label} desktop: found {static_mode_count} static .file-head .file-mode controls"
-            )
-        else:
-            checks["no_static_file_mode"] = True
 
         cards = page.locator(".file-card[data-file]")
         card_count = cards.count()
@@ -731,7 +716,7 @@ def verify_single_pr(
                 "closed_by_escape": True,
             }
 
-        # Verify Markdown Full rendering if PR has .md file
+        # Verify Markdown diff preview rendering if PR has .md file
         md_card_path = page.evaluate(
             """() => {
               for (const el of document.querySelectorAll('.file-card[data-file]')) {
@@ -779,7 +764,7 @@ def verify_single_pr(
             page.screenshot(path=str(out_dir / shot_md), full_page=False)
             pr_shots.append(shot_md)
             screenshots.append(shot_md)
-            checks["md_full_checked"] = md_card_path
+            checks["md_preview_checked"] = md_card_path
             checks["floating_mode_checked"] = "MarkdownPreview"
             md_card.hover()
             src_btn.click()

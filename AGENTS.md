@@ -25,7 +25,7 @@ Local multi-repo GitHub PR review hub with a Linear-style single-shell UI and Ag
 
 ```bash
 python3 scripts/hub.py --root ~/dev --port 42739
-uv run ruff check scripts
+uv run --no-project ruff check scripts
 bash .agents/skills/verify-show-me-change/scripts/run-verify.sh --doctor
 bash .agents/skills/verify-show-me-change/scripts/run-verify.sh --live http://127.0.0.1:42739 --out /tmp/smc-verify-run
 ```

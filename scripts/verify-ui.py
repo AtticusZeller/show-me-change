@@ -123,7 +123,7 @@ def fixture(root):
         try:
             url = server.stdout.readline().strip()
             assert urlsplit(url).hostname == "127.0.0.1"
-            yield url, lambda *args: json.loads(run(*cli, *(args or ("comments",)))), first, last, git, root
+            yield url, lambda *args: json.loads(run(*cli, *(args or ("comments",)))), last, git, root
         finally:
             server.terminate()
             server.wait(timeout=10)
@@ -131,7 +131,7 @@ def fixture(root):
         assert sock.connect_ex(("127.0.0.1", urlsplit(url).port)) != 0
 
 
-def exercise(page, url, cli, first, last, git, root, folder, mobile):
+def exercise(page, url, cli, last, git, root, folder, mobile):
     def act(loc):
         if mobile:
             loc.tap()
@@ -169,7 +169,7 @@ def exercise(page, url, cli, first, last, git, root, folder, mobile):
     # Overview dual-column metadata rail, View tabs (Overview | Diff), and Copy Link button
     expect(page.locator('#viewSwitch button[data-view="outline"]')).to_have_text("Overview")
     expect(page.locator('#viewSwitch button[data-view="files"]')).to_have_text("Diff")
-    expect(page.locator("#prReviewBtn")).to_have_count(0)
+    expect(page.locator("#prActions button", has_text="Approve")).to_have_count(0)
     expect(page.locator("#ovStatusValue")).to_contain_text("Local review")
     expect(page.locator(".ov-activity")).to_contain_text("补充使用说明")
     act(page.locator("#copyLinkBtn"))
@@ -209,9 +209,6 @@ def exercise(page, url, cli, first, last, git, root, folder, mobile):
     assert_english_chrome(page)
     page.screenshot(path=folder / "stream-diff.png")
 
-    # .file-head must NOT contain static .file-mode buttons (replaced by floating Source|Preview capsule)
-    expect(doc_card.locator(".file-head .file-mode")).to_have_count(0)
-
     # Mobile mode button label must match aria-pressed and .file-head is static (no 3-layer sticky stack)
     if mobile:
         mmode = page.locator("#mMode")
@@ -227,7 +224,7 @@ def exercise(page, url, cli, first, last, git, root, folder, mobile):
         ex_card.locator(".diff-body .dline.add .code").first.dblclick()
         expect(page.locator(".composer")).to_have_count(0)
 
-    # Toggle Preview on docs/使用说明.md via floating [Source | Preview] capsule (or mobile #mMode)
+    # Toggle Preview on docs/使用说明.md via hover-only Markdown preview toggle (or mobile #mMode)
     if mobile:
         act(page.locator("#mMode"))
         expect(page.locator("#mMode")).to_have_text("Preview")
@@ -598,7 +595,7 @@ def _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mo
 
     page.goto(url)
     expect(page.locator("#prActions")).to_be_visible()
-    expect(page.locator("#prReviewBtn")).to_have_count(0)
+    expect(page.locator("#prActions button", has_text="Approve")).to_have_count(0)
     expect(page.locator("#prMergeTrigger")).to_have_text("Squash & Merge")
     expect(page.locator("#prGhBtn")).to_have_attribute("href", "https://github.com/AtticusZeller/skills/pull/42")
     assert page.locator("#prGhBtn").get_attribute("title") is None, "Redundant native title on #prGhBtn should be removed"
@@ -690,7 +687,7 @@ def _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mo
         expect(page.locator("#prMergeErr")).to_contain_text("CI checks pending")
     page.locator("#prMergeConfirmBtn").click()
     expect(page.locator("#prMergeTrigger")).to_have_count(0)
-    expect(page.locator("#prReviewBtn")).to_have_count(0)
+    expect(page.locator("#prActions button", has_text="Approve")).to_have_count(0)
     assert merge_calls == [{"method": "rebase", "delete_branch": True}]
     page.locator('#viewSwitch button[data-view="outline"]').click()
     expect(page.locator("#ovStatusValue")).to_contain_text("Merged")
@@ -726,7 +723,6 @@ def _exercise_archived_pr_viewport(browser, url, folder, width, height, mobile):
     page_arch.route("**/api/state*", inject_archived)
     page_arch.goto(url)
     expect(page_arch.locator("#prActions")).to_be_visible()
-    expect(page_arch.locator("#prArchivedBadge")).to_have_count(0)
     expect(page_arch.locator("#heroArchivedPill")).to_be_visible()
     expect(page_arch.locator("#heroArchivedPill")).to_have_text("Archived")
     expect(page_arch.locator("#heroArchivedPill")).to_have_attribute("title", "Repository is archived (read-only)")
@@ -734,7 +730,7 @@ def _exercise_archived_pr_viewport(browser, url, folder, width, height, mobile):
         "() => [...document.querySelectorAll('.pr-state-pill.archived')].filter(el => el.getBoundingClientRect().width > 0).length"
     )
     assert archived_pill_count == 1, f"Expected exactly 1 visible Archived pill, got {archived_pill_count}"
-    expect(page_arch.locator("#prReviewBtn")).to_have_count(0)
+    expect(page_arch.locator("#prActions button", has_text="Approve")).to_have_count(0)
     expect(page_arch.locator("#prMergeTrigger")).to_have_count(0)
     expect(page_arch.locator("#prMergeMenuBtn")).to_have_count(0)
     expect(page_arch.locator("#prReopenBtn")).to_have_count(0)
@@ -754,11 +750,11 @@ def exercise_pr_and_regressions(browser, url, folder):
         + "".join(f"- Change detail item {i} with extra explanation text.\n" for i in range(18))
     )
 
-    # 1. Linear PR Action Bar (Approve, Request changes, Merge 2-step confirm, Close/Reopen) + PR desc relative link + 1440 & 390 zero overflow
+    # 1. Linear PR Action Bar (Merge 2-step confirm, Close/Reopen, zero Approve) + PR desc relative link + 1440 & 390 zero overflow
     for width, height, mobile in ((1440, 900, False), (390, 844, True)):
         _exercise_pr_bar_viewport(browser, url, folder, long_body, width, height, mobile)
 
-    # 2. C-Blocking #2: base_changed outdated comment with matching file commit must NOT mount inline!
+    # 2. base_changed outdated comment with matching file commit must NOT mount inline!
     page_b2 = browser.new_page(viewport={"width": 1366, "height": 844})
     page_b2.set_default_timeout(6000)
 
@@ -802,7 +798,7 @@ def exercise_pr_and_regressions(browser, url, folder):
     expect(doc_card.locator(".stale-banner")).to_contain_text("基线变化后的过时批注")
     page_b2.close()
 
-    # 3. C-Blocking #3: HTTP 400 expected_item_version conflict MUST NOT silently retry!
+    # 3. HTTP 400 expected_item_version conflict MUST NOT silently retry!
     page_b3 = browser.new_page(viewport={"width": 1366, "height": 844})
     page_b3.set_default_timeout(6000)
     state_rev = {"n": 0}
@@ -861,7 +857,7 @@ def exercise_pr_and_regressions(browser, url, folder):
     assert len(post_payloads) == 2 and post_payloads[1]["expected_item_version"] == "v2-updated-hash", post_payloads
     page_b3.close()
 
-    # 4. C-Blocking #3 (part 2): pendingRender flushes on composer close even when subsequent polls return 304!
+    # 4. pendingRender flushes on composer close even when subsequent polls return 304!
     page_pr = browser.new_page(viewport={"width": 1366, "height": 844})
     page_pr.set_default_timeout(6000)
     poll_stage = {"n": 0}
@@ -912,7 +908,7 @@ def exercise_pr_and_regressions(browser, url, folder):
     expect(page_pr.locator(".inline-thread")).to_contain_text("后台推送的新批注（防304吞掉）")
     page_pr.close()
 
-    # 4b. C-Blocking #3 (part 3): Range diff comment HTTP 400 when data.base changed MUST NOT silently retry!
+    # 4b. Range diff comment HTTP 400 when data.base changed MUST NOT silently retry!
     page_rb = browser.new_page(viewport={"width": 1366, "height": 844})
     page_rb.set_default_timeout(6000)
     rb_stage = {"n": 0}
@@ -946,7 +942,7 @@ def exercise_pr_and_regressions(browser, url, folder):
     assert len(rb_posts) == 1, f"Expected NO silent retry on base change, got {len(rb_posts)}"
     page_rb.close()
 
-    # 5. C-Non-blocking: markReadAndNext (`r`) must NOT collapse/advance or toast '已全部已阅' when /api/reviewed fails!
+    # 5. markReadAndNext (`r`) must NOT collapse/advance or toast 'All files reviewed' when /api/reviewed fails!
     page_rf = browser.new_page(viewport={"width": 1366, "height": 844})
     page_rf.set_default_timeout(6000)
 
@@ -1026,7 +1022,7 @@ def exercise_pr_and_regressions(browser, url, folder):
     page_perm.route("**/api/state*", handle_perm_state)
     page_perm.route("**/api/pr/merge", handle_archived_merge_err)
     page_perm.goto(url)
-    expect(page_perm.locator("#prReviewBtn")).to_have_count(0)
+    expect(page_perm.locator("#prActions button", has_text="Approve")).to_have_count(0)
     expect(page_perm.locator("#prMergeTrigger")).to_have_count(0)
     expect(page_perm.locator("#heroReadonlyPill")).to_be_visible()
     expect(page_perm.locator("#heroReadonlyPill")).to_have_text("Read-only")
@@ -1608,7 +1604,6 @@ def exercise_hub_single_shell(browser, url, folder):
     expect(page.locator("#prTitle")).to_have_text("feat(ui): Linear Reviews single-shell")
     expect(page.locator("#prGhBtn")).to_contain_text("skills#144")
     assert "/r/AtticusZeller/skills/pr/144/" in page.url
-    expect(page.locator("#hubSearchToggle")).to_have_count(0)
     expect(page.locator('head link[rel="manifest"]')).to_have_attribute("href", "/manifest.webmanifest")
     expect(page.locator('[data-hub-group="open"] .hub-pr-item')).to_have_count(2)
     expect(page.locator('[data-hub-group="merged"] .hub-pr-item')).to_have_count(2)
@@ -1724,11 +1719,11 @@ def exercise_hub_single_shell(browser, url, folder):
 
 
 def exercise_linear_w9c_features(browser, folder):
-    """Verify Wave 9C Linear features on a real multi-hunk git repo:
+    """Verify Linear UI features on a real multi-hunk git repo:
     - Right-rail semantic Files changed grouping (Implementation / Documentation / Tests, zero '(root)', indented tree)
-    - Overview bottom real Linear 'Leave a comment...' composer + PR-level general comment card (reply/edit/delete)
+    - Overview bottom 'Leave a comment...' composer + PR-level general comment card (reply/edit/delete)
     - Diff expandable '↕ N unchanged lines' context expander via real /api/file
-    - Markdown Preview visual diff highlighting (.md-diff-add / .md-diff-del) via floating [Source | Preview]
+    - Hover-only Markdown Preview (.md-diff-add / .md-diff-del / .md-diff-mod + block folding), non-MD zero .float-mode-pill
     - Left gutter hover 💬 bubble Draft card + saved thread card (inline Leave a reply..., Edit..., direct Delete unresolved)
     - Floating circular 💬 file comment button + file-head ⋯ menu + green added filename & comment count pill in file tree
     """
@@ -1841,7 +1836,7 @@ def exercise_linear_w9c_features(browser, folder):
                     lambda r: errors.append([r.status, r.url]) if _is_unexpected_http_error(r) else None,
                 )
 
-                # 0. Wave 11 static typography gate: zero non-standard font-weights (450/520/550/560/580/620/650) in assets/index.html
+                # 0. Static typography gate: zero non-standard font-weights (450/520/550/560/580/620/650) in assets/index.html
                 index_html = (SKILL / "assets/index.html").read_text(encoding="utf-8")
                 bad_weights = re.findall(r"font-weight:\s*(450|480|520|540|550|560|580|620|650)\b", index_html)
                 assert not bad_weights, f"Found non-standard font-weight values in assets/index.html: {bad_weights}"
@@ -1959,6 +1954,10 @@ def exercise_linear_w9c_features(browser, folder):
                 assert "mode=preview" in page.url, page.url
                 expect(md_card.locator(".md-body .md-diff-add").first).to_be_visible()
                 expect(md_card.locator(".md-body .md-diff-del").first).to_be_visible()
+                # Single-line replaced Markdown paragraph classifies as .md-diff-mod (not add-only)
+                expect(
+                    md_card.locator(".md-body .md-diff-mod", has_text="Updated footer note with Linear diff highlight.")
+                ).to_be_visible()
                 # Modified Markdown table has warm amber left accent bar and thead diff red/green styling
                 table_styles = md_card.locator(".md-body").evaluate(
                     """el => {
@@ -2132,11 +2131,245 @@ def exercise_linear_w9c_features(browser, folder):
                 server.wait(timeout=10)
 
 
+
+
+def exercise_qa20_regressions(browser):
+    """Lock Stage 2 QA20 regressions on an isolated temp repo (--port 0):
+    - Shared-file topic Mark all reviewed ripple toast + Undo restore & right-rail dedup
+    - Clicking resolved topic-item comment jumps to Overview and renders .inline-thread[data-cid]
+    - Bottom scroll locks last short file in sidebar without spyObserver reverting to second-to-last
+    - Collapsed unloaded card ⋯ -> Add file comment keeps .composer open after async load
+    - Inbox .c-edit-form closes cleanly on Escape when focus is on Save button
+    - 360px viewport hides #chromeStatusIcon with zero overlap against #prGhBtn
+    """
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+        def run(*args):
+            return sp.check_output(args, cwd=root, text=True, env=env).strip()
+
+        def git(*args):
+            return run("git", *args)
+
+        git("init", "-q", "-b", "main")
+        git("config", "core.autocrlf", "false")
+        git("config", "user.name", "QA Tester")
+        git("config", "user.email", "qa@example.invalid")
+        git("commit", "--allow-empty", "-qm", "base")
+        git("switch", "-qc", "feat/qa20")
+
+        (root / "shared.py").write_text("SHARED = 1\n", encoding="utf-8")
+        (root / "only_a.py").write_text("ONLY_A = 1\n", encoding="utf-8")
+        for idx in range(1, 5):
+            lines = "".join(f"tall_{idx}_{n} = {n}\n" for n in range(1, 75))
+            (root / f"tall_{idx}.py").write_text(lines, encoding="utf-8")
+        (root / "z_last.py").write_text("LAST = True\n", encoding="utf-8")
+        git("add", ".")
+        git("commit", "-qm", "feat: qa20 fixture")
+        head = git("rev-parse", "HEAD")
+
+        cli = [sys.executable, SKILL / "scripts/review.py", "--review", "qa20"]
+        run(*cli, "init", "--base", "main", "--head", "feat/qa20", "--title", "QA20 Regression Suite")
+        write(
+            root / "outline.json",
+            {
+                "head": head,
+                "items": [
+                    {
+                        "id": "t-shared",
+                        "group": "共享核心模块",
+                        "section": "主流程",
+                        "text": "更新共享工具与模块 A。",
+                        "commits": [head],
+                        "files": ["shared.py", "only_a.py"],
+                    },
+                    {
+                        "id": "t-ext",
+                        "group": "扩展接入模块",
+                        "section": "依赖",
+                        "text": "复用共享工具模块。",
+                        "commits": [head],
+                        "files": ["shared.py"],
+                    },
+                ],
+            },
+        )
+        run(*cli, "update", "outline.json")
+
+        with sp.Popen([*cli, "serve", "--port", "0"], cwd=root, env=env, stdout=sp.PIPE, text=True) as server:
+            try:
+                url = server.stdout.readline().strip()
+                ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+                page = ctx.new_page()
+                page.set_default_timeout(6000)
+                errors = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.on(
+                    "response",
+                    lambda r: errors.append([r.status, r.url]) if _is_unexpected_http_error(r) else None,
+                )
+
+                # 1. Right-rail deduplicates shared.py across topics; Mark all reviewed shows ripple toast + Undo
+                page.goto(url + "?view=outline")
+                expect(page.locator('.ov-rail .rail-file[data-jump-file="shared.py"]')).to_have_count(1)
+                t0_btn = page.locator('.topic-card [data-topic-read="0"]')
+                t1_btn = page.locator('.topic-card [data-topic-read="1"]')
+                expect(t0_btn).to_have_attribute("aria-pressed", "false")
+                expect(t1_btn).to_have_attribute("aria-pressed", "false")
+                with page.expect_response("**/api/reviewed") as rev_mark:
+                    t0_btn.click()
+                assert rev_mark.value.ok
+                expect(t0_btn).to_have_attribute("aria-pressed", "true")
+                expect(t1_btn).to_have_attribute("aria-pressed", "true")
+                expect(page.locator("#toast")).to_contain_text("also completed 1 shared topic")
+                expect(page.locator("#toast .toast-act")).to_have_text("Undo")
+                with page.expect_response("**/api/reviewed") as rev_undo:
+                    page.locator("#toast .toast-act").click()
+                assert rev_undo.value.ok
+                expect(t0_btn).to_have_attribute("aria-pressed", "false")
+                expect(t1_btn).to_have_attribute("aria-pressed", "false")
+                expect(page.locator("#ovReviewedText")).to_contain_text("0 / 7 files")
+                expect(page.locator("#toast")).to_contain_text("Undone")
+
+                # 2. Topic-item comment -> Inbox .c-edit-form Escape from Save button -> Resolved jump renders .inline-thread[data-cid]
+                page.locator('[data-comment-item="t-shared"]').click()
+                page.locator(".composer textarea").fill("共享模块批注用于验证已解决跳转与编辑退出。")
+                page.locator('.composer [type="submit"]').click()
+                expect(page.locator('.topic-item[data-item-id="t-shared"] .inline-thread')).to_contain_text(
+                    "共享模块批注用于验证已解决跳转与编辑退出。"
+                )
+
+                page.locator("#inboxBtn").click()
+                inbox_card = page.locator(".inbox-card").first
+                expect(inbox_card).to_be_visible()
+                cid = inbox_card.get_attribute("data-cid")
+                assert cid, "Expected data-cid on .inbox-card"
+                inbox_card.hover()
+                inbox_card.locator("[data-thread-menu]").click()
+                page.locator("#floatingMenu [data-edit-comment]").click()
+                expect(inbox_card.locator(".c-edit-form")).to_be_visible()
+                save_btn = inbox_card.locator('.c-edit-form [type="submit"]')
+                save_btn.focus()
+                expect(save_btn).to_be_focused()
+                page.keyboard.press("Escape")
+                expect(inbox_card.locator(".c-edit-form")).to_have_count(0)
+                expect(page.locator("#inboxBtn")).to_have_attribute("aria-pressed", "true")
+
+                inbox_card.hover()
+                inbox_card.locator("[data-resolve]").click()
+                expect(page.locator(".inbox-card")).to_have_count(0)
+                page.locator('#inboxSeg button[data-inbox="resolved"]').click()
+                res_card = page.locator(f'.inbox-card[data-cid="{cid}"]')
+                expect(res_card).to_be_visible()
+                res_card.locator(".inbox-loc").click()
+                expect(page.locator('#viewSwitch button[data-view="outline"]')).to_have_attribute("aria-pressed", "true")
+                jumped_thread = page.locator(f'.topic-item[data-item-id="t-shared"] .inline-thread[data-cid="{cid}"]')
+                expect(jumped_thread).to_be_visible()
+                expect(jumped_thread).to_contain_text("共享模块批注用于验证已解决跳转与编辑退出。")
+
+                # 3. Bottom scroll keeps last short file (z_last.py) highlighted without spyObserver reverting
+                page.locator('#viewSwitch button[data-view="files"]').click()
+                expect(card_loc(page, "shared.py").locator(".diff-body .dline").first).to_be_visible()
+                page.evaluate("() => window.scrollTo(0, document.documentElement.scrollHeight)")
+                page.wait_for_timeout(350)
+                expect(page.locator('#sidebar .tree-file[aria-current="true"]')).to_have_attribute(
+                    "data-open-file", "z_last.py"
+                )
+                page.wait_for_timeout(400)
+                expect(page.locator('#sidebar .tree-file[aria-current="true"]')).to_have_attribute(
+                    "data-open-file", "z_last.py"
+                )
+
+                # 4. Collapsed unloaded card ⋯ -> Add file comment keeps .composer open after async load
+                with page.expect_response("**/api/reviewed") as rev_only_a:
+                    card_loc(page, "only_a.py").locator('[data-card-read="only_a.py"]').click()
+                assert rev_only_a.value.ok
+                expect(card_loc(page, "only_a.py")).to_have_class(re.compile(r"\bis-collapsed\b"))
+
+                delay_ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+                dpage = delay_ctx.new_page()
+                dpage.set_default_timeout(6000)
+                dpage.on("pageerror", lambda e: errors.append(str(e)))
+                dpage.on(
+                    "response",
+                    lambda r: errors.append([r.status, r.url]) if _is_unexpected_http_error(r) else None,
+                )
+
+                def delay_only_a_diff(route):
+                    if "file=only_a.py" in route.request.url:
+                        dpage.wait_for_timeout(150)
+                    route.continue_()
+
+                dpage.route("**/api/range*", delay_only_a_diff)
+                dpage.route("**/api/diffs*", lambda route: route.fulfill(status=404, json={"error": "Not Found"}))
+                dpage.goto(url + "?view=files")
+                only_a_card = card_loc(dpage, "only_a.py")
+                expect(only_a_card).to_have_class(re.compile(r"\bis-collapsed\b"))
+                assert not (only_a_card.get_attribute("data-loaded-key") or ""), "only_a.py should start unloaded"
+                only_a_card.locator('[data-file-menu="only_a.py"]').click()
+                dpage.locator('#floatingMenu [data-fmenu-comment="only_a.py"]').click()
+                expect(only_a_card).not_to_have_class(re.compile(r"\bis-collapsed\b"))
+                expect(only_a_card.locator(".diff-body .dline").first).to_be_visible()
+                expect(only_a_card.locator(".file-comments-slot .composer")).to_be_visible()
+                only_a_card.locator(".file-comments-slot .composer textarea").fill("折叠未加载卡片评论保留测试")
+                expect(only_a_card.locator(".file-comments-slot .composer textarea")).to_have_value(
+                    "折叠未加载卡片评论保留测试"
+                )
+                dpage.close()
+                delay_ctx.close()
+
+                # 5. 360px mobile viewport hides #chromeStatusIcon with zero overlap against #prGhBtn
+                m360_ctx = browser.new_context(
+                    viewport={"width": 360, "height": 740}, is_mobile=True, has_touch=True
+                )
+                m360 = m360_ctx.new_page()
+                m360.set_default_timeout(6000)
+                m360.on("pageerror", lambda e: errors.append(str(e)))
+
+                def inject_pr_360(route):
+                    resp = route.fetch()
+                    if resp.status == 304:
+                        route.fulfill(response=resp)
+                        return
+                    data = resp.json()
+                    data["pr"] = 42
+                    data["pr_meta"] = {
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "author": "octocat",
+                        "url": "https://github.com/org/repo/pull/42",
+                        "baseRefName": "main",
+                        "headRefName": "feat/qa20",
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "CLEAN",
+                    }
+                    route.fulfill(response=resp, json=data)
+
+                m360.route("**/api/state*", inject_pr_360)
+                m360.goto(url)
+                expect(m360.locator("#prGhBtn")).to_be_visible()
+                expect(m360.locator("#chromeStatusIcon")).to_be_hidden()
+                assert m360.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                pill_box = m360.locator("#prGhBtn").bounding_box()
+                actions_box = m360.locator("#prActions").bounding_box()
+                assert pill_box and actions_box, (pill_box, actions_box)
+                assert pill_box["x"] + pill_box["width"] <= actions_box["x"] + 1, (pill_box, actions_box)
+                m360.close()
+                m360_ctx.close()
+
+                assert not errors, errors
+                ctx.close()
+            finally:
+                server.terminate()
+                server.wait(timeout=10)
+
+
 def _run_viewport_suite(browser, out, width, height, *, doctor=False):
     folder = out / str(width)
     folder.mkdir()
     errors = []
-    with TemporaryDirectory() as tmp, fixture(Path(tmp)) as (url, cli, first, last, git, root):
+    with TemporaryDirectory() as tmp, fixture(Path(tmp)) as (url, cli, last, git, root):
         page = browser.new_page(
             viewport={"width": width, "height": height},
             is_mobile=width < 780,
@@ -2152,7 +2385,7 @@ def _run_viewport_suite(browser, out, width, height, *, doctor=False):
             page.goto(url)
             expect(page.locator("#prTitle")).to_have_text("审阅使用说明")
             return True
-        exercise(page, url, cli, first, last, git, root, folder, width < 780)
+        exercise(page, url, cli, last, git, root, folder, width < 780)
         page.close()
         if width == 1366:
             exercise_pr_and_regressions(browser, url, folder)
@@ -2160,6 +2393,7 @@ def _run_viewport_suite(browser, out, width, height, *, doctor=False):
             exercise_lazy_inbox_jump(browser, folder)
             exercise_hub_single_shell(browser, url, folder)
             exercise_linear_w9c_features(browser, folder)
+            exercise_qa20_regressions(browser)
         assert not errors, errors
     print(width, "OK")
     return False
