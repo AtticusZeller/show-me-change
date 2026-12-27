@@ -2807,7 +2807,7 @@
         menu.hidden = false
         if (ownerEl) ownerEl.classList.add('has-menu-open')
         triggerEl.setAttribute('aria-expanded', 'true')
-        floatingMenuCtx = { triggerEl, ownerEl, kind, id }
+        floatingMenuCtx = { triggerEl, ownerEl, kind, id, openedAt: Date.now(), openScrollY: window.scrollY }
 
         const r = triggerEl.getBoundingClientRect()
         const mw = menu.offsetWidth || 200
@@ -3383,11 +3383,13 @@
           ? `<button type="button" class="hunk-step-btn" data-expand-tail="${tailFrom}" title="Expand lines below" aria-label="Expand lines below">${SVG.expandDown}</button>`
           : dir === 'up'
             ? `<button type="button" class="hunk-step-btn" data-expand-all data-expand-start="${start}" data-expand-end="${end}" title="Expand all ${count} hidden lines" aria-label="Expand lines above">${SVG.expandUp}</button>`
-            : canSplit
-              ? `<button type="button" class="hunk-step-btn" data-expand-step="top" data-expand-start="${start}" data-expand-end="${end}" title="Expand 20 lines down" aria-label="Expand 20 lines down">${SVG.expandDown}</button>
-                 <button type="button" class="hunk-step-btn" data-expand-step="bottom" data-expand-start="${start}" data-expand-end="${end}" title="Expand 20 lines up" aria-label="Expand 20 lines up">${SVG.expandUp}</button>`
-              : `<button type="button" class="hunk-step-btn" data-expand-all data-expand-start="${start}" data-expand-end="${end}" title="Expand all ${count} hidden lines" aria-label="Expand hidden lines">${SVG.expandBoth}</button>`
-        const pillIcon = tailFrom ? SVG.expandDown : dir === 'up' ? SVG.expandUp : SVG.expandBoth
+            : dir === 'down'
+              ? `<button type="button" class="hunk-step-btn" data-expand-all data-expand-start="${start}" data-expand-end="${end}" title="Expand all ${count} hidden lines" aria-label="Expand lines below">${SVG.expandDown}</button>`
+              : canSplit
+                ? `<button type="button" class="hunk-step-btn" data-expand-step="top" data-expand-start="${start}" data-expand-end="${end}" title="Expand 20 lines down" aria-label="Expand 20 lines down">${SVG.expandDown}</button>
+                   <button type="button" class="hunk-step-btn" data-expand-step="bottom" data-expand-start="${start}" data-expand-end="${end}" title="Expand 20 lines up" aria-label="Expand 20 lines up">${SVG.expandUp}</button>`
+                : `<button type="button" class="hunk-step-btn" data-expand-all data-expand-start="${start}" data-expand-end="${end}" title="Expand all ${count} hidden lines" aria-label="Expand hidden lines">${SVG.expandBoth}</button>`
+        const pillIcon = tailFrom || dir === 'down' ? SVG.expandDown : dir === 'up' ? SVG.expandUp : SVG.expandBoth
         const pillLabel = tailFrom ? 'Show unchanged lines below' : `${plural(count, 'unchanged line')}`
         const pillAttrs = tailFrom
           ? `data-expand-tail="${tailFrom}" title="Expand unchanged lines below"`
@@ -3729,8 +3731,8 @@
         if (!skipFlush) flushPendingUpdates()
       }
 
-      function openComposer(anchorEl, context, { bare = false, inside = false, placeholder = 'Leave a comment...' } = {}) {
-        const key = JSON.stringify([context.reply || '', context.item || '', context.file || '', context.line || ''])
+      function openComposer(anchorEl, context, { bare = false, inside = false, placeholder = 'Leave a comment...', draftKey = '' } = {}) {
+        const key = JSON.stringify([context.reply || '', context.item || '', context.file || '', context.line || draftKey || ''])
         if (activeComposer && activeComposer.el?.isConnected && activeComposer.key === key) {
           closeComposer()
           return
@@ -4282,8 +4284,8 @@
 
       function setCardCollapsed(path, collapsed, { preserveTop = false, instant = false } = {}) {
         const card = cardByPath.get(path)
-        if (!card) return
-        if (card.classList.contains('is-collapsed') === collapsed) return
+        if (!card) return Promise.resolve()
+        if (card.classList.contains('is-collapsed') === collapsed) return collapsed ? Promise.resolve() : loadFileCard(path)
 
         let snapY = null
         if (collapsed && preserveTop) {
@@ -4307,10 +4309,12 @@
         if (collapsed) {
           if (activeComposer && card.contains(activeComposer.el)) closeComposer({ skipFlush: true })
           if (snapY !== null) window.scrollTo({ top: snapY, behavior: 'instant' })
+          return Promise.resolve()
         } else {
-          loadFileCard(path)
+          const p = loadFileCard(path)
           const db = $('.diff-body', card)
           if (db) observeDiffBodyWidth(db)
+          return p
         }
       }
 
@@ -4707,7 +4711,25 @@
         </section>`
       }
 
+      function isAtBottom() {
+        const sh = document.documentElement.scrollHeight
+        return sh > window.innerHeight + 4 && window.scrollY > 0 && window.scrollY + window.innerHeight >= sh - 24
+      }
+
+      function pickBottomSpyFile() {
+        for (let i = orderedFiles.length - 1; i >= 0; i--) {
+          const f = orderedFiles[i]
+          const card = cardByPath.get(f)
+          if (card && card.isConnected && card.getBoundingClientRect().height > 0) return f
+        }
+        return ''
+      }
+
       function pickActiveSpyFile() {
+        if (isAtBottom()) {
+          wasAtBottom = true
+          return pickBottomSpyFile()
+        }
         if (!visibleCards.size) return ''
         for (const p of orderedFiles) {
           if (!visibleCards.has(p)) continue
@@ -4826,6 +4848,10 @@
               else visibleCards.delete(p)
             }
             if (Date.now() < scrollSpyLockUntil) return
+            if (window.scrollY === 0 && selectedFile && !cardByPath.get(selectedFile)?.classList.contains('is-collapsed')) {
+              const hasExpandedVisible = [...visibleCards].some((p) => !cardByPath.get(p)?.classList.contains('is-collapsed'))
+              if (!hasExpandedVisible) return
+            }
             const active = pickActiveSpyFile()
             if (active && active !== selectedFile) {
               selectedFile = active
@@ -4887,6 +4913,8 @@
               revealSidebarFile(selectedFile)
             })
           }
+        } else if (selectedFile && orderedFiles.indexOf(selectedFile) > 0 && !cardByPath.get(selectedFile)?.classList.contains('is-collapsed')) {
+          scrollSpyLockUntil = Math.max(scrollSpyLockUntil, Date.now() + 700)
         }
       }
 
@@ -5857,7 +5885,7 @@
       document.addEventListener('focusin', (e) => {
         const opt = e.target.closest?.('#scopePop .scope-commit[data-pick-commit]')
         if (opt) showCommitHoverCard(opt)
-        else if (e.target.closest?.('#scopePop')) hideCommitHoverCard()
+        else hideCommitHoverCard()
         const prPill = e.target.closest?.('.pr-ref-pill[data-pr-repo]')
         if (prPill) showPrHoverCard(prPill)
       })
@@ -6231,7 +6259,7 @@
           closeFloatingMenu()
           userExpandedFiles.add(path)
           userCollapsedFiles.delete(path)
-          setCardCollapsed(path, false)
+          await setCardCollapsed(path, false)
           const card = cardByPath.get(path)
           const slot = card ? $('.file-comments-slot', card) : null
           if (slot) {
@@ -6347,7 +6375,7 @@
           const file = card?.dataset.file || selectedFile
           const sha = selectedCommit || data.versions.files[file] || data.head
           const ctx = { item: '', commit: sha, file, quote: '', ...(!selectedCommit ? { base: data.base, head: data.head } : {}) }
-          openComposer(row, ctx, { placeholder: `Comment on line ${ctxLineBtn.dataset.ctxLine} (file comment)...` })
+          openComposer(row, ctx, { placeholder: `Comment on line ${ctxLineBtn.dataset.ctxLine} (file comment)...`, draftKey: `ctx:${ctxLineBtn.dataset.ctxLine}` })
           return
         }
 
@@ -6537,25 +6565,23 @@
       window.addEventListener('wheel', clearPinsOnUserScroll, { passive: true })
       window.addEventListener('touchmove', clearPinsOnUserScroll, { passive: true })
       window.addEventListener('resize', () => { closeFloatingMenu(); if (isHubMode) updateShellModeClasses() })
+      document.addEventListener('scroll', (e) => { if (e.target?.id === 'scopePop') hideCommitHoverCard() }, true)
+      document.documentElement.addEventListener('mouseleave', hideCommitHoverCard)
       window.addEventListener(
         'scroll',
         () => {
           hideCommitHoverCard()
           hidePrHoverCard()
-          closeFloatingMenu()
+          if (floatingMenuCtx && Date.now() - floatingMenuCtx.openedAt > 120 && Math.abs(window.scrollY - floatingMenuCtx.openScrollY) >= 8) {
+            closeFloatingMenu()
+          }
           if (view !== 'files' || !orderedFiles.length || scrollSpyRaf) return
           scrollSpyRaf = requestAnimationFrame(() => {
             scrollSpyRaf = 0
             if (view !== 'files' || !orderedFiles.length || Date.now() < scrollSpyLockUntil) return
-            const atBottom = window.scrollY > 0 && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4
-            if (atBottom) {
+            if (isAtBottom()) {
               wasAtBottom = true
-              let lastVisible = ''
-              for (let i = orderedFiles.length - 1; i >= 0; i--) {
-                const f = orderedFiles[i]
-                const card = cardByPath.get(f)
-                if (card && card.isConnected && card.getBoundingClientRect().height > 0) { lastVisible = f; break }
-              }
+              const lastVisible = pickBottomSpyFile()
               if (lastVisible && lastVisible !== selectedFile) {
                 selectedFile = lastVisible
                 updateActiveFileChrome()
@@ -6587,7 +6613,8 @@
 
         if (e.target.classList?.contains('c-reply-input')) {
           if ((e.key === 'Enter' && !e.shiftKey) || isCommentSubmitKey(e, false)) {
-            if (e.target.value.trim()) { e.preventDefault(); e.target.closest('form')?.requestSubmit() }
+            e.preventDefault()
+            if (e.target.value.trim()) e.target.closest('form')?.requestSubmit()
             return
           }
           if (e.key === 'Escape') { e.preventDefault(); e.target.blur(); return }
@@ -6615,7 +6642,8 @@
           if (e.target.id === 'fileFilterInput' || e.target.id === 'mFileFilterInput') {
             if (fileFilterQuery) {
               fileFilterQuery = ''
-              e.target.value = ''
+              if ($('#fileFilterInput')) $('#fileFilterInput').value = ''
+              if ($('#mFileFilterInput')) $('#mFileFilterInput').value = ''
               const html = renderTreeNodesHtml(activeFiles(), '')
               if ($('#sidebarTree')) $('#sidebarTree').innerHTML = html
               if ($('#mDrawerTree')) $('#mDrawerTree').innerHTML = html
@@ -6644,6 +6672,7 @@
         if (e.target.closest('input,textarea,select,[contenteditable]')) return
 
         // Chord shortcuts: O then G (Open in GitHub), Y then G (Copy GitHub URL)
+        if (e.key === 'Shift' || e.key === 'CapsLock') return
         const low = e.key.toLowerCase()
         if (pendingChord && Date.now() - pendingChord.at < 900) {
           const firstKey = pendingChord.key
