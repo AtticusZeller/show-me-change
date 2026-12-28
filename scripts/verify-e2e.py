@@ -962,7 +962,95 @@ def run_scenario_1_multi_round_loop(browser, url, info, env, out: Path, errors: 
     }
 
 
-def run_scenario_2_pr_actions_hub_sync(browser, url, gh_log: Path, errors: dict) -> dict:
+def verify_external_merge(browser, url, webapp: Path, out: Path, errors: dict):
+    pr_url = f"{url}/r/demo/webapp/pr/103/"
+    detail_first = browser.new_page(viewport={"width": 1440, "height": 900})
+    list_first = browser.new_page(viewport={"width": 1440, "height": 900})
+    api = detail_first.request
+    wait_hub_ready(url, {"demo/webapp", "demo/legacy"})
+    old_open = api.get(f"{url}/api/pulls?scope=open&slim=1").json()
+    old_history = api.get(f"{url}/api/pulls?scope=history&slim=1").json()
+    old_state = api.get(pr_url + "api/state").json()
+    github_url = "https://github.com/Demo/WebApp/pull/103"
+    old_state["pr_meta"].update(url=github_url, isDraft=True, mergeable="CONFLICTING")
+    delayed = []
+    list_first.route("**/api/state*", lambda route: route.fulfill(json=old_state))
+    list_first.route("**/api/pulls?scope=history*", delayed.append, times=1)
+    for page in (detail_first, list_first):
+        page.set_default_timeout(5000)
+        attach_monitors(page, errors)
+        page.goto(pr_url)
+        expect(page.locator("#ovStatusValue")).to_have_text("Draft" if page == list_first else "Open")
+        expect(page.locator('[data-hub-group="open"] .hub-group-cnt')).to_have_text("2")
+        page.evaluate("window.__initialUrl = location.href")
+    expect(detail_first.locator('[data-hub-group="merged"] .hub-group-cnt')).to_have_text("1")
+
+    expect(list_first.locator(".ov-warn-pill")).to_have_text(["Draft", "Merge conflicts"])
+
+    def assert_merged(page):
+        expect(page.locator("#ovStatusValue")).to_have_text("Merged")
+        expect(page.locator(".ov-warn-pill")).to_have_count(0)
+        expect(page.locator("#prMergeTrigger")).to_have_count(0)
+        expect(page.locator('[data-hub-group="open"] .hub-group-cnt')).to_have_text("1")
+        expect(page.locator('[data-hub-group="merged"] .hub-group-cnt')).to_have_text("2")
+        expect(page.locator('[data-hub-pr="103"]')).to_have_count(1)
+        row = page.locator('[data-hub-group="merged"] [data-hub-pr="103"].is-active')
+        expect(row).to_be_visible()
+        icon = page.locator("#ovStatusValue svg").evaluate("el => el.outerHTML")
+        assert row.locator(".hub-pr-ico svg").evaluate("el => el.outerHTML") == icon
+        assert page.locator("#chromeStatusIcon svg").evaluate("el => el.outerHTML") == icon
+        assert page.evaluate("window.__initialUrl") == page.url
+
+    prs = webapp / "prs.json"
+    rows = json.loads(prs.read_text())
+    merged_title = "Feature toggle merged"
+    next(pr for pr in rows if pr["number"] == 103).update(state="MERGED", title=merged_title)
+    prs.write_text(json.dumps(rows))
+    assert api.get(pr_url + "api/state?refresh=1").json()["pr_meta"]["state"] == "MERGED"
+    detail_first.evaluate("window.dispatchEvent(new Event('focus'))")
+    expect(detail_first.locator("#ovStatusValue")).to_have_text("Merged")
+    assert_merged(detail_first)
+    detail_first.screenshot(path=out / "external-merge-detail-first.png")
+
+    assert api.post(f"{url}/api/sync", data={}).ok
+    wait_hub_ready(url, {"demo/webapp", "demo/legacy"})
+    delayed.pop().continue_()
+    assert_merged(list_first)
+    expect(list_first.locator("#prGhBtn")).to_have_attribute("href", github_url)
+    list_first.locator('[data-hub-pr="101"] .hub-repo-pill').click()
+    active = list_first.locator('[data-hub-pr="103"].is-active')
+    expect(active).to_have_attribute("href", "/r/demo/webapp/pr/103/")
+    assert api.get(url + active.get_attribute("href")).ok
+    list_first.locator("#hubClearRepo").click()
+    list_first.screenshot(path=out / "external-merge-list-first.png")
+
+    history = next(repo["prs"] for repo in old_history["repositories"] if repo["name"] == "demo/webapp")
+    next(pr for pr in history if pr["number"] == 102)["title"] = "Earlier history snapshot"
+    for page in (detail_first, list_first):
+        page.route("**/api/pulls?scope=open*", lambda route: route.fulfill(json=old_open))
+        page.route("**/api/pulls?scope=history*", lambda route: route.fulfill(json=old_history))
+        page.locator("#hubSyncBtn").click()
+        expect(page.locator('[data-hub-pr="102"] .hub-pr-title')).to_have_text("Earlier history snapshot")
+        assert_merged(page)
+        expect(page.locator('[data-hub-pr="103"] .hub-pr-title')).to_have_text(merged_title)
+
+    archived = api.get(f"{url}/api/pulls?scope=history&slim=1").json()
+    for repo in archived["repositories"]:
+        for pr in repo["prs"]:
+            pr["repoArchived"] = True
+    list_first.route("**/api/pulls?scope=history*", lambda r: r.fulfill(json=archived), times=1)
+    list_first.locator("#hubSyncBtn").click()
+    expect(list_first.locator("#ovStatusValue")).to_have_text("Archived")
+    expect(list_first.locator("#heroArchivedPill")).to_be_visible()
+    list_first.locator('[data-hub-toggle-group="closed"]').click()
+    expect(list_first.locator('[data-hub-group="closed"] [data-hub-pr="103"].is-active')).to_be_visible()
+    expect(list_first.locator('[data-hub-group="merged"] .hub-group-cnt')).to_have_text("0")
+    list_first.screenshot(path=out / "external-merge-archived.png")
+    list_first.close()
+    detail_first.close()
+
+
+def run_scenario_2_pr_actions_hub_sync(browser, url, gh_log: Path, webapp: Path, out: Path, errors: dict) -> dict:
     t0 = time.perf_counter()
     page = browser.new_page(viewport={"width": 1440, "height": 900})
     page.set_default_timeout(8000)
@@ -1055,11 +1143,13 @@ def run_scenario_2_pr_actions_hub_sync(browser, url, gh_log: Path, errors: dict)
         )
         action_calls[action] = argv
 
+    verify_external_merge(browser, url, webapp, out, errors)
     return {
         "passed": True,
         "duration_ms": round((time.perf_counter() - t0) * 1000, 1),
         "zero_reload_verified": True,
         "gh_action_calls": action_calls,
+        "external_merge_verified": True,
     }
 
 
@@ -1305,7 +1395,7 @@ def main():
                 browser = pw.chromium.launch()
                 try:
                     s1 = run_scenario_1_multi_round_loop(browser, url, info, env, out, errors)
-                    s2 = run_scenario_2_pr_actions_hub_sync(browser, url, gh_log, errors)
+                    s2 = run_scenario_2_pr_actions_hub_sync(browser, url, gh_log, info["webapp"], out, errors)
                     s3 = run_scenario_3_archived_readonly(browser, url, out, errors)
                     s4 = run_scenario_4_pure_pr_hub_invariant(browser, url, root, env, errors)
                     s5 = run_scenario_5_viewports_and_chrome(browser, url, out, errors)
