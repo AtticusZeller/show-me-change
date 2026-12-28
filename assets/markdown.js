@@ -4,6 +4,76 @@ const parser = new MarkdownIt({ html: false, linkify: false })
 parser.renderer.rules.image = (tokens, index) =>
   `<span class="image-alt">${parser.utils.escapeHtml(tokens[index].content || 'Image')}</span>`
 
+const DETAILS_START = /^<details(\s[^>]*)?>\s*(.*)$/i
+
+function insideInlineToken(state, pos, end) {
+  if (state.parentType !== 'paragraph') return false
+  const begin = state.bMarks[state.line]
+  if (!state.src.slice(begin, pos).includes('`')) return false
+  let limit = state.line
+  while (limit < end && !state.isEmpty(limit)) limit++
+  const paragraph = state.src.slice(begin, state.eMarks[limit - 1])
+  const { inline } = state.md
+  const scan = new inline.State(paragraph, state.md, state.env, [])
+  while (scan.pos < pos - begin && scan.pos < scan.posMax) inline.skipToken(scan)
+  return scan.pos > pos - begin
+}
+
+function detailsBlock(state, start, end, silent) {
+  if ((!silent && state.level !== 0) || state.sCount[start] >= 4) return false
+  const pos = state.bMarks[start] + state.tShift[start]
+  if (state.src[pos] !== '<') return false
+  const line = state.src.slice(pos, state.eMarks[start])
+  const closing = /^<\/details\s*>\s*$/i.test(line)
+  const opening = line.match(DETAILS_START)
+  if (!closing && !opening) return false
+  if (silent && insideInlineToken(state, pos, end)) return false
+
+  if (closing) {
+    if (!state.detailsStack?.length) return false
+    if (silent) return true
+    const header = state.detailsStack.pop()
+    if (header.meta) {
+      header.type = 'details_header'
+      header.meta.endLine = start + 1
+      state.push('details_close', '', 0)
+    } else {
+      state.push('text', '', 0).content = line
+    }
+    state.line = start + 1
+    return true
+  }
+
+  const attrs = (opening[1] || '').trim().toLowerCase()
+  const titleLine = opening[2] ? start : state.skipEmptyLines(start + 1)
+  if (titleLine >= end || state.sCount[titleLine] >= 4) return false
+  const title = opening[2] || state.src.slice(state.bMarks[titleLine], state.eMarks[titleLine])
+  const summary = title.match(/^\s*<summary\s*>(.*)<\/summary\s*>\s*$/i)
+  const supported = summary && (!attrs || attrs === 'open')
+  if (!supported && (!state.detailsStack?.length || /<\/details\s*>/i.test(line))) return false
+  if (silent) return true
+
+  const header = state.push('text', '', 0)
+  state.line = supported ? titleLine + 1 : start + 1
+  header.content = state.src.slice(pos, state.eMarks[state.line - 1])
+  if (supported) {
+    header.map = [start, state.line]
+    header.meta = { open: attrs === 'open', title: summary[1] }
+  }
+  state.detailsStack ??= []
+  state.detailsStack.push(header)
+  return true
+}
+
+parser.block.ruler.before('html_block', 'details', detailsBlock, { alt: ['paragraph', 'blockquote'] })
+parser.renderer.rules.details_header = (tokens, index, options, env) => {
+  const { meta } = tokens[index]
+  const title = parser.renderInline(meta.title, env)
+  return `<details${meta.open ? ' open' : ''}><summary>${title}</summary>\n`
+}
+
+parser.renderer.rules.details_close = () => '</details>\n'
+
 const slug = (text) =>
   text
     .trim()
@@ -362,6 +432,9 @@ export function render(body, source, currentPath = '', options = {}) {
   const scrollToHash = (rawHash, { behavior = 'smooth' } = {}) => {
     const heading = lookupHeading(headings, collapsedHeadings, rawHash)
     if (!heading) return false
+    for (let el = heading.parentElement; el && el !== body; el = el.parentElement) {
+      if (el.tagName === 'DETAILS') el.open = true
+    }
     heading.scrollIntoView({ behavior, block: 'start' })
     return true
   }
@@ -781,6 +854,7 @@ function toLineRange(map, lineOffset) {
 function collectBlockMappings(body, mdSource, lineOffset, sourceLines) {
   const tokens = parser.parse(mdSource, {})
   const tokenBuckets = {
+    details: [],
     table: [],
     tr: [],
     list: [],
@@ -794,7 +868,8 @@ function collectBlockMappings(body, mdSource, lineOffset, sourceLines) {
 
   for (const token of tokens) {
     if (!token.map) continue
-    if (token.type === 'table_open') tokenBuckets.table.push(token)
+    if (token.type === 'details_header') tokenBuckets.details.push(token)
+    else if (token.type === 'table_open') tokenBuckets.table.push(token)
     else if (token.type === 'tr_open') tokenBuckets.tr.push(token)
     else if (token.type === 'bullet_list_open' || token.type === 'ordered_list_open') tokenBuckets.list.push(token)
     else if (token.type === 'list_item_open') tokenBuckets.li.push(token)
@@ -816,6 +891,12 @@ function collectBlockMappings(body, mdSource, lineOffset, sourceLines) {
   }
 
   const notFrontmatter = (el) => !el.closest('.frontmatter')
+  const summaries = pair(tokenBuckets.details, [...body.querySelectorAll('details > summary')].filter(notFrontmatter))
+  const details = summaries.map(({ el, startLine }, i) => ({
+    el: el.parentElement,
+    startLine,
+    endLine: tokenBuckets.details[i].meta.endLine + lineOffset,
+  }))
   const tables = pair(tokenBuckets.table, [...body.querySelectorAll('table')].filter(notFrontmatter))
   const rows = pair(tokenBuckets.tr, [...body.querySelectorAll('tr')].filter(notFrontmatter))
   const lists = pair(tokenBuckets.list, [...body.querySelectorAll('ul, ol')].filter(notFrontmatter))
@@ -848,7 +929,7 @@ function collectBlockMappings(body, mdSource, lineOffset, sourceLines) {
       .filter(Boolean)
   }
 
-  return { tables, rows, lists, listItems, blockquotes, paragraphs, codeBlocks, headings, hrs }
+  return { details, summaries, tables, rows, lists, listItems, blockquotes, paragraphs, codeBlocks, headings, hrs }
 }
 
 function isParagraphContinuationLine(line) {
@@ -900,6 +981,10 @@ function classifyBlockRange(
     Boolean(boundaryKind) &&
     deletionGroups.some((g) => {
       if (!g.aligned || !g.lines.length) return false
+      if (boundaryKind === 'summary') {
+        if (!addedLines.has(minLine) || g.atNewLine !== minLine) return false
+        return g.lines.some((line) => DETAILS_START.test(line.trimStart()))
+      }
       if (g.atNewLine === minLine) {
         return matchesBoundaryDeletionLine(g.lines[g.lines.length - 1], boundaryKind, 'head')
       }
@@ -975,6 +1060,7 @@ function annotateRenderedBlocks(mappings, sourceLines, addedLines, deletionGroup
     return [item.startLine, Math.max(item.startLine, end)]
   }
 
+  apply(mappings.summaries, { boundaryKind: 'summary' })
   apply(mappings.rows)
   apply(mappings.blockquotes, { markContainer: true, boundaryKind: 'blockquote' })
   apply(mappings.listItems, {
@@ -1229,6 +1315,7 @@ function buildTopBlockRanges(body, mappings, frontEl, lineOffset) {
     }
   }
   register(mappings.tables, (el) => el.closest('.table-wrap') || el)
+  register(mappings.details)
   register(mappings.lists)
   register(mappings.blockquotes)
   register(mappings.paragraphs)
@@ -1505,6 +1592,10 @@ export function renderMarkdownDiffPreview(body, source, patch, currentPath = '',
   const mappings = collectBlockMappings(body, mdSource, lineOffset, sourceLines)
   annotateRenderedBlocks(mappings, sourceLines, addedLines, deletionGroups)
   insertDeletedTableRowsAndListItems(deletionGroups, mappings.tables, mappings.lists, addedLines)
+
+  for (const { el } of mappings.details) {
+    if (hasDiffMarker(el)) el.open = true
+  }
 
   if (!isNewFile) {
     const topBlockRanges = buildTopBlockRanges(body, mappings, frontEl, lineOffset)

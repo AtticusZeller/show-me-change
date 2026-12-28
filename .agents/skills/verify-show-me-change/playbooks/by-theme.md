@@ -39,6 +39,7 @@
 1. **双栏布局、去重文件树与共享主题 `Undo`**：默认落入 `.overview-layout`，左侧呈现无边框中文主题摘要（点击 `Mark all reviewed` 若联级影响共享文件主题，Toast 提示影响主题数并提供 `Undo` 按钮一键还原）、可折叠 `PR Description`（内链 PR 自动渲染 `.pr-ref-pill`，支持 `#prHoverCard` 悬停预览与零刷新跳转）、底部 `#ovCommentForm`（`Leave a comment...` 创建 `#ovGeneralThreads` 通用批注）与 `Activity`；右侧 `.ov-rail` 展示按主题去重或语义分组缩进树，严禁出现 `(root)` 或同一共享文件重复项。
 2. **PR 胶囊下拉菜单与高危二次确认**：点击 `#prGhBtn` 弹出 `#prPillMenu`（`Open in GitHub`、`Copy GitHub URL`、`Copy branch name`、`Copy checkout command`、`Copy pull request number` 等，`Esc` 关闭）；`Merge` 与 `Close PR` 必须二次确认（确认前 0 次 `gh` 调用，全站无 `Approve` 按钮），操作后左侧边栏即时迁组。
 3. **归档与只读边界**：归档 PR 仅显示唯一一枚 `.pr-state-pill.archived`（`#heroArchivedPill`）与 `#prGhBtn`，0 写操作按钮，直接 `POST /api/pr/*` 返回 HTTP `400` 英文友好提示（不泄露 GraphQL/堆栈）；`READ`/`TRIAGE` 权限显示 `Read-only`。
+4. **PR 描述中的折叠区**：`<details>` 与 `<summary>` 同行或分行时都应生成可独立开合的折叠区。正文按 Markdown 渲染，代码示例和其他原始 HTML 仍按文本显示。
 
 ### 验证手法与证据
 - 隔离仓 + mock `gh` 核对去重文件树无 `(root)`、共享主题 `Mark all reviewed` 联级 Toast + `Undo`、PR 内链胶囊跳转与 `go_back()`、底部通用批注创建/回复/编辑/直接删除、PR 胶囊菜单、二次确认（确认前 0 调用、确认后带 `-R`）、左侧分组即时迁移及归档直调 POST `400`。

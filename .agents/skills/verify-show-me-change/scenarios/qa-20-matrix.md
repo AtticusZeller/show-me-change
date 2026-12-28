@@ -39,6 +39,7 @@
 1. **场景**：`Overview` 主题摘要与 `Mark all reviewed`（含跨主题共享文件联级提示 + `Undo`）、可折叠 `PR Description` 与 `.pr-ref-pill` 内链胶囊、底部 `#ovCommentForm`（`Leave a comment...`）创建 PR 通用批注、右侧 `.ov-rail` 去重缩进树。
 2. **验证与证据**：断言 `.ov-rail` 不含 `(root)` 且共享文件仅出现 1 次；点击共享主题 `Mark all reviewed` 弹出含 `Undo` 的 Toast 且点 `Undo` 还原所有受影响主题；悬停 `.pr-ref-pill` 显示 `#prHoverCard`、点击零刷新跳转目标 PR 并可 `go_back()`；底部提交生成 `#ovGeneralThreads .inline-thread`；往返 `Diff` 保留 `outlineScrollY`；截图 `overview.png`、`w9c-pr-hover-card.png`、`w9c-overview-comment.png`。
 3. **FAIL 红线**：右侧栏出现 `(root)` 或重复共享文件；`Undo` 未还原联级状态；PR 内链胶囊触发整页刷新；底部通用批注无法提交。
+4. **折叠区回归**：展开 `PR Description`，逐个点击两个折叠区的标题，检查正文显隐互不影响、加粗和代码块渲染正确，且事件属性未进入 DOM。
 
 ## QA-08：`Overview` 条目内联批注、长代码换行与 `expected_item_version` 400 防护
 1. **场景**：点击概览条目文本展开内联批注、双击选中长 `` `code` `` 不误弹，以及条目更新时的并发版本冲突保护。
