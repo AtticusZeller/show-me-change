@@ -66,6 +66,7 @@
 2. **Web 编辑/直接删除、已解决条目跳转与 `Esc` 聚焦**：线程卡片底部常驻 `.c-reply-bar`（`Leave a reply...`），悬停展示 `Resolve` 与 `⋯`（`[data-thread-menu]`）弹出 `#floatingMenu`：Web 端支持 `Edit...`（在 Inbox `.c-edit-form` 中即使焦点位于 `Save` 按钮，按 `Escape` 仍须关闭编辑表单且不退出 Inbox）与直接 `Delete` 任意批注（含未解决，`force: true`）；从 Inbox 点击已解决的 Overview 条目批注 `↗`，必须在 Overview 渲染对应 `.inline-thread[data-cid]`；CLI `delete` 仍严格仅允许删除已解决线程。
 3. **跨提交未改保留与已改双信号**：仅改文件 A 推新 commit 时，未改文件 B 保持内联批注与已阅折叠；已改文件 A 自动解除已阅展开、展示橙色 `.stale-pill`（`Modified after review`）与侧栏 `.stale-dot`，旧批注收敛至 `.stale-banner`（`Outdated comments (N)`），重勾 `Reviewed` 后胶囊消失并折叠。
 4. **冲突防护与 `pendingRender`**：`expected_item_version` 或 `base` 变更返回 `400` 时仅发 1 次 `POST /api/comments` 并保留草稿；编写中后台新回复缓冲在 `pendingRender`，关闭输入框立即冲刷不丢。
+5. 场景换图冲突后，先重绘整图并恢复草稿，再由用户确认提交；提交改写后保留只读旧图。损坏的 PNG 不得覆盖有效场景。
 
 ### 验证手法与证据
 - 由 `verify-e2e.py` 与 `verify-ui.py` 固化 3 轮跨提交闭环、左槽 Draft 提交、编辑/`Escape` 关闭/直接删除、已解决条目跳转、冲突单次 POST 与 >5 文件懒加载 `↗` 跳转（目标行稳停视口内、侧栏 `aria-current="true"` 不被抢），收口后 `status --summary` 返回 `ready: true`。

@@ -6,6 +6,8 @@ import os
 import select
 import shutil
 import sqlite3
+import struct
+import zlib
 import subprocess as sp
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -797,6 +799,48 @@ print(result)
     v3_cli = [sys.executable, script, '--review', 'v3-test']
     st_v3 = json.loads(run(*v3_cli, 'init', '--base', 'v3-base', '--head', 'v3-topic', '--title', 'V3 Review'))
     assert st_v3['pr_body'] == '' and st_v3['pr_meta'] is None and st_v3['stale_files'] == {}
+
+    scene_image = Path(sys.argv[1]).resolve().parent.parent / 'assets/icon-192.png'
+    pin = dict(id='price', label='总计', x=50, y=80, text='核对总价。', commits=[v3c1], files=['alpha.py'])
+    scene = dict(id='checkout', title='确认订单', context='付款前核对价格。', outcome='总价一致。',
+                 visual={'image': scene_image.name, 'alt': '订单价格'}, annotations=[pin])
+    def publish_scene(data, *extra, head=v3c1, fail=True):
+        return run(*v3_cli, 'update', '-', '--replace', *extra,
+                   input=json.dumps(dict(head=head, scenes=[data])), fail=fail)
+
+    image_args = ('--image', scene_image)
+    publish_scene(scene, *image_args, fail=False)
+    stored_scene = json.loads(run(*v3_cli, 'status'))
+    assert stored_scene['items'][0]['scene'] == 'checkout'
+    assert stored_scene['scenes']['checkout']['visual']['alt'] == '订单价格'
+    publish_scene(scene)
+    damaged = root / scene_image.name
+    damaged.write_bytes(scene_image.read_bytes()[:-14])
+    publish_scene(scene, '--image', damaged)
+    def chunk(kind, payload):
+        return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
+
+    for pixels in (b'not zlib', zlib.compress(b'too short')):
+        damaged.write_bytes(scene_image.read_bytes()[:33] + chunk(b'IDAT', pixels) + chunk(b'IEND', b''))
+        assert '像素' in publish_scene(scene, '--image', damaged)
+    with sp.Popen([*v3_cli, 'serve', '--port', '0'], cwd=repo, stdout=sp.PIPE, stderr=sp.DEVNULL, text=True) as process:
+        try:
+            server = urlsplit(process.stdout.readline().strip())
+            digest = stored_scene['scenes']['checkout']['visual']['image']
+            conn = HTTPConnection(server.hostname, server.port, timeout=10)
+            conn.request('GET', '/api/scene-images/' + digest)
+            assert conn.getresponse().read() == scene_image.read_bytes()
+            conn.close()
+        finally:
+            process.terminate()
+    publish_scene(scene, *image_args, head='old')
+    publish_scene(dict(scene, visual={'image': '/etc/passwd', 'alt': 'invalid'}), *image_args)
+    publish_scene(dict(scene, visual={'image': script.name, 'alt': 'invalid'}), '--image', script)
+    for patches in ([dict(pin, x=True)], [dict(pin, y=101)], [dict(pin, files=['other'])], [pin, pin], []):
+        publish_scene(dict(scene, annotations=patches), *image_args)
+    assert json.loads(run(*v3_cli, 'status'))['scenes'] == stored_scene['scenes']
+    run(*v3_cli, 'update', '-', '--replace', input=json.dumps({'head': v3c1, 'items': []}))
+    assert not json.loads(run(*v3_cli, 'status'))['scenes']
 
     stdin_payload = json.dumps({
         'head': 'ignored-because-expected-head',
