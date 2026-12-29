@@ -1399,8 +1399,8 @@
       /* ===== Diff / Expandable Hunks / Syntax / Raw / Markdown Diff Preview ===== */
       .diff-body, .raw-body { margin: 0; padding: 6px 0 12px; font: 12.5px/20px var(--mono); font-variant-ligatures: none; overflow-x: auto; container-type: inline-size; -webkit-overflow-scrolling: touch; tab-size: 4; }
       .diff-inner, .raw-inner { width: max-content; min-width: 100%; }
-      .diff-body.wrap-doc .diff-inner { width: 100%; }
-      .diff-body.wrap-doc .dline .code { white-space: pre-wrap; overflow-wrap: anywhere; }
+      .wrap-lines .diff-inner { width: 100%; }
+      .wrap-lines .dline .code { white-space: pre-wrap; overflow-wrap: anywhere; }
       .dline { display: flex; align-items: stretch; width: 100%; min-height: 20px; }
       .dline.add { background: var(--add-bg); }
       .dline.del { background: var(--del-bg); }
@@ -1415,7 +1415,7 @@
         z-index: 1;
         display: flex;
         justify-content: flex-end;
-        align-items: center;
+        align-items: flex-start;
         flex-shrink: 0;
         width: 54px;
         padding: 0 10px 0 4px;
@@ -1434,7 +1434,8 @@
       .lno-num { display: inline-block; }
       .line-comment-btn {
         position: absolute;
-        inset: 0;
+        inset: 0 0 auto;
+        height: 20px;
         z-index: 2;
         display: flex;
         align-items: center;
@@ -2080,6 +2081,7 @@
         prSmall: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="12.5" r="1.6"/><path d="M4.5 5.1v5.8"/><path d="M9.5 3.5h.8a1.2 1.2 0 0 1 1.2 1.2v6.2"/></svg>',
         branch: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="5.5" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.1c0 2-2 3-7 3"/></svg>',
         commit: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="2.5"/><path d="M1.5 8h4M10.5 8h4"/></svg>',
+        wrap: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18M3 11h14a4 4 0 0 1 0 8h-4m3-3-3 3 3 3M3 17h5"/></svg>',
         filesTree: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h8M2.5 12h10"/></svg>',
         filter: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4h12M4 8h8M6 12h4"/></svg>',
         check: '<svg viewBox="0 0 12 12"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg>',
@@ -2195,6 +2197,7 @@
       let prPillMenuOpen = false
       let floatingMenuCtx = null
       let filesTreeCollapsed = false
+      let wrapLines = true
       let fileFilterQuery = ''
       let toastTimer = null
       let draftTimer = null
@@ -4685,7 +4688,7 @@
             bodyWrap.innerHTML = `<div class="file-comments-slot"></div><div class="raw-body">${renderRawHtml(res, path)}</div>`
             mountFileCommentsForCard(path)
           } else {
-            bodyWrap.innerHTML = `<div class="file-comments-slot"></div><div class="diff-body${isDoc(path) ? ' wrap-doc' : ''}">${renderDiffHtml(res.diff, path)}</div>`
+            bodyWrap.innerHTML = `<div class="file-comments-slot"></div><div class="diff-body">${renderDiffHtml(res.diff, path)}</div>`
             observeDiffBodyWidth($('.diff-body', bodyWrap))
             mountFileCommentsForCard(path)
           }
@@ -4842,6 +4845,7 @@
               ${selectedCommit ? '<button type="button" class="scope-clear" id="scopeClear" title="Back to all commits" aria-label="Back to all commits">✕</button>' : ''}
               <div class="scope-pop" id="scopePop" ${scopeOpen ? '' : 'hidden'}>${renderCommitOptsHtml()}</div>
             </span>
+            <button type="button" class="sub-pill-btn" data-wrap-lines aria-pressed="${wrapLines}" aria-label="Wrap lines" title="Wrap lines">${SVG.wrap}Wrap</button>
           </div>
           <div class="m-bar">
             <button type="button" class="m-pick" id="mPick" aria-expanded="false">
@@ -4851,6 +4855,7 @@
             <button type="button" class="m-scope-pill" id="mScopeClear" hidden title="Back to all commits"></button>
             <button type="button" class="m-ico" id="mPrev" aria-label="Previous file"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
             <button type="button" class="m-ico" id="mNext" aria-label="Next file"><svg viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+            <button type="button" class="m-ico" data-wrap-lines aria-pressed="${wrapLines}" aria-label="Wrap lines" title="Wrap lines">${SVG.wrap}</button>
             <button type="button" class="m-mode" id="mMode" aria-pressed="false">Diff</button>
             <button type="button" class="m-ico" id="mRead" aria-label="Mark reviewed" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg></button>
           </div>
@@ -4864,7 +4869,7 @@
               </div>
               <div id="sidebarTree">${treeHtml}</div>
             </aside>
-            <main class="file-stream" id="fileStream">${cardsHtml}</main>
+            <main class="file-stream${wrapLines ? ' wrap-lines' : ''}" id="fileStream">${cardsHtml}</main>
           </div>`
 
         const stream = $('#fileStream')
@@ -6237,6 +6242,12 @@
         }
 
         // Diff Subbar
+        if (t.closest('[data-wrap-lines]')) {
+          wrapLines = !wrapLines
+          $('#fileStream').classList.toggle('wrap-lines', wrapLines)
+          document.querySelectorAll('[data-wrap-lines]').forEach(btn => btn.setAttribute('aria-pressed', String(wrapLines)))
+          return
+        }
         if (t.closest('#filesTreeToggle')) {
           filesTreeCollapsed = !filesTreeCollapsed
           $('#filesLayout')?.classList.toggle('is-tree-collapsed', filesTreeCollapsed)

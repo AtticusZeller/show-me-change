@@ -208,6 +208,15 @@ def exercise(page, url, cli, last, git, root, folder, mobile):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert_english_chrome(page)
     page.screenshot(path=folder / "stream-diff.png")
+    wrap = page.get_by_role("button", name="Wrap lines")
+    expect(wrap).to_have_attribute("aria-pressed", "true")
+    diff = ex_card.locator(".diff-body")
+    assert diff.evaluate("el => el.scrollWidth <= el.clientWidth")
+    act(wrap)
+    expect(wrap).to_have_attribute("aria-pressed", "false")
+    assert diff.evaluate("el => el.scrollWidth > el.clientWidth")
+    act(wrap)
+    assert diff.evaluate("el => el.scrollWidth <= el.clientWidth")
 
     # Mobile mode button label must match aria-pressed and .file-head is static (no 3-layer sticky stack)
     if mobile:
@@ -1872,7 +1881,8 @@ def exercise_linear_w9c_features(browser, folder):
         ]
         (root / "AGENTS.md").write_text("\n".join(md_lines_new) + "\n", encoding="utf-8")
 
-        py_lines_new = ["def alpha():", "    return 10", ""]
+        long_line = '    payload = "' + "x" * 300 + '"'
+        py_lines_new = ["def alpha():", long_line, "    return 10", ""]
         py_lines_new += [f"CONST_{i} = {i}" for i in range(1, 25)]
         py_lines_new += ["", "def omega():", "    return 20"]
         (root / "scripts/app.py").write_text("\n".join(py_lines_new) + "\n", encoding="utf-8")
@@ -1944,6 +1954,13 @@ def exercise_linear_w9c_features(browser, folder):
                 expect(page.locator('#sidebar .tree-file[data-open-file="scripts/new_helper.py"]')).to_have_class(
                     re.compile(r"\bis-added\b")
                 )
+
+                code = py_card.locator(".dline.add .code", has_text=long_line.strip())
+                expect(code).to_be_visible()
+                assert py_card.locator(".diff-body").evaluate("el => el.scrollWidth <= el.clientWidth")
+                assert code.evaluate("el => el.clientHeight > 20")
+                py_card.scroll_into_view_if_needed()
+                page.screenshot(path=folder / "code-wrap.png")
 
                 # Diff ligatures disabled to avoid -> turning into arrow glyph
                 lig = py_card.locator(".diff-body").evaluate("el => getComputedStyle(el).fontVariantLigatures")
