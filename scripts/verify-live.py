@@ -774,10 +774,10 @@ def verify_single_pr(
             if first_card.locator(".float-mode-pill").count() != 0:
                 pr_errors.append(f"{label} desktop: non-Markdown card must not render .float-mode-pill")
             first_card.hover()
-            if first_card.locator(".float-comment-btn").is_visible():
-                checks["floating_mode_checked"] = "CodeHoverCommentOnly"
+            if first_card.locator(".card-float-tools button:visible").count():
+                pr_errors.append(f"{label} desktop: floating controls cover the code diff on hover")
             else:
-                pr_errors.append(f"{label} desktop: floating .float-comment-btn not visible on hover")
+                checks["floating_mode_checked"] = "CodeDiffUnobstructed"
 
         # Verify Comments panel opens cleanly and closes via Escape
         inbox_btn = page.locator("#inboxBtn")

@@ -211,6 +211,15 @@ def exercise(page, url, cli, last, git, root, folder, mobile):
     wrap = page.get_by_role("button", name="Wrap lines")
     expect(wrap).to_have_attribute("aria-pressed", "true")
     diff = ex_card.locator(".diff-body")
+    gaps = diff.evaluate(
+        """el => {
+            const body = el.getBoundingClientRect()
+            const rows = el.querySelectorAll('.dline.add')
+            return [rows[0].getBoundingClientRect().top - body.top,
+                    body.bottom - rows[rows.length - 1].getBoundingClientRect().bottom]
+        }"""
+    )
+    assert gaps == [0, 0], f"Unexpected space above and below added lines: {gaps}"
     assert diff.evaluate("el => el.scrollWidth <= el.clientWidth")
     act(wrap)
     expect(wrap).to_have_attribute("aria-pressed", "false")
@@ -1763,7 +1772,7 @@ def exercise_linear_w9c_features(browser, folder):
     - Diff expandable '↕ N unchanged lines' context expander via real /api/file
     - Hover-only Markdown Preview (.md-diff-add / .md-diff-del / .md-diff-mod + block folding), non-MD zero .float-mode-pill
     - Left gutter hover 💬 bubble Draft card + saved thread card (inline Leave a reply..., Edit..., direct Delete unresolved)
-    - Floating circular 💬 file comment button + file-head ⋯ menu + green added filename & comment count pill in file tree
+    - File comments via file-head ⋯ menu + green added filename & comment count pill in file tree
     """
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -1975,25 +1984,12 @@ def exercise_linear_w9c_features(browser, folder):
                 expect(page.locator("#commitHoverCard")).to_be_hidden()
                 page.locator("#scopeToggle").click()
 
-                # First .hunk-sep .hunk-expand-pill must have ZERO overlap with hovered .card-float-tools
                 offset_card = card_loc(page, "scripts/offset_hunk.py")
                 expect(offset_card.locator(".diff-body")).to_contain_text("VALUE = 'new'")
                 offset_card.scroll_into_view_if_needed()
                 offset_card.hover()
                 first_pill = offset_card.locator(".diff-inner > .hunk-sep:first-child .hunk-expand-pill")
-                float_tools = offset_card.locator(".card-float-tools")
-                expect(first_pill).to_be_visible()
-                expect(float_tools).to_be_visible()
-                pb = first_pill.bounding_box()
-                fb = float_tools.bounding_box()
-                assert pb and fb, (pb, fb)
-                overlaps = (
-                    pb["x"] + pb["width"] > fb["x"]
-                    and fb["x"] + fb["width"] > pb["x"]
-                    and pb["y"] + pb["height"] > fb["y"]
-                    and fb["y"] + fb["height"] > pb["y"]
-                )
-                assert not overlaps, f"card-float-tools overlaps first hunk-expand-pill: pill={pb}, tools={fb}"
+                first_pill.click(trial=True)
 
                 # Expandable '↕ N unchanged lines' separator in scripts/app.py
                 hunk_pill = py_card.locator(".hunk-expand-pill", has_text="unchanged lines").first
@@ -2008,6 +2004,10 @@ def exercise_linear_w9c_features(browser, folder):
                 py_card.scroll_into_view_if_needed()
                 py_card.hover()
                 page.wait_for_timeout(180)
+                first_code = py_card.locator(".diff-body .code").first
+                width = first_code.evaluate("el => el.clientWidth")
+                first_code.click(position={"x": width - 28, "y": 18}, trial=True)
+                expect(page.locator("#fileStream").get_by_role("button", name="Add file comment", include_hidden=True)).to_have_count(0)
                 page.screenshot(path=folder / "w12-code-card-hover.png")
 
                 md_card.scroll_into_view_if_needed()
@@ -2124,12 +2124,11 @@ def exercise_linear_w9c_features(browser, folder):
                 expect(md_card.locator(".md-body .md-preview-fold")).to_have_count(0)
                 expect(md_card.locator(".md-body .md-diff-add")).to_have_count(0)
 
-                # Switch back to preview and verify floating circular 💬 file comment button works!
                 md_card.hover()
                 md_card.locator('.float-mode-pill button[data-set-mode="preview"]').click()
                 expect(md_card.locator(".md-body.is-md-preview")).to_be_visible()
-                md_card.hover()
-                md_card.locator('.float-comment-btn[data-file-comment="AGENTS.md"]').click()
+                md_card.get_by_role("button", name="File actions").click()
+                page.get_by_role("menuitem", name="Add file comment").click()
                 expect(md_card.locator(".file-comments-slot .composer")).to_be_visible()
                 md_card.locator(".file-comments-slot .composer textarea").fill("File-level note on AGENTS.md")
                 md_card.locator('.file-comments-slot .composer [type="submit"]').click()

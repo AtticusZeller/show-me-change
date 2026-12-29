@@ -1237,7 +1237,6 @@
       .read-btn[aria-pressed='true'] .chk-box svg { opacity: 1; }
       .read-btn:disabled { opacity: 0.55; cursor: default; }
 
-      /* Card Body & Sticky Floating [</> Source | 📄 Preview] + Circular 💬 Tools */
       .file-body-wrap { position: relative; display: grid; grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows 0.16s cubic-bezier(0.2, 0, 0, 1), opacity 0.12s ease; }
       .file-card.is-collapsed .file-body-wrap { grid-template-rows: 0fr; opacity: 0; }
       .file-body { grid-area: 1 / 1; min-height: 0; overflow: hidden; }
@@ -1276,6 +1275,7 @@
         pointer-events: auto;
         transform: translateY(0);
       }
+      .file-card:not(.is-full-mode) .card-float-dock:not(:has(.float-mode-pill)),
       .file-card.is-collapsed .card-float-dock { display: none; }
       .file-card.is-error .card-float-dock { display: none !important; }
       @media (hover: none) {
@@ -1359,24 +1359,6 @@
       .float-back-diff svg { width: 13px; height: 13px; }
       .file-card.is-full-mode .float-back-diff { display: inline-flex; }
       .file-card.is-full-mode .float-mode-pill button[data-set-mode='diff'] { display: none; }
-      .float-comment-btn {
-        width: 32px;
-        height: 32px;
-        padding: 0;
-        border: 1px solid rgba(226, 229, 234, 0.95);
-        border-radius: 50%;
-        background: rgba(255, 255, 255, 0.94);
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
-        color: var(--sub);
-        display: inline-grid;
-        place-items: center;
-        box-shadow: 0 2px 10px rgba(16, 24, 40, 0.08);
-        transition: background 0.12s, color 0.12s, border-color 0.12s;
-      }
-      .float-comment-btn:hover { background: var(--surface); color: var(--ink-strong); border-color: #cfd4df; }
-      .float-comment-btn svg { width: 14px; height: 14px; }
-
       .file-comments-slot { padding: 10px 12px 4px; display: flex; flex-direction: column; gap: 10px; }
       .file-comments-slot:empty { display: none; padding: 0; }
       .file-comments-slot .inline-thread { margin: 0; max-width: none; }
@@ -1397,7 +1379,8 @@
       .m-bar { display: none; }
 
       /* ===== Diff / Expandable Hunks / Syntax / Raw / Markdown Diff Preview ===== */
-      .diff-body, .raw-body { margin: 0; padding: 6px 0 12px; font: 12.5px/20px var(--mono); font-variant-ligatures: none; overflow-x: auto; container-type: inline-size; -webkit-overflow-scrolling: touch; tab-size: 4; }
+      .diff-body, .raw-body { margin: 0; font: 12.5px/20px var(--mono); font-variant-ligatures: none; overflow-x: auto; container-type: inline-size; -webkit-overflow-scrolling: touch; tab-size: 4; }
+      .raw-body { padding: 6px 0 12px; }
       .diff-inner, .raw-inner { width: max-content; min-width: 100%; }
       .wrap-lines .diff-inner { width: 100%; }
       .wrap-lines .dline .code { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -1506,8 +1489,9 @@
         gap: 10px;
         padding: 0 14px 0 8px;
       }
-      .diff-inner > .hunk-sep:first-child .hunk-track { padding-right: 56px; }
-      .file-card:has(.float-mode-pill) .diff-inner > .hunk-sep:first-child .hunk-track { padding-right: 236px; }
+      @media (min-width: 781px) and (min-height: 501px) {
+        .file-card:has(.float-mode-pill) .diff-inner > .hunk-sep:first-child .hunk-track { padding-right: 88px; }
+      }
       .diff-inner > .hunk-sep:first-child .hunk-rule:first-of-type { flex: 0 0 12px; min-width: 12px; }
       .hunk-ctx-hint { font: 11.5px/1.3 var(--mono); font-variant-ligatures: none; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 38%; flex-shrink: 1; }
       .hunk-rule { flex: 1; height: 1px; background: var(--hairline); min-width: 16px; }
@@ -1840,9 +1824,7 @@
         .file-head-actions { gap: 4px; }
         .card-float-dock { padding: 8px 8px 8px 0; }
         .card-float-tools { top: 94px; }
-        .file-card .diff-inner > .hunk-sep:first-child .hunk-track { padding-right: 48px; }
         .float-mode-pill { display: none; }
-        .float-comment-btn { width: 28px; height: 28px; }
         .stale-pill { font-size: 11px; padding: 1px 7px; }
         .read-btn { padding: 0 6px; font-size: 11.5px; }
         .m-bar { position: sticky; top: 44px; z-index: 20; display: flex; align-items: center; gap: 5px; height: 42px; padding: 0 10px; background: rgba(255, 255, 255, 0.96); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); margin: 0 0 8px; }
@@ -1900,7 +1882,6 @@
         .file-head .fp-dir { display: none; }
         .hunk-step-btn { min-height: 24px; }
         .card-float-dock { display: none !important; }
-        .file-card .diff-inner > .hunk-sep:first-child .hunk-track { padding-right: 14px; }
       }
     </style>
   </head>
@@ -4762,7 +4743,6 @@
                   <button type="button" data-set-mode="preview" aria-pressed="${mode === 'preview'}" aria-label="Show Markdown preview" data-tip="Show Markdown preview">${SVG.preview}</button>
                 </div>` : ''}
                 <button type="button" class="float-back-diff" data-set-mode="diff">${SVG.code}<span>Back to diff</span></button>
-                <button type="button" class="float-comment-btn" data-file-comment="${esc(path)}" aria-label="Add file comment" title="Comment on file">${SVG.comment}</button>
               </div>
             </div>
             <div class="file-body"></div>
@@ -6345,17 +6325,6 @@
             syncUrl({ push: true })
             loadFileCard(path)
           }
-          return
-        }
-        const fileCommentBtn = t.closest('[data-file-comment]')
-        if (fileCommentBtn) {
-          const path = fileCommentBtn.dataset.fileComment
-          const card = cardByPath.get(path)
-          const slot = card ? $('.file-comments-slot', card) : null
-          if (!slot) return
-          const sha = selectedCommit || data.versions.files[path] || data.head
-          const ctx = { item: '', commit: sha, file: path, quote: '', ...(!selectedCommit ? { base: data.base, head: data.head } : {}) }
-          openComposer(slot, ctx, { bare: true, inside: true, placeholder: `Comment on ${path.split('/').pop()}...` })
           return
         }
         const fileMenuBtn = t.closest('[data-file-menu]')
