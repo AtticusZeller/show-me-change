@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 import argparse
+import binascii
 import gzip
 import json
 import re
 import sqlite3
 import ssl
+import struct
 import subprocess
 import sys
 from collections import OrderedDict
@@ -341,27 +343,123 @@ def text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
-def update(state, payload, *, replace=False, expected_head=None):
+def validate_scene_png(raw):
+    if not raw.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") or len(raw) < 33:
+        raise ValueError("场景图片需要 PNG 格式")
+    width, height = struct.unpack_from(">II", raw, 16)
+    if not 0 < width * height <= 16000000:
+        raise ValueError("场景图像素数必须在 1 到 1600 万之间")
+    offset = 8
+    has_data = False
+    while offset + 12 <= len(raw):
+        size, kind = struct.unpack_from(">I4s", raw, offset)
+        end = offset + 8 + size
+        if end + 4 > len(raw) or binascii.crc32(raw[offset + 4:end]) != struct.unpack_from(">I", raw, end)[0]:
+            break
+        offset = end + 4
+        if kind == b"IDAT" and size:
+            has_data = True
+        if kind == b"IEND":
+            if has_data and not size and offset == len(raw):
+                return
+            break
+    raise ValueError("PNG 数据损坏或不完整")
+
+
+def read_scene_images(paths):
+    images = {}
+    for path in paths:
+        if path.name in images or not path.is_file():
+            raise ValueError(f"场景图片重名或不是文件：{path}")
+        limit = 5 * 1024 * 1024
+        with path.open("rb") as stream:
+            raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError("单张场景图不能超过 5 MiB")
+        validate_scene_png(raw)
+        images[path.name] = raw
+    return images
+
+
+def scene_outline(scenes, images, head):
+    if not isinstance(scenes, list) or not scenes:
+        raise ValueError("scenes 需要非空数组")
+    metadata, items, used = {}, [], set()
+    titles = set()
+    for scene in scenes:
+        fields = {"id", "title", "context", "visual", "annotations", "outcome"}
+        if not isinstance(scene, dict) or scene.keys() != fields or not all(
+            text(scene[k]) for k in ("id", "title", "context", "outcome")
+        ):
+            raise ValueError("场景需要 id、title、context、visual、annotations 和 outcome")
+        key, title = scene["id"], scene["title"]
+        if key in metadata or title in titles:
+            raise ValueError("场景 ID 和标题不能重复")
+        titles.add(title)
+        visual = scene["visual"]
+        if (
+            not isinstance(visual, dict)
+            or visual.keys() != {"image", "alt"}
+            or not text(visual["alt"])
+            or not text(visual["image"])
+            or visual["image"] not in images
+        ):
+            raise ValueError("visual 需要 alt 和通过 --image 提供的 PNG 文件名")
+        name = visual["image"]
+        used.add(name)
+        metadata[key] = {
+            "head": head,
+            "context": scene["context"],
+            "outcome": scene["outcome"],
+            "visual": {"image": sha256(images[name]).hexdigest(), "alt": visual["alt"]},
+        }
+        pins = scene["annotations"]
+        if not isinstance(pins, list) or not pins:
+            raise ValueError("场景需要非空 annotations")
+        for pin in pins:
+            if (
+                not isinstance(pin, dict)
+                or pin.keys() != {"id", "label", "x", "y", "text", "commits", "files"}
+                or not text(pin["label"])
+                or not pin["files"]
+                or not all(type(pin[k]) in (int, float) and 0 <= pin[k] <= 100 for k in ("x", "y"))
+            ):
+                raise ValueError("标注需要 id、label、text、commits、files 和百分比坐标 x、y (0–100)")
+            items.append(dict(pin, group=title, scene=key))
+    if used != images.keys():
+        raise ValueError("--image 包含未使用的图片")
+    return metadata, items
+
+
+def update(state, payload, *, replace=False, expected_head=None, images=None):
     if not isinstance(payload, dict):
-        raise TypeError("需要包含 head 和 items 的 JSON 对象")
+        raise TypeError("需要包含 head 和 items 或 scenes 的 JSON 对象")
+    head = expected_head if expected_head is not None else payload.get("head")
+    if head != state["head"]:
+        raise ValueError("head 已变化，请重新读取 status")
+    scenes = {}
+    if "scenes" in payload:
+        if not replace or payload.keys() - {"head", "scenes"}:
+            raise ValueError("场景需要 --replace 并单独提交 head 和 scenes")
+        scenes, items = scene_outline(payload["scenes"], images or {}, head)
+        payload = {"items": items}
+    elif images or (state.get("scenes") and not replace):
+        raise ValueError("场景审阅请整体更新，使用 --replace 和 scenes")
     if payload.keys() - {"head", "items", "remove"}:
         raise ValueError("更新载荷包含不支持的顶层字段")
     raw_items = payload.get("items")
     raw_remove = payload.get("remove")
     if raw_items is None and raw_remove is None and not replace:
-        raise TypeError("需要包含 head 和 items 的 JSON 对象")
+        raise TypeError("需要包含 head 和 items 或 scenes 的 JSON 对象")
     if raw_items is not None and not isinstance(raw_items, list):
         raise TypeError("items 必须为数组")
     if raw_remove is not None and (not isinstance(raw_remove, list) or not all(text(k) for k in raw_remove)):
         raise ValueError("remove 必须为非空字符串 ID 数组")
-    head = expected_head if expected_head is not None else payload.get("head")
-    if head != state["head"]:
-        raise ValueError("head 已变化，请重新读取 status")
     files = {c["sha"]: c["files"] for c in state["commits"]}
     orig_items = {item["id"]: item for item in state["items"]}
     pending = {}
     required_keys = {"id", "group", "text", "commits", "files"}
-    allowed_keys = required_keys | {"section"}
+    allowed_keys = required_keys | ({"scene", "x", "y", "label"} if scenes else {"section"})
     for item in raw_items or ():
         if (
             not isinstance(item, dict)
@@ -384,6 +482,8 @@ def update(state, payload, *, replace=False, expected_head=None):
         pending[item["id"]] = normalized
     remove_ids = set(raw_remove or ())
     if replace:
+        state["scenes"] = scenes
+        state["_images"] = images or {}
         removed_ids = set(orig_items) - set(pending)
         state["items"] = list(pending.values())
     else:
@@ -393,19 +493,22 @@ def update(state, payload, *, replace=False, expected_head=None):
     return {"head": state["head"], "updated": len(pending), "removed": len(removed_ids)}
 
 
-def item_version(item, files):
+def item_version(item, files, scenes):
     paths = [(path, files.get(path)) for path in item["files"]]
     fields = [item["group"], item["section"], item["text"], item["commits"], paths]
+    if "scene" in item:
+        fields.extend([item["scene"], scenes[item["scene"]], item["label"], item["x"], item["y"]])
     return sha256(json.dumps(fields).encode()).hexdigest()
 
 
-def versions(commits, items, *, latest_files=None):
+def versions(commits, items, *, scenes, latest_files=None):
     files = (
         dict(latest_files)
         if latest_files is not None
         else {path: c["sha"] for c in commits for path in c["files"]}
     )
-    return {"files": files, "items": {item["id"]: item_version(item, files) for item in items}}
+    tokens = {item["id"]: item_version(item, files, scenes) for item in items}
+    return {"files": files, "items": tokens}
 
 
 def project_reviewed(stored, state):
@@ -556,6 +659,15 @@ class Review:
         if stamp is not None:
             self._db_cache = (stamp, parsed)
         return parsed
+
+    def scene_image(self, digest):
+        if not self.path.is_file():
+            return None
+        with closing(sqlite3.connect(self.path)) as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='scene_images'").fetchone():
+                return None
+            row = db.execute("SELECT png FROM scene_images WHERE digest=?", (digest,)).fetchone()
+            return row[0] if row else None
 
     def _pr_fresh(self, source, last_pr, pr_meta, refresh):
         if refresh or not source or not source.get("pr") or not last_pr:
@@ -841,7 +953,7 @@ class Review:
             else {}
         )
         stored_reviewed = {"files": stored_files}
-        state = {"items": record["items"], "comments": comments}
+        state = {"items": record["items"], "comments": comments, "scenes": record.get("scenes", {})}
         if write:
             state["next_id"] = record.get("next_id", max((c["id"] for c in comments), default=0) + 1)
             state["stored_reviewed"] = stored_reviewed
@@ -874,7 +986,9 @@ class Review:
                 if include_stats:
                     state["stats"] = stats
                     state["pr"] = source["pr"]
-                state["versions"] = versions(commits, state["items"], latest_files=latest_files)
+                state["versions"] = versions(
+                    commits, state["items"], latest_files=latest_files, scenes=state["scenes"]
+                )
                 state["reviewed"], state["stale_files"] = project_reviewed(stored_reviewed, state)
                 refresh_threads(state)
             else:
@@ -927,7 +1041,16 @@ class Review:
             )
             yield state
             if write:
+                images = state.pop("_images", None)
+                if images is not None and (images or record.get("scenes")):
+                    db.execute("CREATE TABLE IF NOT EXISTS scene_images (digest TEXT PRIMARY KEY, png BLOB)")
+                    db.execute("DELETE FROM scene_images")
+                    db.executemany(
+                        "INSERT OR IGNORE INTO scene_images VALUES (?, ?)",
+                        ((sha256(raw).hexdigest(), raw) for raw in images.values()),
+                    )
                 record.update(
+                    scenes=state["scenes"],
                     source=source,
                     next_id=state.pop("next_id"),
                     items=state["items"],
@@ -1631,6 +1754,11 @@ class Handler(BaseHTTPRequestHandler):
                     print("SHOW_ME_CHANGE_HEAD", state["head"], flush=True)
                 review.last_head = state["head"]
             return self.respond(state, etag=True)
+        if match := re.fullmatch(r"/api/scene-images/([a-f0-9]{64})", path):
+            png = review.scene_image(match[1])
+            if png is None:
+                return self.send_error(404, "Scene image not found")
+            return self.respond(png, content_type="image/png", etag=True, immutable=True)
         if path == "/api/diffs":
             return self.respond(diffs_api(review, query), etag=True, immutable=True)
         if path == "/api/diff":
@@ -1957,9 +2085,27 @@ def main():
     status_cmd.add_argument("--summary", action="store_true", help="Output compact agent summary JSON")
 
     update_cmd = commands.add_parser(
-        "update", help="Upsert, remove, or replace outline items from JSON file or stdin '-'"
+        "update", help="Publish illustrated scenes or edit outline items from JSON or stdin '-'",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""Scene snapshot: update scene.json --replace --image flow.png
+{"head":"HEAD_SHA","scenes":[{
+  "id":"order","title":"为什么不能只看最后一步？","context":"一次作业先探测再移动。",
+  "visual":{"image":"flow.png","alt":"探测接触后继续移动，两步结果汇总到整单"},
+  "annotations":[{
+    "id":"receipt","label":"汇总回执","x":75,"y":60,"text":"末步成功不能覆盖前一步的未到位。",
+    "commits":["FULL_SHA"],"files":["runtime.py","test_runtime.py"]
+  }],"outcome":"整单仍记为未到位。"
+}]}
+Use distinct titles, stable scene IDs and globally unique annotation IDs.
+Reserve space in the PNG (5 MiB, 16 MP max) for short labels at x/y percentages
+from the top left. Map each annotation to changed files, including related tests.
+See references/scene-review-spec.md.""",
     )
     update_cmd.add_argument("file", help="JSON file path or '-' to read from stdin")
+    update_cmd.add_argument(
+        "--image", type=Path, action="append", default=[],
+        help="Import a PNG for scenes (repeatable, --replace only). Reference by basename in visual.image.",
+    )
     update_cmd.add_argument("--replace", action="store_true", help="Replace all existing outline items")
     update_cmd.add_argument("--expected-head", help="Expected HEAD SHA (overrides payload head)")
 
@@ -2042,8 +2188,9 @@ def main():
             return state
     if args.command == "update":
         payload = _read_json_arg(args.file)
+        images = read_scene_images(args.image)
         with review.state(write=True) as state:
-            return update(state, payload, replace=args.replace, expected_head=args.expected_head)
+            return update(state, payload, replace=args.replace, expected_head=args.expected_head, images=images)
     if args.command == "comments":
         with review.state(local=True) as state:
             return [

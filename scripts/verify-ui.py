@@ -2435,6 +2435,83 @@ def exercise_qa20_regressions(browser):
                 server.wait(timeout=10)
 
 
+def exercise_scene(browser, folder):
+    with TemporaryDirectory() as tmp, fixture(Path(tmp)) as (url, cli, last, git, root):
+        page = browser.new_page(viewport={"width": 1366, "height": 844})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.set_default_timeout(5000)
+        image = root / "path.png"
+        page.set_content('<div style="width:600px;height:240px;background:#edf2fe">输入 → 处理 → 输出</div>')
+        page.locator("div").screenshot(path=image)
+        pins = [
+            {
+                "id": "input",
+                "label": "输入",
+                "x": 20,
+                "y": 45,
+                "text": "先读文档。",
+                "commits": [last],
+                "files": ["example.txt"],
+            },
+            {
+                "id": "output",
+                "label": "输出",
+                "x": 80,
+                "y": 45,
+                "text": "核对结果。",
+                "commits": [last],
+                "files": ["example.txt"],
+            },
+        ]
+        scene = {
+            "id": "check",
+            "title": "如何核对示例？",
+            "context": "给定输入 <script>。",
+            "visual": {"image": image.name, "alt": "从输入到输出"},
+            "annotations": pins,
+            "outcome": "结果应与示例一致。",
+        }
+        payload = root / "scene.json"
+        write(payload, {"head": last, "scenes": [scene]})
+        cli("update", payload, "--replace", "--image", image)
+        page.goto(url)
+        expect(page.locator(".scene-context")).to_contain_text("<script>")
+        expect(page.locator(".scene-outcome")).to_contain_text(scene["outcome"])
+        expect(page.locator(".topic-items")).to_have_count(0)
+        picture = page.get_by_alt_text("从输入到输出")
+        expect(picture).to_have_js_property("naturalWidth", 600)
+        source = picture.evaluate("img => img.src")
+        assert page.request.get(source).body() == image.read_bytes()
+        for width in (1366, 360):
+            page.set_viewport_size({"width": width, "height": 844})
+            page.get_by_role("button", name="输入", exact=True).click()
+            expect(page.locator(".scene-focus:visible")).to_contain_text("先读文档。")
+            pin = page.get_by_role("button", name="输出", exact=True)
+            pin.click()
+            expect(page.locator(".scene-focus:visible")).to_contain_text("核对结果。")
+            bounds, target = picture.bounding_box(), pin.bounding_box()
+            assert abs(target["x"] + target["width"] / 2 - bounds["x"] - bounds["width"] * 0.8) < 2
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.screenshot(path=folder / f"scene-{width}.png")
+        page.locator('[data-comment-item="output"]').click()
+        page.locator(".composer textarea").fill("预期是什么？")
+        page.locator('.composer [type="submit"]').click()
+        expect(page.locator(".scene-focus:visible .inline-thread")).to_contain_text("预期是什么？")
+        assert cli()[0]["item"] == "output"
+        page.locator(".scene-focus:visible .file-chip").click()
+        expect(card_loc(page, "example.txt")).to_be_visible()
+        pins[1]["x"] = 65
+        write(payload, {"head": last, "scenes": [scene]})
+        cli("update", payload, "--replace", "--image", image)
+        assert cli()[0]["outdated_reason"] == "item_changed"
+        git("commit", "--allow-empty", "-qm", "new version")
+        page.goto(url)
+        expect(page.locator(".scene-context")).to_contain_text("Outdated scene")
+        assert not errors, errors
+        page.close()
+
+
 def _run_viewport_suite(browser, out, width, height, *, doctor=False):
     folder = out / str(width)
     folder.mkdir()
@@ -2464,6 +2541,7 @@ def _run_viewport_suite(browser, out, width, height, *, doctor=False):
             exercise_hub_single_shell(browser, url, folder)
             exercise_linear_w9c_features(browser, folder)
             exercise_qa20_regressions(browser)
+            exercise_scene(browser, folder)
         assert not errors, errors
     print(width, "OK")
     return False

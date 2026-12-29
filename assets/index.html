@@ -696,6 +696,42 @@
       .ov-warn-pill.draft { background: var(--subtle); color: var(--sub); border: 1px solid var(--border); }
       .ov-warn-pill.conflict { background: var(--del-bg); color: var(--del); border: 1px solid #fecaca; }
 
+      .scene-context { margin: 0 0 12px; font-size: 14px; line-height: 1.65; color: var(--sub); overflow-wrap: anywhere; }
+      .scene-map { position: relative; container-type: inline-size; border: 1px solid var(--border); border-radius: 10px; background: var(--shell-bg); }
+      .scene-map img { display: block; width: 100%; border-radius: 9px; cursor: zoom-in; }
+      .scene-pin {
+        position: absolute;
+        transform: translate(-50%, -50%);
+        left: clamp(60px, var(--x), 100% - 60px);
+        top: clamp(16px, var(--y), 100% - 16px);
+        max-width: 118px;
+        height: 30px;
+        padding: 0 10px;
+        border: 1px solid #b9c1ef;
+        border-radius: 16px;
+        background: white;
+        color: var(--accent-hover);
+        box-shadow: 0 1px 4px #17255b1a;
+        font-size: 12px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      .scene-pin span { display: block; overflow: hidden; text-overflow: ellipsis; }
+      .scene-pin:hover, .scene-pin[aria-pressed=true] { color: white; background: var(--accent); border-color: var(--accent); z-index: 1; }
+      .scene-pin:focus-visible { z-index: 2; }
+      .scene-pin.has-notes::after { content: ''; position: absolute; top: -2px; right: 1px; border: 2px solid white; background: var(--agent-hot); width: 7px; height: 7px; border-radius: 50%; }
+      @container (max-width: 500px) {
+        .scene-pin { max-width: 84px; height: 27px; padding: 0 6px; font-size: 11px; left: clamp(43px, var(--x), 100% - 43px); }
+      }
+      .scene-outcome { margin: 12px 0; padding-left: 10px; border-left: 3px solid var(--open); font-size: 14px; overflow-wrap: anywhere; }
+      .scene-focus { border-radius: 8px; background: #f6f7ff; padding: 10px 14px 12px; }
+      .scene-focus .item-row::before { content: none; }
+      .scene-focus .item-row:hover { background: var(--accent-soft); }
+      .scene-focus .item-text { overflow-wrap: anywhere; font-size: 13px; }
+      .scene-focus strong { color: var(--accent-hover); margin-right: 8px; }
+      .scene-focus .topic-files { margin-top: 4px; }
+      .scene-focus .item-row svg { flex: none; width: 15px; height: 15px; margin-top: 4px; color: var(--accent); }
+
       /* Frameless Linear Topic Summaries */
       .topic-card { padding: 18px 0; border-top: 1px solid var(--hairline); transition: opacity 0.12s; }
       .topic-card:first-of-type { border-top: none; padding-top: 4px; }
@@ -3037,6 +3073,7 @@
         closedFolders.clear()
         fileFilterQuery = ''
         prDescExpanded = false
+        sceneFocus.clear()
         outlineScrollY = 0
         pendingState = null
         pendingRender = false
@@ -5065,6 +5102,35 @@
         </section>`
       }
 
+      const sceneFocus = new Map()
+
+      function sceneHtml(scene, rows, chips, threads) {
+        const selected = rows.find((i) => i.id === sceneFocus.get(i.scene)) || rows[0]
+        const url = esc(apiUrl('scene-images/' + scene.visual.image))
+        const pins = rows.map((item) => {
+          const pending = data.comments.some((c) => c.item === item.id && !c.resolved)
+          return `<button type="button" class="scene-pin${pending ? ' has-notes' : ''}" style="--x:${item.x}%;--y:${item.y}%"
+            data-scene-pin="${esc(item.id)}" aria-pressed="${item === selected}" title="${esc(item.label)}">
+            <span>${esc(item.label)}</span></button>`
+        }).join('')
+        const details = rows.map((item) => `
+          <div class="scene-focus topic-item" data-item-id="${esc(item.id)}" ${item === selected ? '' : 'hidden'}>
+            <div class="item-row" role="button" tabindex="0" data-comment-item="${esc(item.id)}" title="Click to add a comment">
+              <div class="item-text"><strong>${esc(item.label)}</strong>${prose(item.text)}</div>${SVG.comment}
+            </div>
+            ${chips(item.files)}
+            ${threads(item)}
+          </div>`).join('')
+        const stale = scene.head !== data.head ? '<span class="stale-pill">Outdated scene</span> ' : ''
+        return `<p class="scene-context">${stale}${prose(scene.context)}</p>
+          <div class="scene-map">
+            <a href="${url}" target="_blank" rel="noopener" title="Open full-size image"><img src="${url}" alt="${esc(scene.visual.alt)}"></a>
+            ${pins}
+          </div>
+          <p class="scene-outcome">${prose(scene.outcome)}</p>
+          ${details}`
+      }
+
       function renderOutline() {
         teardownFileObservers()
         hideCommitHoverCard()
@@ -5101,19 +5167,8 @@
               !selectedCommit && markable.length > 0
                 ? `<button type="button" class="topic-read-btn" data-topic-read="${gIdx}" aria-pressed="${allRead}" title="${esc(readBtnTitle)}">${allRead ? '✓ Reviewed' : 'Mark all reviewed'}</button>`
                 : ''
-            const listHtml = rows
-              .map((item) => {
-                const notes = data.comments.filter((c) => (!c.resolved || c.id === jumpedOutlineCid) && c.item === item.id && !c.file)
-                return `<li class="topic-item" data-item-id="${esc(item.id)}">
-                  <div class="item-row" role="button" tabindex="0" data-comment-item="${esc(item.id)}" aria-label="Comment on: ${esc(item.text)}" title="Click to add a comment">
-                    <div class="item-text">${prose(item.text)}</div>
-                  </div>
-                  ${notes.map((c) => renderThreadCard(c, { showOutdatedTag: true })).join('')}
-                </li>`
-              })
-              .join('')
-            const chips = files.length
-              ? `<div class="topic-files">${files
+            const chips = (paths) => paths.some((f) => activeSet.has(f))
+              ? `<div class="topic-files">${paths.filter((f) => activeSet.has(f))
                   .map((f) => {
                     const read = !selectedCommit && isFileRead(f)
                     const label = labels.get(f) || f.split('/').at(-1)
@@ -5121,7 +5176,21 @@
                   })
                   .join('')}</div>`
               : ''
-            return `<section class="topic-card${allRead ? ' is-read' : ''}" data-topic-idx="${gIdx}"><div class="topic-head"><h2>${prose(g)}</h2>${readBtnHtml}</div><ul class="topic-items">${listHtml}</ul>${chips}</section>`
+            const threads = (item) => data.comments
+              .filter((c) => (!c.resolved || c.id === jumpedOutlineCid) && c.item === item.id && !c.file)
+              .map((c) => renderThreadCard(c, { showOutdatedTag: true })).join('')
+            const scene = rows[0].scene && data.scenes?.[rows[0].scene]
+            const content = scene
+              ? sceneHtml(scene, rows, chips, threads)
+              : `<ul class="topic-items">${rows.map((item) => `
+                <li class="topic-item" data-item-id="${esc(item.id)}">
+                  <div class="item-row" role="button" tabindex="0" data-comment-item="${esc(item.id)}" aria-label="Comment on: ${esc(item.text)}" title="Click to add a comment">
+                    <div class="item-text">${prose(item.text)}</div>
+                  </div>
+                  ${threads(item)}
+                </li>
+              `).join('')}</ul>${chips(files)}`
+            return `<section class="topic-card${allRead ? ' is-read' : ''}" data-topic-idx="${gIdx}"><div class="topic-head"><h2>${prose(g)}</h2>${readBtnHtml}</div>${content}</section>`
           })
           .join('')
 
@@ -6131,6 +6200,16 @@
         // File Tree, Cards, Floating Mode & File Menu
         const openFile = t.closest('[data-open-file]')
         if (openFile) { selectFile(openFile.dataset.openFile); return }
+        const pin = t.closest('[data-scene-pin]')
+        if (pin) {
+          const id = pin.dataset.scenePin
+          const card = pin.closest('.topic-card')
+          if (activeComposer && card.contains(activeComposer.el)) closeComposer({ skipFlush: true })
+          sceneFocus.set(data.items.find((i) => i.id === id).scene, id)
+          card.querySelectorAll('[data-scene-pin]').forEach((b) => b.setAttribute('aria-pressed', b === pin))
+          card.querySelectorAll('.scene-focus').forEach((el) => { el.hidden = el.dataset.itemId !== id })
+          return
+        }
         const jumpFile = t.closest('[data-jump-file]')
         if (jumpFile) {
           if (view === 'outline') outlineScrollY = window.scrollY
@@ -6473,6 +6552,7 @@
               return
             }
             if (selectedCommit && !item.commits.includes(selectedCommit)) selectedCommit = ''
+            if (item.scene) sceneFocus.set(item.scene, item.id)
             jumpedOutlineCid = c.resolved ? c.id : null
             jumpedOutlineScope = `${apiBase}:${data?.review || ''}`
             view = 'outline'
