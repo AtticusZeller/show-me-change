@@ -2500,28 +2500,47 @@ def exercise_scene(browser, folder):
             assert abs(target["x"] + target["width"] / 2 - bounds["x"] - bounds["width"] * 0.8) < 2
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.screenshot(path=folder / f"scene-{width}.png")
+        posts = []
+        page.on("request", lambda req: posts.append(req) if req.url.endswith("/api/comments") else None)
         page.locator('[data-comment-item="output"]').click()
         page.locator(".composer textarea").fill("预期是什么？")
+        updated = browser.new_page()
+        updated.set_content('<div style="width:600px;height:240px;background:#dbf4ee">输入 → 校验 → 输出</div>')
+        updated.locator("div").screenshot(path=image)
+        updated.close()
+        pins[1]["x"] = 65
+        scene["annotations"] = [pins[1]]
+        write(payload, {"head": last, "scenes": [scene]})
+        cli("update", payload, "--replace", "--image", image)
+        with page.expect_response(lambda r: r.url.endswith("/api/comments")) as response:
+            page.locator('.composer [type="submit"]').click()
+        assert response.value.status == 400
+        expect(page.locator(".composer-err")).to_contain_text("Scene updated")
+        expect(page.locator(".composer textarea")).to_have_value("预期是什么？")
+        expect(page.locator(".scene-pin")).to_have_count(1)
+        expect(picture).not_to_have_attribute("src", re.compile(".*" + tag.strip('"')))
+        assert page.request.get(picture.evaluate("img => img.src")).body() == image.read_bytes()
+        assert page.request.get(source, headers={"If-None-Match": tag}).status == 404
+        bounds, target = picture.bounding_box(), pin.bounding_box()
+        assert abs(target["x"] + target["width"] / 2 - bounds["x"] - bounds["width"] * 0.65) < 2
+        assert not cli() and len(posts) == 1
+        page.screenshot(path=folder / "scene-conflict.png")
         page.locator('.composer [type="submit"]').click()
         expect(page.locator(".scene-focus:visible .inline-thread")).to_contain_text("预期是什么？")
-        assert cli()[0]["item"] == "output"
+        assert len(posts) == 2 and not cli()[0]["outdated"]
         page.locator(".scene-focus:visible .file-chip").click()
         expect(card_loc(page, "example.txt")).to_be_visible()
-        pins[1]["x"] = 65
+        pins[1]["x"] = 75
         write(payload, {"head": last, "scenes": [scene]})
         cli("update", payload, "--replace", "--image", image)
         assert cli()[0]["outdated_reason"] == "item_changed"
-        git("commit", "--allow-empty", "-qm", "new version")
+        git("commit", "--amend", "-qm", "replace the only linked commit")
         page.goto(url)
         expect(page.locator(".scene-context")).to_contain_text("Outdated scene")
-        page.locator(".scene-map").screenshot(path=image)
-        payload_head = git("rev-parse", "HEAD")
-        write(payload, {"head": payload_head, "scenes": [scene]})
-        cli("update", payload, "--replace", "--image", image)
-        assert page.request.get(source, headers={"If-None-Match": tag}).status == 404
-        page.reload()
-        expect(picture).not_to_have_attribute("src", re.compile(".*" + tag.strip('"')))
-        assert page.request.get(picture.evaluate("img => img.src")).body() == image.read_bytes()
+        expect(picture).to_be_visible()
+        expect(page.locator(".topic-card [data-comment-item], .topic-read-btn, .topic-card .file-chip")).to_have_count(0)
+        expect(page.locator(".scene-focus .inline-thread")).to_contain_text("预期是什么？")
+        page.screenshot(path=folder / "scene-rewritten.png")
         assert not errors, errors
         page.close()
 

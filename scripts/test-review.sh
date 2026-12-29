@@ -6,6 +6,8 @@ import os
 import select
 import shutil
 import sqlite3
+import struct
+import zlib
 import subprocess as sp
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -815,6 +817,22 @@ print(result)
     damaged = root / scene_image.name
     damaged.write_bytes(scene_image.read_bytes()[:-14])
     publish_scene(scene, '--image', damaged)
+    def chunk(kind, payload):
+        return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
+
+    for pixels in (b'not zlib', zlib.compress(b'too short')):
+        damaged.write_bytes(scene_image.read_bytes()[:33] + chunk(b'IDAT', pixels) + chunk(b'IEND', b''))
+        assert '像素' in publish_scene(scene, '--image', damaged)
+    with sp.Popen([*v3_cli, 'serve', '--port', '0'], cwd=repo, stdout=sp.PIPE, stderr=sp.DEVNULL, text=True) as process:
+        try:
+            server = urlsplit(process.stdout.readline().strip())
+            digest = stored_scene['scenes']['checkout']['visual']['image']
+            conn = HTTPConnection(server.hostname, server.port, timeout=10)
+            conn.request('GET', '/api/scene-images/' + digest)
+            assert conn.getresponse().read() == scene_image.read_bytes()
+            conn.close()
+        finally:
+            process.terminate()
     publish_scene(scene, *image_args, head='old')
     publish_scene(dict(scene, visual={'image': '/etc/passwd', 'alt': 'invalid'}), *image_args)
     publish_scene(dict(scene, visual={'image': script.name, 'alt': 'invalid'}), '--image', script)

@@ -9,6 +9,7 @@ import ssl
 import struct
 import subprocess
 import sys
+import zlib
 from collections import OrderedDict
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
@@ -346,24 +347,63 @@ def text(value):
 def validate_scene_png(raw):
     if not raw.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR") or len(raw) < 33:
         raise ValueError("场景图片需要 PNG 格式")
-    width, height = struct.unpack_from(">II", raw, 16)
+    if binascii.crc32(raw[12:29]) != struct.unpack_from(">I", raw, 29)[0]:
+        raise ValueError("PNG 头校验失败")
+    width, height, depth, color, compression, filtering, interlace = struct.unpack_from(">IIBBBBB", raw, 16)
     if not 0 < width * height <= 16000000:
         raise ValueError("场景图像素数必须在 1 到 1600 万之间")
-    offset = 8
-    has_data = False
+    depths = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
+    if depth not in depths.get(color, ()) or compression or filtering or interlace > 1:
+        raise ValueError("无效的 PNG 头")
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]
+    offset = 33
+    pixels = bytearray()
+    palette = False
     while offset + 12 <= len(raw):
         size, kind = struct.unpack_from(">I4s", raw, offset)
         end = offset + 8 + size
-        if end + 4 > len(raw) or binascii.crc32(raw[offset + 4:end]) != struct.unpack_from(">I", raw, end)[0]:
+        if (
+            end + 4 > len(raw)
+            or binascii.crc32(raw[offset + 4 : end]) != struct.unpack_from(">I", raw, end)[0]
+        ):
             break
         offset = end + 4
-        if kind == b"IDAT" and size:
-            has_data = True
-        if kind == b"IEND":
-            if has_data and not size and offset == len(raw):
-                return
+        if kind == b"PLTE":
+            palette = 0 < size <= 768 and size % 3 == 0
+        elif kind == b"IDAT":
+            pixels.extend(raw[end - size : end])
+        elif kind == b"IEND":
+            if size or offset != len(raw) or (color == 3 and not palette):
+                break
+            validate_scanlines(pixels, width, height, channels * depth, interlace)
+            return
+        elif kind[0] & 32 == 0:
             break
     raise ValueError("PNG 数据损坏或不完整")
+
+
+def validate_scanlines(pixels, width, height, bits, interlace):
+    adam7 = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
+    decoder = zlib.decompressobj()
+    try:
+        for x, y, dx, dy in adam7 if interlace else ((0, 0, 1, 1),):
+            columns, rows = len(range(x, width, dx)), len(range(y, height, dy))
+            if not columns or not rows:
+                continue
+            stride = 1 + (columns * bits + 7) // 8
+            remaining = rows * stride
+            next_filter = 0
+            while remaining:
+                block = decoder.decompress(pixels, min(remaining, 1024 * 1024))
+                if not block or any(value > 4 for value in block[next_filter::stride]):
+                    raise ValueError("无效的 PNG 像素行")
+                remaining -= len(block)
+                next_filter = (next_filter - len(block)) % stride
+                pixels = decoder.unconsumed_tail
+        if decoder.decompress(pixels, 1) or not decoder.eof or decoder.unused_data:
+            raise ValueError("PNG 像素数据长度错误")
+    except zlib.error as exc:
+        raise ValueError("PNG 像素数据无法解压") from exc
 
 
 def read_scene_images(paths):
@@ -1327,6 +1367,8 @@ def add_comment(repo, state, data, *, review=None):
         linked = next((i for i in state["items"] if i["id"] == key), None)
         if not linked or sha not in linked["commits"]:
             raise ValueError("条目未关联此提交")
+        if linked.get("scene") and state["scenes"][linked["scene"]]["head"] != state["head"]:
+            raise ValueError("场景已过期，请先更新场景")
         if "file" in data and data["file"] not in linked["files"]:
             raise ValueError("条目未关联此文件")
         note.update(item_text=linked["text"], item_version=state["versions"]["items"][key])

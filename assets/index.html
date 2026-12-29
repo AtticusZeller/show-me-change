@@ -2346,8 +2346,11 @@
       }
       window.addEventListener('pagehide', flushDrafts)
 
+      function visibleInOverview(item) {
+        return Boolean(item.scene) || item.commits.some((s) => bySha.has(s))
+      }
       function hasTopics() {
-        return Boolean(data?.items?.some((i) => i.commits.some((s) => bySha.has(s))))
+        return Boolean(data?.items?.some(visibleInOverview))
       }
       function hasPrBody() {
         return typeof data?.pr_body === 'string' && data.pr_body.trim().length > 0
@@ -3805,6 +3808,10 @@
                 if (context.item && !context.file) {
                   const latestVer = data.versions.items[context.item]
                   const latestItem = data.items.find((i) => i.id === context.item)
+                  if (el.closest('.scene-focus') || latestItem?.scene) {
+                    await restoreSceneDraft(el, context.item, latestItem)
+                    return
+                  }
                   if (!latestItem) {
                     conflictMsg = 'This overview item was removed and cannot be commented on.'
                   } else {
@@ -5113,16 +5120,17 @@
             data-scene-pin="${esc(item.id)}" aria-pressed="${item === selected}" title="${esc(item.label)}">
             <span>${esc(item.label)}</span></button>`
         }).join('')
+        const stale = scene.head !== data.head
         const details = rows.map((item) => `
           <div class="scene-focus topic-item" data-item-id="${esc(item.id)}" ${item === selected ? '' : 'hidden'}>
-            <div class="item-row" role="button" tabindex="0" data-comment-item="${esc(item.id)}" title="Click to add a comment">
-              <div class="item-text"><strong>${esc(item.label)}</strong>${prose(item.text)}</div>${SVG.comment}
+            <div ${stale ? '' : `class="item-row" role="button" tabindex="0" data-comment-item="${esc(item.id)}" title="Click to add a comment"`}>
+              <div class="item-text"><strong>${esc(item.label)}</strong>${prose(item.text)}</div>${stale ? '' : SVG.comment}
             </div>
-            ${chips(item.files)}
+            ${stale ? '' : chips(item.files)}
             ${threads(item)}
           </div>`).join('')
-        const stale = scene.head !== data.head ? '<span class="stale-pill">Outdated scene</span> ' : ''
-        return `<p class="scene-context">${stale}${prose(scene.context)}</p>
+        const warning = stale ? '<span class="stale-pill">Outdated scene</span> ' : ''
+        return `<p class="scene-context">${warning}${prose(scene.context)}</p>
           <div class="scene-map">
             <a href="${url}" target="_blank" rel="noopener" title="Open full-size image"><img src="${url}" alt="${esc(scene.visual.alt)}"></a>
             ${pins}
@@ -5148,19 +5156,20 @@
         const activeSet = new Set(active)
         const labels = disambiguateLabels(active)
         const items = data.items.filter((i) =>
-          selectedCommit ? i.commits.includes(selectedCommit) : i.commits.some((s) => bySha.has(s)),
+          selectedCommit ? i.commits.includes(selectedCommit) : visibleInOverview(i),
         )
         const st = prStateInfo(activePrMeta())
         const groups = [...new Set(items.map((i) => i.group))]
         const topicMeta = groups.map((g) => {
           const rows = items.filter((i) => i.group === g)
           const files = [...new Set(rows.flatMap((i) => i.files))].filter((f) => activeSet.has(f))
-          const markable = files.filter((f) => data.versions.files[f])
-          return { g, rows, files, markable }
+          const scene = rows[0].scene && data.scenes?.[rows[0].scene]
+          const markable = scene && scene.head !== data.head ? [] : files.filter((f) => data.versions.files[f])
+          return { g, rows, files, markable, scene }
         })
         topicGroups = topicMeta.map((m) => m.markable)
         const topicsHtml = topicMeta
-          .map(({ g, rows, files, markable }, gIdx) => {
+          .map(({ g, rows, files, markable, scene }, gIdx) => {
             const allRead = !selectedCommit && markable.length > 0 && markable.every(isFileRead)
             const readBtnTitle = topicReadButtonTitle(gIdx, allRead)
             const readBtnHtml =
@@ -5179,7 +5188,6 @@
             const threads = (item) => data.comments
               .filter((c) => (!c.resolved || c.id === jumpedOutlineCid) && c.item === item.id && !c.file)
               .map((c) => renderThreadCard(c, { showOutdatedTag: true })).join('')
-            const scene = rows[0].scene && data.scenes?.[rows[0].scene]
             const content = scene
               ? sceneHtml(scene, rows, chips, threads)
               : `<ul class="topic-items">${rows.map((item) => `
@@ -5732,7 +5740,9 @@
               pendingState = { json, etag }
               return true
             }
-            if (headChanged) {
+            const sceneChanged = view === 'outline' && (data.items.some((i) => i.scene) || json.items.some((i) => i.scene))
+              && JSON.stringify(data.versions.items) !== JSON.stringify(json.versions.items)
+            if (headChanged || sceneChanged) {
               pendingState = { json, etag }
               $('#syncBanner').hidden = false
               if (manual) toast('New updates available (draft preserved)')
@@ -5761,6 +5771,27 @@
           if (stateInFlightSeq === seq) stateInFlightSeq = -1
           if (manual && rbtn) rbtn.classList.remove('is-spinning')
         }
+      }
+
+      async function restoreSceneDraft(composer, id, latestItem) {
+        if (activeComposer?.el !== composer) return
+        if (latestItem?.scene) sceneFocus.set(latestItem.scene, id)
+        closeComposer()
+        const row = $(`[data-comment-item="${CSS.escape(id)}"]`)
+        if (!row) {
+          toast('This annotation is no longer current. Draft preserved.')
+          return
+        }
+        const image = $('.scene-map img', row.closest('.topic-card'))
+        if (image) {
+          try { await image.decode() } catch {
+            if (row.isConnected) toast('Could not load the new diagram. Draft preserved.')
+            return
+          }
+        }
+        if (activeComposer || !row.isConnected || row.closest('[hidden]')) return
+        openOutlineItemComposer(row)
+        $('.composer-err', activeComposer.el).textContent = 'Scene updated. Review the changes before resubmitting.'
       }
 
       function openOutlineItemComposer(itemEl) {
@@ -6204,7 +6235,8 @@
         if (pin) {
           const id = pin.dataset.scenePin
           const card = pin.closest('.topic-card')
-          if (activeComposer && card.contains(activeComposer.el)) closeComposer({ skipFlush: true })
+          if (activeComposer && card.contains(activeComposer.el)) closeComposer()
+          if (!pin.isConnected) return
           sceneFocus.set(data.items.find((i) => i.id === id).scene, id)
           card.querySelectorAll('[data-scene-pin]').forEach((b) => b.setAttribute('aria-pressed', b === pin))
           card.querySelectorAll('.scene-focus').forEach((el) => { el.hidden = el.dataset.itemId !== id })
@@ -6547,7 +6579,7 @@
             renderView({ push: true })
           } else if (c.item) {
             const item = data.items.find((i) => i.id === c.item)
-            if (!item || !item.commits.some((s) => bySha.has(s))) {
+            if (!item || !visibleInOverview(item)) {
               toast('This overview item is no longer available.')
               return
             }
