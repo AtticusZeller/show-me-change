@@ -2479,7 +2479,8 @@ def exercise_scene(browser, folder):
         expect(page.locator(".scene-context")).to_contain_text("<script>")
         expect(page.locator(".scene-outcome")).to_contain_text(scene["outcome"])
         expect(page.locator(".topic-items")).to_have_count(0)
-        picture = page.get_by_alt_text("从输入到输出")
+        picture = page.locator(".scene-map").get_by_alt_text("从输入到输出")
+        viewer = page.get_by_role("dialog", name="Scene preview")
         expect(picture).to_have_js_property("naturalWidth", 600)
         source = picture.evaluate("img => img.src")
         response = page.request.get(source, headers={"Accept-Encoding": "gzip"})
@@ -2500,10 +2501,33 @@ def exercise_scene(browser, folder):
             assert abs(target["x"] + target["width"] / 2 - bounds["x"] - bounds["width"] * 0.8) < 2
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.screenshot(path=folder / f"scene-{width}.png")
+            scroll, before = page.evaluate("scrollY"), page.url
+            picture.click()
+            expect(viewer).to_be_visible()
+            assert len(page.context.pages) == 1 and page.url == before
+            expect(viewer.get_by_alt_text("从输入到输出")).to_have_js_property("naturalWidth", 600)
+            assert width - 30 <= viewer.locator("img").bounding_box()["width"] <= width
+            viewer.get_by_role("button", name="Actual size").click()
+            assert viewer.locator("img").bounding_box()["width"] == 600
+            viewer.get_by_role("button", name="Fit to screen").click()
+            page.screenshot(path=folder / f"scene-preview-{width}.png")
+            viewer.click(position={"x": 5, "y": 90})
+            expect(viewer).to_be_hidden()
+            expect(pin).to_have_attribute("aria-pressed", "true")
+            assert page.evaluate("scrollY") == scroll
         posts = []
         page.on("request", lambda req: posts.append(req) if req.url.endswith("/api/comments") else None)
         page.locator('[data-comment-item="output"]').click()
         page.locator(".composer textarea").fill("预期是什么？")
+        picture.click()
+        expect(viewer).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(viewer).to_be_hidden()
+        expect(page.locator(".composer textarea")).to_have_value("预期是什么？")
+        page.locator(".scene-open").press("Enter")
+        viewer.get_by_role("button", name="Close preview").click()
+        expect(viewer).to_be_hidden()
+        expect(page.locator(".scene-open")).to_be_focused()
         updated = browser.new_page()
         updated.set_content('<div style="width:600px;height:240px;background:#dbf4ee">输入 → 校验 → 输出</div>')
         updated.locator("div").screenshot(path=image)
