@@ -381,6 +381,21 @@ def read_scene_images(paths):
     return images
 
 
+def read_scene_image(path, digest):
+    if not path.is_file():
+        return None
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='scene_images'").fetchone():
+            return None
+        row = db.execute("SELECT png FROM scene_images WHERE digest=?", (digest,)).fetchone()
+        return row[0] if row else None
+
+
+@lru_cache(maxsize=4)
+def cached_scene_image(path, digest, stamp):
+    return read_scene_image(path, digest)
+
+
 def scene_outline(scenes, images, head):
     if not isinstance(scenes, list) or not scenes:
         raise ValueError("scenes 需要非空数组")
@@ -661,13 +676,10 @@ class Review:
         return parsed
 
     def scene_image(self, digest):
-        if not self.path.is_file():
-            return None
-        with closing(sqlite3.connect(self.path)) as db:
-            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='scene_images'").fetchone():
-                return None
-            row = db.execute("SELECT png FROM scene_images WHERE digest=?", (digest,)).fetchone()
-            return row[0] if row else None
+        stamp = db_stamp(self.path)
+        if stamp is None:
+            return read_scene_image(self.path, digest)
+        return cached_scene_image(self.path, digest, stamp)
 
     def _pr_fresh(self, source, last_pr, pr_meta, refresh):
         if refresh or not source or not source.get("pr") or not last_pr:
@@ -1665,7 +1677,8 @@ class Handler(BaseHTTPRequestHandler):
         raw = data if isinstance(data, bytes) else json.dumps(data).encode()
         tag = None
         if etag and code == 200:
-            tag = '"' + sha256(raw).hexdigest() + '"'
+            digest = sha256(raw).hexdigest() if etag is True else etag
+            tag = f'"{digest}"'
             if self.headers.get("If-None-Match") == tag:
                 self.send_response(304)
                 self.send_header("ETag", tag)
@@ -1676,7 +1689,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
                 self.end_headers()
                 return
-        use_gzip = len(raw) >= 1024 and self.accepts_gzip()
+        use_gzip = content_type != "image/png" and len(raw) >= 1024 and self.accepts_gzip()
         body = gzip.compress(raw, compresslevel=1) if use_gzip else raw
         self.send_body(body, code, content_type, use_gzip, tag, immutable=immutable)
 
@@ -1758,7 +1771,7 @@ class Handler(BaseHTTPRequestHandler):
             png = review.scene_image(match[1])
             if png is None:
                 return self.send_error(404, "Scene image not found")
-            return self.respond(png, content_type="image/png", etag=True, immutable=True)
+            return self.respond(png, content_type="image/png", etag=match[1], immutable=True)
         if path == "/api/diffs":
             return self.respond(diffs_api(review, query), etag=True, immutable=True)
         if path == "/api/diff":

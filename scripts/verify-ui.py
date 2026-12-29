@@ -2482,7 +2482,13 @@ def exercise_scene(browser, folder):
         picture = page.get_by_alt_text("从输入到输出")
         expect(picture).to_have_js_property("naturalWidth", 600)
         source = picture.evaluate("img => img.src")
-        assert page.request.get(source).body() == image.read_bytes()
+        response = page.request.get(source, headers={"Accept-Encoding": "gzip"})
+        assert response.body() == image.read_bytes()
+        assert "content-encoding" not in response.headers
+        assert "immutable" in response.headers["cache-control"]
+        tag = response.headers["etag"]
+        assert tag == f'"{source.rsplit("/", 1)[1]}"'
+        assert page.request.get(source, headers={"If-None-Match": tag}).status == 304
         for width in (1366, 360):
             page.set_viewport_size({"width": width, "height": 844})
             page.get_by_role("button", name="输入", exact=True).click()
@@ -2508,6 +2514,14 @@ def exercise_scene(browser, folder):
         git("commit", "--allow-empty", "-qm", "new version")
         page.goto(url)
         expect(page.locator(".scene-context")).to_contain_text("Outdated scene")
+        page.locator(".scene-map").screenshot(path=image)
+        payload_head = git("rev-parse", "HEAD")
+        write(payload, {"head": payload_head, "scenes": [scene]})
+        cli("update", payload, "--replace", "--image", image)
+        assert page.request.get(source, headers={"If-None-Match": tag}).status == 404
+        page.reload()
+        expect(picture).not_to_have_attribute("src", re.compile(".*" + tag.strip('"')))
+        assert page.request.get(picture.evaluate("img => img.src")).body() == image.read_bytes()
         assert not errors, errors
         page.close()
 
