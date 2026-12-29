@@ -458,7 +458,7 @@ def verify_sla_5_playwright_first_paint(base_url: str) -> dict:
             expect(mod30.locator(".diff-body .dline").first).to_be_visible()
             mod30.hover()
             expect(mod30.locator(".float-mode-pill")).to_have_count(0)
-            expect(mod30.locator(".float-comment-btn")).to_be_visible()
+            expect(mod30.locator(".card-float-tools button:visible")).to_have_count(0)
 
             # Verify sidebar collapse does not squish 30-file workspace
             page.locator("#focusToggleBtn").click()
