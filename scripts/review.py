@@ -1580,6 +1580,8 @@ def file_content(review, query):
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 TAILNET = IPv4Network("100.64.0.0/10")
+TS_NET_RE = re.compile(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net")
+PORT_RE = re.compile(r"[1-9][0-9]{0,4}")
 
 
 PUBLIC_ASSETS = {
@@ -1714,12 +1716,34 @@ class Handler(BaseHTTPRequestHandler):
             return address == local or is_localhost
         if not (peer.is_loopback or peer in TAILNET or str(peer) == local):
             return False
-        if address == local or is_localhost or re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net", address):
+        if address == local or is_localhost or TS_NET_RE.fullmatch(address):
             return True
         try:
             return IPv4Address(address) in TAILNET
         except ValueError:
             return False
+
+    def forwarded_ts_origin(self):
+        if isinstance(self.connection, ssl.SSLSocket):
+            return None
+        if not IPv4Address(self.client_address[0]).is_loopback:
+            return None
+        protos = self.headers.get_all("X-Forwarded-Proto") or []
+        if len(protos) != 1 or protos[0].strip().lower() != "https":
+            return None
+        hosts = self.headers.get_all("X-Forwarded-Host") or []
+        if len(hosts) != 1:
+            return None
+        fhost = hosts[0].strip().lower()
+        name, sep, fport = fhost.partition(":")
+        if not TS_NET_RE.fullmatch(name):
+            return None
+        if sep:
+            if not PORT_RE.fullmatch(fport) or int(fport) > 65535:
+                return None
+            if fport == "443":
+                fhost = name
+        return f"https://{fhost}"
 
     def accepts_gzip(self):
         headers = getattr(self, "headers", None)
@@ -1799,11 +1823,17 @@ class Handler(BaseHTTPRequestHandler):
         self._body_read = False
         host = self.headers.get("Host", "")
         scheme = "https" if isinstance(self.connection, ssl.SSLSocket) else "http"
-        origin = f"{scheme}://{host}"
+        forwarded_origin = self.forwarded_ts_origin()
+        expected_origin = forwarded_origin or f"{scheme}://{host}"
+        forwarded_host = forwarded_origin.removeprefix("https://") if forwarded_origin else ""
+        host_ok = self.allowed_host(host) or (
+            forwarded_origin is not None
+            and (host == forwarded_host or (":" not in forwarded_host and host == f"{forwarded_host}:443"))
+        )
         if (
             self.headers.get_all("Host") != [host]
-            or not self.allowed_host(host)
-            or self.headers.get_all("Origin", [origin]) != [origin]
+            or not host_ok
+            or self.headers.get_all("Origin", [expected_origin]) != [expected_origin]
         ):
             return self.send_error(403, "来源不匹配")
         path, _, query = self.path.partition("?")
