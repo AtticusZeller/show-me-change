@@ -26,15 +26,15 @@ python3 scripts/hub.py --root ~/dev --port 42739
 
 ### 审阅工作区
 
-- **顶栏 PR 胶囊与操作**：点击 `[repo#N]` 打开快捷下拉菜单（GitHub 原页、复制 GitHub URL / 分支名 / checkout 命令 / PR 编号等）；支持 `Squash & Merge` / `Merge commit` / `Rebase & Merge`（二次确认）、`Close PR`（二次确认）与 `Reopen PR`。归档仓库进入 `Archived` 只读态，只读权限仓库显示 `Read-only`。
-- **`Overview`（双栏概览）**：左侧展示标题、作者/分支、无边框中文主题摘要（支持 `Mark all reviewed` / `✓ Reviewed` 联级提示与 `Undo` 撤销、点击条目展开内联批注）、可折叠 `PR Description`（自动渲染 PR 内链胶囊，支持悬停预览卡与零刷新跳转）、`Activity` 时间线及底部 `Leave a comment...` 通用批注框；右侧吸顶元信息栏展示 `Status`、`Reviewed X / Y files` 进度条与按主题去重或语义分组的 `Files changed` 缩进树。
-- **`Diff`（多文件代码流）**：子工具栏提供 `Files N` 文件树折叠与双行 `Commits N` 提交筛选弹层（含悬停详情卡），侧栏支持 `Filter files...` 过滤与 `j` / `k` / `r` 快捷键；多块差异提供 `↕ N unchanged lines` 上下文展开。文件阅读支持 `diff` / `preview` / `full` 三态：仅 Markdown 卡片在悬停或键盘聚焦时于右上展示纯图标 `[</>|doc]` 切换（`preview` 支持可视化增删改高亮、未改块与表格行折叠、修改表格琥珀色左边框、目录锚点、宽表格横滚与折叠 YAML frontmatter）；非 Markdown 源码卡片无模式切换胶囊，源码与完整全文统一经卡片 `⋯` 菜单 `View full file` 进入 `full` 模式（悬停提供 `Back to diff` 返回）。左槽悬浮 `💬` 气泡打开 Draft 批注卡，代码正文可自由拖选复制。勾选 `☐ Reviewed` 自动折叠卡片；若后续提交修改已阅文件，自动解除已阅展开并展示橙色 `Modified after review` 胶囊（重勾后消退并折叠），过期批注收敛在卡片内 `Outdated comments (N)` 横幅。
-- **`Comments`（批注收件箱与线程卡片）**：集中查看 `Unresolved` / `Resolved` 线程并置顶 `Agent replied`；线程卡片底部常驻 `Leave a reply...` 回复框，悬停展示 `Resolve` 与 `⋯` 菜单（支持 `Edit...`、`Resolve` / `Reopen`、复制以及在 Web 端直接 `Delete` 任意批注），点 `↗` 精准跳回对应文件行或概览条目（含已解决条目线程）。
+- **顶栏 PR 胶囊与操作**：点击 `[repo#N]` 打开快捷下拉菜单（GitHub 原页、复制 GitHub URL / 分支名 / checkout 命令 / PR 编号等）；支持 `Squash & Merge` / `Merge commit` / `Rebase & Merge`（二次确认）、`Close PR`（二次确认）与 `Reopen PR`。归档仓库标示 `Archived` 并禁用顶栏 GitHub PR 写操作及 PR 描述段落批注（本地通用批注与已阅进度仍可记录），只读权限仓库显示 `Read-only`。
+- **`Overview`（双栏概览）**：左侧展示标题、作者/分支、场景图审阅（见[场景审阅设计指南](references/scene-review-spec.md)：点图上标注切换说明、跳转代码/测试或新建批注，点图预览原图并切换 `Actual size` / `Fit to screen`；PR `HEAD` 变更且未更新场景时显示 `Outdated scene`，保留旧图并禁用新建场景批注、文件跳转与整组标已阅，原有线程仍可回复与编辑）或无边框中文主题摘要（支持 `Mark all reviewed` / `✓ Reviewed` 联级提示与 `Undo` 撤销、点击条目展开内联批注）、可折叠 `PR Description`（支持原生折叠区、离线 Mermaid 图表按需渲染与点击放大、PR 内链胶囊悬停预览/零刷新跳转，以及桌面/手机端直接点按标题、段落或列表项在段下添加本地批注；段落不再完整匹配时未解决线程保留在描述底部，已解决线程默认隐藏并在回跳时显示）、`Activity` 时间线及底部 `Leave a comment...` 通用批注框；右侧吸顶元信息栏展示 `Status`、`Reviewed X / Y files` 进度条与按主题去重或语义分组的 `Files changed` 缩进树。
+- **`Diff`（多文件代码流）**：子工具栏提供 `Files N` 文件树折叠、双行 `Commits N` 提交筛选弹层（含悬停详情卡）与 `Wrap` 自动换行开关（默认在卡片内折行，桌面与手机端均可切回单行横滚并保留草稿，行号与批注入口对齐首行），侧栏支持 `Filter files...` 过滤与 `j` / `k` / `r` 快捷键；多块差异提供 `↕ N unchanged lines` 上下文展开。文件阅读支持 `diff` / `preview` / `full` 三态：非紧凑布局下仅 Markdown 卡片在文件标题栏展示 `[</>|doc]` 切换（支持悬停的设备悬停或聚焦显现，无悬停宽屏触控常显），不遮挡代码正文（`preview` 支持增删改高亮、未改块与表格行折叠、修改表格琥珀色左边框、目录锚点、宽表格横滚、折叠 YAML frontmatter 及离线 Mermaid 图表渲染）；非 Markdown 源码卡片在 `diff` 模式下卡片标题栏无模式切换胶囊（紧凑工具栏仍提供 `Diff`/`Full`）。单击左侧行号可批注单行，在同一差异块内沿行号正反拖选（桌面与手机触控）可批注多行并隔离不同提交范围草稿（代码正文可自由拖选复制）；文件级批注经卡片 `⋯` 菜单 `Add file comment` 或点击已展开未改行的行号打开，完整全文经 `⋯` 菜单 `View full file` 进入（标题栏提供 `Back to diff`）。勾选 `☐ Reviewed` 自动折叠卡片；后续提交修改已阅文件时自动解除已阅并展示橙色 `Modified after review` 胶囊（重勾后消退并折叠），过期批注收敛在卡片内 `Outdated comments (N)` 横幅。
+- **`Comments`（批注收件箱与线程卡片）**：集中查看 `Unresolved` / `Resolved` 线程并置顶 `Agent replied`；线程卡片底部常驻 `Leave a reply...` 回复框，悬停展示 `Resolve` 与 `⋯` 菜单（支持 `Edit...`、`Resolve` / `Reopen`、复制以及在 Web 端直接 `Delete` 任意批注），点 `↗` 跳回对应位置：文件可用时，有效且未解决的行批注跳回单行或多行末行，已解决或过期的文件批注跳至卡片顶部线程；PR 描述段落与概览条目可跳回对应线程（含已解决线程）。
 
 ### 数据与存储
 
 - 打开详情时按需拉取 Git 对象，按路径计算净变化（重命名计为删旧增新）。
-- 审阅数据保存在各仓库 Git 公共目录的 `show-me-change/` 下，Hub 列表缓存在 `~/.cache/show-me-change/`。
+- 审阅数据（含本地场景图 PNG，不上传 GitHub）保存在各仓库 Git 公共目录的 `show-me-change/` SQLite 库中，Hub 列表缓存在 `~/.cache/show-me-change/`。
 
 ## 给 Agent 使用
 
@@ -49,6 +49,7 @@ show-me-change --repo ~/dev/skills --pr 144 reply 3 --body-file - --resolve
 show-me-change --repo ~/dev/skills --pr 144 resolve 1 2
 show-me-change --repo ~/dev/skills --pr 144 delete 1 2        # CLI 仅删除已解决线程
 show-me-change --repo ~/dev/skills --pr 144 batch ops.json
+show-me-change --repo ~/dev/skills --pr 144 update scene.json --replace --image flow.png
 show-me-change --repo ~/dev/skills --pr 144 update outline.json --replace --expected-head <sha>
 ```
 

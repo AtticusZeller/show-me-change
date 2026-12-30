@@ -15,26 +15,26 @@
 2. **验证与证据**：模拟单仓同步失败，验证首次点 `#hubSyncBtn` 弹浮层（0 次 `/api/sync`）→ 二次点 `#hubSyncBtn` 或聚焦按二次 `Enter` 关闭（0 次 `/api/sync`）→ 点外侧 PR 行不穿透跳转 → 点 `#hubRetrySyncBtn` 重试并清红点；截图 `390x844.png`、`390x844-drawer.png`、`evidence/live/hub-390x844.png`。
 3. **FAIL 红线**：`#hubPopBackdrop` 遮挡 `#hubRetrySyncBtn`；二次点击或键盘二次 `Enter` 误发同步；点击外侧穿透切 PR。
 
-## QA-03：桌面端 `Diff` 多文件流、`Filter files...`、三态切换与上下文展开
-1. **场景**：`Diff` 视图 `Files N`、`Filter files...`、单次批量 `/api/diffs`（`diffs=1, range=0`）、仅 `.md` 悬停 `.float-mode-pill`（非 `.md` 卡片 0 个 `.float-mode-pill`，经 `⋯ -> View full file` 进 `full` + 悬停 `.float-back-diff`）、`↕ N unchanged lines` 上下文展开、滚到底部 Scroll-Spy 锁定与折叠卡片 `⋯ -> Add file comment`。
-2. **验证与证据**：断言非 `.md` 卡片 `.float-mode-pill` 为 `0`、`.md` 默认隐藏（`opacity: 0; pointer-events: none`）；核对单次 `/api/diffs`、点击 `.hunk-expand-pill` 展开 `.dline.ctx-expanded`、滚到底部锁定末文件、折叠未加载卡片 `⋯ -> Add file comment` 异步加载后 `.composer` 仍开启；截图 `desktop-multi-file-stream.png`、`w12-code-card-hover.png`、`evidence/live/pr-*-1440x900.png`。
-3. **FAIL 红线**：退化回逐文件 `/api/range`；源码卡片出现 `.float-mode-pill`；`↕ N unchanged lines` 展开失败；滚到底部回跳倒数第二文件；异步加载冲掉 `.composer`。
+## QA-03：桌面端 `Diff` 多文件流、`Wrap` 折行、三态切换与无遮挡留白
+1. **场景**：`Diff` 视图 `Files N`、`Filter files...`、默认折行与 `Wrap` 开关、单次批量 `/api/diffs`（`diffs=1, range=0`）、仅 Markdown 在文件标题栏 `.file-head-actions` 悬停展示 `.float-mode-pill`（不覆盖代码正文）、非 Markdown 卡片在 `diff` 模式下隐藏 `.card-float-tools`、文件批注经 `⋯ -> Add file comment` 或已展开未改行行号、`full` 经 `⋯ -> View full file` + 标题栏 `Back to diff`、`.diff-body` `0px` 上下留白、`↕ N unchanged lines` 展开与底部 Scroll-Spy（具体选择器与 Markdown 后缀见 [by-theme.md](../playbooks/by-theme.md) 主题 2 与 `AGENTS.md`）。
+2. **验证与证据**：断言 `Wrap lines` 默认开启且 300 字符连续长行自动折行（切换恢复横滚再切回并保留草稿）；断言 `.diff-body` 首尾增行间距 `[0, 0]`；断言非 Markdown 卡片 `.float-mode-pill` 与悬停可见悬浮按钮均为 `0`、首行右侧可点、`#fileStream` 内无悬浮 `Add file comment` 按钮；核对单次 `/api/diffs`、上下文展开、底部锁定与折叠卡片 `⋯ -> Add file comment` 保留 `.composer`；截图 `desktop-multi-file-stream.png`、`w12-code-card-hover.png`、桌面 `1366/code-wrap.png`（1440×900）、`evidence/live/pr-*-1440x900.png`。
+3. **FAIL 红线**：退化回逐文件 `/api/range`；默认不折行或切换 `Wrap` 丢草稿；非 Markdown 卡片在 `diff` 模式出现可见悬浮控件或按钮遮挡代码；`.diff-body` 残留上下留白；`↕ N unchanged lines` 展开失败；滚到底部回跳倒数第二文件；异步加载冲掉 `.composer`。
 4. [Runtime Playbook](../playbooks/by-theme.md#runtime-playbook)：Wrap 长行、正文右侧命中、首尾 0px 间距。
 
-## QA-04：手机端代码 `Diff` 触屏阅读与 `#mDrawer` 文件抽屉
-1. **场景**：手机 `390×844` 紧凑顶栏 `.m-bar`、`#mPick` 打开 `#mDrawer`、筛选 `#mFileFilterInput`、`#mMode` 切换（Markdown 为 `Source`/`Preview`/`Full`，源码为 `Diff`/`Full`）及关闭 Wrap 后的触屏横滑。
-2. **验证与证据**：验证关抽屉或滑屏后 `.composer` 数为 `0`、`.file-head` `position === 'static'`、`#mMode` 文案与 `aria-pressed` 一致；截图 `evidence/live/pr-*-390x844.png`。
-3. **FAIL 红线**：关抽屉或滑屏误弹批注框；手机吸顶重叠；横向溢出。
+## QA-04：手机端代码 `Diff` 折行阅读与 `#mDrawer` 文件抽屉
+1. **场景**：手机 `390×844` / `360×740` 紧凑顶栏 `.m-bar`、`#mPick` 打开 `#mDrawer`、筛选 `#mFileFilterInput`、`Wrap` 折行开关（默认开启，可切回横滚）、`#mMode` 显示与切换（Markdown 可显 `Source`/`Preview`/`Full`，点击在 `Source`/`Preview` 间切换，菜单进 `Full` 后再点回 `Preview`；源码在 `Diff`/`Full` 间切换）及关闭 Wrap 后的触屏横滑。
+2. **验证与证据**：验证 `Wrap lines` 默认 `aria-pressed="true"` 且 `.diff-body` 上下间距 `[0, 0]`；验证关抽屉或滑屏后 `.composer` 为 `0`、`.file-head` `position === 'static'`、`#mMode` 文案与 `aria-pressed` 一致；自动化截图 `390/stream-diff.png`、`390/diff-range-comment.png`、`evidence/live/pr-*-390x844.png`（手机 300 字符连续代码长行需手工或独立探针补拍，不以桌面 `1366/code-wrap.png` 替代）。
+3. **FAIL 红线**：关抽屉或滑屏误弹批注框；手机吸顶重叠；默认折行态下横向溢出。
 4. [Runtime Playbook](../playbooks/by-theme.md#runtime-playbook)：单指拖选与提交、正文滑动、双指误选。
 
 ## QA-05：Markdown `Preview` 折叠差异高亮、相对链接、Frontmatter 与宽表格
-1. **场景**：通过仅 `.md` 悬停纯图标 `[</>|doc]`（移动端 `#mMode`）审阅含相对链接、YAML frontmatter、8+ 列宽表格、目录 `#锚点`、单行替换段落与差异改动的 `.md` 文件，并经卡片 `⋯ -> View full file` 区分 `preview` 与 `full`。
+1. **场景**：通过仅 Markdown（`isMd`）文件标题栏纯图标 `[</>|doc]`（支持悬停的非紧凑视口悬停/聚焦显现、无悬停宽屏触控常显、紧凑视口用 `#mMode`）审阅含相对链接、YAML frontmatter、8+ 列宽表格、目录 `#锚点`、单行替换段落、离线 Mermaid 图表与差异改动的 Markdown 文件，并经卡片 `⋯ -> View full file` 区分 `preview` 与 `full`。
 2. **验证与证据**：核对 `.md-body.is-md-preview` 内 `.md-preview-fold` 折叠未改块/表格行、`.md-diff-add`/`.md-diff-del`/`.md-diff-mod` 高亮与 `.table-wrap.md-diff-table-mod` 琥珀色左边框、`.table-wrap` 横滚、锚点 `rect.top >= headBottom`、frontmatter 内 `strong` 节点为 `0`；截图 `w9c-md-preview.png`、`evidence/live/pr-*-md-preview-1440x900.png`。
-3. **FAIL 红线**：相对链接崩溃；单行替换未标 `.md-diff-mod`；宽表格挤成单字竖条；锚点被吸顶遮挡；HTML 标签未转义；移开鼠标悬浮工具栏常驻。
+3. **FAIL 红线**：相对链接崩溃；单行替换未标 `.md-diff-mod`；宽表格挤成单字竖条；锚点被吸顶遮挡；HTML 标签未转义；支持悬停的非紧凑桌面移开鼠标后标题栏切换器仍常驻。
 4. [Runtime Playbook](../playbooks/by-theme.md#runtime-playbook)：Markdown 源码换行时的模式按钮遮挡。
 
 ## QA-06：源码 `Full` 阅读与 `>3000` 行大文件分块行号对齐
-1. **场景**：源码/空/删/二进制文件通过卡片 `⋯` 菜单 `View full file`（及悬停 `Back to diff`）切换阅读，含 3500 行大文件分块渲染（`.raw-chunk-row`）。
+1. **场景**：源码/空/删/二进制文件通过卡片 `⋯` 菜单 `View full file`（及标题栏 `Back to diff`）切换阅读，含 3500 行大文件分块渲染（`.raw-chunk-row`）。
 2. **验证与证据**：检查首尾 `.raw-chunk-row` 的 `.rn` 与 `.rc` `lineHeight === '20px'` 且高度差 `< 1px`。
 3. **FAIL 红线**：大文件底部行号错位或主线程卡死。
 
@@ -50,7 +50,7 @@
 1. **场景**：点击概览条目文本展开内联批注、双击选中长 `` `code` `` 不误弹，以及条目更新时的并发版本冲突保护。
 2. **验证与证据**：双击代码保留选区不弹框；后台更新条目后提交仅发 1 次 `POST /api/comments`（400）并保留草稿；`390px` 下长标识符零溢出。
 3. **FAIL 红线**：长行内代码撑宽手机页；遇 400 冲突静默去掉版本号重发。
-4. 同一 HEAD 换图并移动标注，核对冲突后的图片、坐标、草稿和提交次数；改写提交后检查过期提示，导入 CRC 正确但无法解压的图片后检查原图仍可读。
+4. 场景图与冲突回归：桌面 `1366` 与手机 `360` 切换标注、核对 `<pr-base>/api/scene-images/<sha256>`（路由与 PNG 校验见 `AGENTS.md`）不经 `gzip` 的 `immutable` PNG 与 ETag `304`、打开原图预览验证 `Actual size`/`Fit to screen` 与 `Esc` 聚焦恢复、点文件胶囊跳 Diff；同一 HEAD 换图并移动标注，核对 `400` 冲突仅 1 次 POST 且刷新图片/坐标并保留草稿；改写提交后检查 `Outdated scene` 保留旧图、禁用新建场景批注/文件胶囊/标已阅而原有线程仍可回复与编辑；导入 CRC 正确但无法解压的图片后核对原图仍可读；截图 `scene-1366.png`、`scene-360.png`、`scene-preview-1366.png`、`scene-conflict.png`、`scene-rewritten.png`。
 5. [Runtime Playbook](../playbooks/by-theme.md#runtime-playbook)：普通条目与场景卡片的悬停背景和原生提示。
 
 ## QA-09：单行与多行批注、线程编辑与直接删除
@@ -74,7 +74,7 @@
 1. **场景**：`Comments` 收件箱切换 `Unresolved`/`Resolved`、底部常驻 `Leave a reply...`、悬停 `Resolve`（含 `Undo` Toast）与 `⋯` 菜单（`Edit...` 且焦点在 Save 按钮按 `Escape` 关闭、`Reopen`、直接 `Delete`），以及 `↗` 跳回第 6–10 个懒加载文件或已解决 Overview 条目。
 2. **验证与证据**：冷上下文 `?panel=comments` 点第 9 个文件批注的 `↗`，待第 8 个文件懒加载完成并静置 1 秒，校验目标行仍在视口内且侧栏 `aria-current="true"` 锁定在第 9 个文件；点已解决 Overview 条目批注 `↗` 后 Overview 渲染 `.inline-thread[data-cid]`；编辑表单聚焦 Save 按 `Escape` 仅关闭 `.c-edit-form`；切回 `Comments` 时 `window.scrollY === 0`；CLI `delete` 仍拒绝删除未解决线程；核对 `e2e-report.json` 中 `f9_jump_check`。
 3. **FAIL 红线**：懒加载顶偏目标行或抢走侧栏高亮；已解决条目跳转不展示线程；Save 焦点按 `Escape` 无响应或踢出 Inbox；CLI `delete` 越权删除未解决线程。
-4. [Runtime Playbook](../playbooks/by-theme.md#runtime-playbook)：多行引用、行号范围和末行回跳。
+4. [Runtime Playbook](../playbooks/by-theme.md#runtime-playbook)：多行引用、行号范围与有效未解决末行回跳（文件可用时已解决或过期文件批注跳至卡片顶部线程）。
 
 ## QA-13：URL 深链直达、刷新、`/local/` 404 与单壳前进/后退
 1. **场景**：直达并 `reload()` `/r/OWNER/REPO/pr/N/`、`?view=outline`、`?view=files`、`?file=<path>`、`?file=<path>&mode=preview`、`?file=<path>&mode=full`、`?panel=comments`、`?commit=<sha>&file=<path>`；缺尾斜杠 `301`、`/local/` 严格 `404`；单壳切 PR 后 `go_back()` 零刷新还原。
@@ -94,8 +94,8 @@
 
 ## QA-16：PR 胶囊下拉菜单、PR 操作栏即时迁组与归档只读态
 1. **场景**：点击 `#prGhBtn` 打开 `#prPillMenu`（GitHub 链接与多格式复制）；隔离仓 + mock `gh` 执行 `Squash & Merge` / `Close PR` / `Reopen PR` 并观察左侧边栏零刷新迁组；核验归档仓库与只读权限边界。
-2. **验证与证据**：审计 `gh_calls.jsonl`（确认前 0 调用、确认后带 `-R`，无 `Approve` 按钮或 `gh pr review` 调用）；归档 PR 仅 1 枚可见 `#heroArchivedPill` + `#prGhBtn`、0 写按钮、直调 POST 返回 `400` 英文友好提示；`READ` 权限显示 `Read-only`；截图 `w9c-pr-pill-menu-1440.png`、`archived-readonly.png`。
-3. **FAIL 红线**：PR 胶囊菜单缺项或溢屏；单击误合并；操作后左侧边栏未迁组；归档 PR 暴露写按钮或泄露堆栈。
+2. **验证与证据**：审计 `gh_calls.jsonl`（确认前 0 调用、确认后带 `-R`，无 `Approve` 按钮或 `gh pr review` 调用）；归档 PR 顶栏仅 1 枚可见 `#heroArchivedPill` + `#prGhBtn`、0 个 GitHub PR 写按钮、直调 `POST /api/pr/*` 及带 `description_line` 的 `POST /api/comments` 返回 `400` 英文友好提示（本地通用批注与已阅仍可写）；`READ` 权限显示 `Read-only`；截图 `w9c-pr-pill-menu-1440.png`、`archived-readonly.png`。
+3. **FAIL 红线**：PR 胶囊菜单缺项或溢屏；单击误合并；操作后左侧边栏未迁组；归档 PR 暴露 GitHub PR 写按钮或泄露堆栈。
 
 ## QA-17：HTTP/1.1 Keep-Alive、Gzip、SWR 暖态与 30 文件首屏 SLA
 1. **场景**：隔离运行 `scripts/verify-perf.py`（30 文件 5 提交 + 700ms 慢 mock `gh`）与线上只读 `scripts/verify-live.py`。
