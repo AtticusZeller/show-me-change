@@ -4,6 +4,35 @@
 
 ---
 
+## Runtime Playbook
+
+下表是验收标准。**门禁**列出 `scripts/verify-ui.py` 已执行的检查；**专项**需另行复测，不计入七套件的 `passed`。写入、延迟响应和触控提交只在隔离仓内执行，线上只读。下表截图路径相对 `<out>/evidence/ui/`。
+
+| 场景 | 验收标准 | 门禁证据与专项补充 |
+|---|---|---|
+| 长代码 | Wrap 默认开启，连续 300 个字符不产生横向滚动 | QA-03：`1366/code-wrap.png`；检查 `.diff-body` 自身的 `scrollWidth <= clientWidth`。关闭后可横滚，重开恢复。 |
+| 代码遮挡 | 悬停后无浮动文件评论按钮，正文右侧可点击 | QA-03：`1366/w12-code-card-hover.png`，验证首行右侧能接收点击；`⋯ → Add file comment` 仍可提交。Markdown 模式按钮见 QA-05。 |
+| Diff 间距 | 首尾代码行上下留白均为 0px | QA-03：门禁测量新增文件首尾行与 Diff 容器的距离；专项用整文件删除再测，保留标题分隔线。`Full`、预览和差异块分隔条不套用此规则。 |
+| Overview 重叠 | 悬停背景不越界，无原生评论提示遮挡正文 | QA-08：普通条目与场景均无整行 `title`；`1366/scene-1366.png`、`1366/scene-360.png` 核对场景悬停背景在卡片内且左右等距。专项复测两种条目的点击、键盘评论和双击选字。 |
+| 多行评论 | 正反向拖选、长行与空行、草稿隔离、保存后 CLI 读回及回跳正确 | QA-09、QA-12：`1366/diff-range-comment.png`。在 `scripts/app.py` 从第 4 行反拖到第 2 行，输入后 `Esc`；单击第 2 行应为空，再正拖至第 4 行应恢复，换行长串只算一行。提交后 `comments` 核对 `source_line=2`、`source_end=4`、`side=new` 和完整 `quote`，`Comments` 显示 `Lines 2–4` 并跳到末行。跨提交范围隔离见 QA-11。 |
+| 非法选区 | 跨文件、跨差异块不创建评论 | QA-09：跨界松手后无输入框，不退化为单行。展开补充的上下文行不属于原始补丁选区。 |
+| 手机触控 | 行号拖选可提交多行评论，提交按钮位于视口内 | QA-04：`390/diff-range-comment.png`。从文件抽屉选 `example.txt`，触控拖选第 1–2 行，填入正文后立即轻触提交，CLI 读回两行。正文滑动另做专项复测。 |
+
+### 门禁：评论与遮挡回归
+
+- **QA-14，迟到响应**：让第一条评论在服务端保存，暂扣成功响应。在另一选区起草第二条；另测 `Esc` 后重开原选区并输入新内容。放行旧响应，第一条只保存一次。新框仍紧跟所选末行、保持焦点，关闭并刷新后重选仍有新稿。
+- **QA-11，跨范围串稿**：准备两个提交，使 `All commits` 和末次提交的同一文件、同一 `line` / `end_line` 对应不同原文。完整范围写稿后 `Esc`，切到单提交再拖选应为空；提交独立正文后切回并刷新，原稿应保留。CLI 读回分别核对 `quote` 和提交范围。
+- **QA-04，双指误选**：一指按行号、另一指按正文，双指滑动；另测拖选中途加入第二指。两种操作均取消选区，不残留高亮或弹出草稿，下一次单指拖选仍可用。
+- **QA-05，Markdown 遮挡**：新增 `.md`，首行放连续 300 字符，打开 Wrap 并悬停。`Source/Preview` 在文件标题栏内，第二个视觉行右侧可点击。对照 `1366/markdown-source-781.png` 和 `1366/markdown-source-1440.png`；专项补测 `780×700` 紧凑工具栏与断点切换。
+
+### 专项：交互稳定性与流畅度
+
+- **QA-14**：双窗口交替提交时保留另一窗口的草稿。插入新行改变 `head` 后，旧范围只发一次提交，预期 `400` 且保留原文，不静默重发。另在同页做 200 轮“拖选 → 输入 → Esc → 反向重开 → 丢弃”，核对恢复内容、残留选区、误提交和前后延迟。
+- **QA-17**：独占浏览器运行 4,000 行 Diff（其中 1,000 行各 334 字符）。分别采样末次移动到高亮、松手到聚焦、键入、滚动与 Wrap 切换；记录样本数、p50、p95、最大值和超过 50ms 的主线程长任务。报告浏览器、视口、计时起止与失败样本。交互测量独立于首屏 SLA，不把整段手势时长当作响应延迟。
+- **QA-18**：区分 Chromium 触控模拟和真机。正文上滑应滚动页面，不得弹出评论框。长按、双击选字或拖动后极快点按提交若失败，记录 `pointerup`、`click`、`submit` 和网络请求，使用纯 HTML 对照；两边都失败时标记待真机确认，不算通过。
+
+---
+
 ## 主题 1：单壳 `Reviews` 边栏、纯 PR Hub、同步浮层与 SWR 传输层
 
 ### 回归防线与教训
@@ -22,7 +51,7 @@
 ## 主题 2：多文件 `Diff` 流、悬停 Markdown 预览折叠、上下文展开与三态阅读
 
 ### 回归防线与教训
-1. **三态模式（`diff` / `preview` / `full`）与仅 `.md` 悬停切换**：`.card-float-tools` 默认隐藏（`opacity: 0; pointer-events: none`），仅卡片悬停或 `:focus-visible` 显现（点击离开即隐藏）；纯图标 `[</>|doc]` `.float-mode-pill` **仅渲染在 `.md` 卡片**（`diff` / `preview` 切换，tooltip `Show source diff` / `Show Markdown preview`），非 `.md` 源码卡片 0 个 `.float-mode-pill`（仅保留悬停 `.float-comment-btn`）；所有文件的 `full` 完整阅读统一由卡片 `⋯` 菜单 `View full file` 进入，并配悬停 `.float-back-diff` 返回 `diff`。
+1. **三态模式（`diff` / `preview` / `full`）与仅 `.md` 悬停切换**：`.card-float-tools` 默认隐藏（`opacity: 0; pointer-events: none`），仅卡片悬停或 `:focus-visible` 显现（点击离开即隐藏）；纯图标 `[</>|doc]` `.float-mode-pill` **仅渲染在 `.md` 卡片**（`diff` / `preview` 切换，tooltip `Show source diff` / `Show Markdown preview`），非 `.md` 源码卡片 0 个 `.float-mode-pill`；所有文件的 `full` 完整阅读统一由卡片 `⋯` 菜单 `View full file` 进入，并配悬停 `.float-back-diff` 返回 `diff`。
 2. **Markdown `preview` 折叠与差异高亮边界**：`preview` 复用 `assets/markdown.js` `renderMarkdownDiffPreview`，未改块与未改表格行折叠为 `.md-preview-fold`（点击展开），单行替换段落标记 `.md-diff-mod`，修改表格带琥珀色左边框 `.table-wrap.md-diff-table-mod` 与 `thead` 差异底色；真实含相对链接、YAML frontmatter（HTML 转义防 XSS）、同文件/跨文件 `#锚点`（`rect.top >= headBottom`）与 8+ 列宽表格（`.table-wrap` 横滚）零崩溃。
 3. **单 RTT `/api/diffs`、`↕ N unchanged lines` 展开与底部 Scroll-Spy**：初始 Diff 流收敛为单次 `GET /api/diffs`（`diffs=1, range=0`）；多块差异点击 `.hunk-expand-pill` 通过 `/api/file` 展开 `.dline.ctx-expanded`；滚到底部后侧栏必须锁定最后一个文件，不得被 `spyObserver` 回跳至倒数第二个文件。
 4. **折叠未加载卡片评论与 `>3000` 行大文件对齐**：对已折叠且尚未加载的卡片执行 `⋯ -> Add file comment` 后，异步展开加载完成时 `.file-comments-slot .composer` 必须保持打开不丢失；`.raw-chunk-row` 的 `.rn` 与 `.rc` 保持一致 `20px` 行高防行号漂移。
@@ -40,6 +69,7 @@
 2. **PR 胶囊下拉菜单与高危二次确认**：点击 `#prGhBtn` 弹出 `#prPillMenu`（`Open in GitHub`、`Copy GitHub URL`、`Copy branch name`、`Copy checkout command`、`Copy pull request number` 等，`Esc` 关闭）；`Merge` 与 `Close PR` 必须二次确认（确认前 0 次 `gh` 调用，全站无 `Approve` 按钮），操作后左侧边栏即时迁组。
 3. **归档与只读边界**：归档 PR 仅显示唯一一枚 `.pr-state-pill.archived`（`#heroArchivedPill`）与 `#prGhBtn`，0 写操作按钮，直接 `POST /api/pr/*` 返回 HTTP `400` 英文友好提示（不泄露 GraphQL/堆栈）；`READ`/`TRIAGE` 权限显示 `Read-only`。
 4. **PR 描述中的折叠区**：`<details>` 与 `<summary>` 同行或分行时都应生成可独立开合的折叠区。正文按 Markdown 渲染，代码示例和其他原始 HTML 仍按文本显示。
+5. **Summary 中的 Mermaid 图**：`mermaid` 围栏按需加载本地渲染器。独立分组按源码顺序等宽排列，`LR` 箭头向右；核对中文标题、独立节点、虚线和后续标题。跨组连线保持原布局与节点自定义颜色。折叠边界不截断首图，点击可放大。普通代码和错误图保留源码，错误图不影响后续图；图表链接不在宿主页执行。检查 `1366/summary-mermaid-1440.png` 和 `1366/summary-mermaid-390.png`，同时验证 Markdown `Preview` 与 `Full`。
 
 ### 验证手法与证据
 - 隔离仓 + mock `gh` 核对去重文件树无 `(root)`、共享主题 `Mark all reviewed` 联级 Toast + `Undo`、PR 内链胶囊跳转与 `go_back()`、底部通用批注创建/回复/编辑/直接删除、PR 胶囊菜单、二次确认（确认前 0 调用、确认后带 `-R`）、左侧分组即时迁移及归档直调 POST `400`。
@@ -62,7 +92,7 @@
 ## 主题 5：左槽 `💬` Draft 批注、线程编辑/直接删除与多轮并发冲突
 
 ### 回归防线与教训
-1. **左槽 `💬` 独占触发与正文自由选区**：点击或双击 Diff 正文 `.code` 严禁打开 `.composer`；仅左槽悬浮 `.line-comment-btn` / `.lno` 打开 Draft 批注卡（空输入禁用提交，输入后启用 `Comment` 提交）。
+1. **左槽 `💬` 独占触发与正文自由选区**：点击或双击 Diff 正文 `.code` 严禁打开 `.composer`；单击左侧行号评一行，也可在同一差异块内沿行号正向或反向拖选多行，松开在选区末行下方打开 Draft 批注卡（空输入禁用提交，输入后启用 `Comment` 提交）。
 2. **Web 编辑/直接删除、已解决条目跳转与 `Esc` 聚焦**：线程卡片底部常驻 `.c-reply-bar`（`Leave a reply...`），悬停展示 `Resolve` 与 `⋯`（`[data-thread-menu]`）弹出 `#floatingMenu`：Web 端支持 `Edit...`（在 Inbox `.c-edit-form` 中即使焦点位于 `Save` 按钮，按 `Escape` 仍须关闭编辑表单且不退出 Inbox）与直接 `Delete` 任意批注（含未解决，`force: true`）；从 Inbox 点击已解决的 Overview 条目批注 `↗`，必须在 Overview 渲染对应 `.inline-thread[data-cid]`；CLI `delete` 仍严格仅允许删除已解决线程。
 3. **跨提交未改保留与已改双信号**：仅改文件 A 推新 commit 时，未改文件 B 保持内联批注与已阅折叠；已改文件 A 自动解除已阅展开、展示橙色 `.stale-pill`（`Modified after review`）与侧栏 `.stale-dot`，旧批注收敛至 `.stale-banner`（`Outdated comments (N)`），重勾 `Reviewed` 后胶囊消失并折叠。
 4. **冲突防护与 `pendingRender`**：`expected_item_version` 或 `base` 变更返回 `400` 时仅发 1 次 `POST /api/comments` 并保留草稿；编写中后台新回复缓冲在 `pendingRender`，关闭输入框立即冲刷不丢。

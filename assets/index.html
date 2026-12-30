@@ -737,6 +737,7 @@
       }
       .scene-outcome { margin: 12px 0; padding-left: 10px; border-left: 3px solid var(--open); font-size: 14px; overflow-wrap: anywhere; }
       .scene-focus { border-radius: 8px; background: #f6f7ff; padding: 10px 14px 12px; }
+      .scene-focus .item-row { width: auto; }
       .scene-focus .item-row::before { content: none; }
       .scene-focus .item-row:hover { background: var(--accent-soft); }
       .scene-focus .item-text { overflow-wrap: anywhere; font-size: 13px; }
@@ -768,7 +769,7 @@
       .topic-read-btn:hover { border-color: #cfd4df; color: var(--ink-strong); }
       .topic-read-btn[aria-pressed='true'] { border-color: #bbf7d0; background: var(--add-bg); color: var(--add); }
       .topic-items { list-style: none; margin: 0; padding: 0; }
-      .topic-item { padding: 4px 0; }
+      .topic-items > .topic-item { padding: 4px 0; }
       .topic-item.hit { border-radius: 7px; outline: 2px solid var(--accent); outline-offset: 2px; }
       .item-row { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 5px 8px; margin: 0 -8px; border-radius: 6px; cursor: pointer; transition: background 0.1s; }
       .item-row::before { content: '•'; color: var(--faint); flex-shrink: 0; line-height: 1.65; }
@@ -839,7 +840,8 @@
       /* Frameless Linear PR Description */
       .pr-desc-card { margin: 6px 0 22px; }
       .pr-desc-clip { position: relative; }
-      .pr-desc-clip.is-collapsed { max-height: 300px; overflow: hidden; }
+      .pr-desc-clip.is-collapsed { max-height: var(--clip-height, 300px); overflow: hidden; }
+      .pr-desc-clip.ends-at-diagram::after { display: none; }
       .pr-desc-clip.is-collapsed::after {
         content: '';
         position: absolute;
@@ -1247,19 +1249,7 @@
       .file-card.no-anim .file-toggle svg { transition: none !important; }
       .file-loading { padding: 28px 16px; text-align: center; color: var(--faint); font-size: 12.5px; }
 
-      .card-float-dock {
-        grid-area: 1 / 1;
-        z-index: 12;
-        pointer-events: none;
-        min-height: 0;
-        display: flex;
-        flex-direction: column;
-        align-items: flex-end;
-        padding: 8px 12px 12px 0;
-      }
       .card-float-tools {
-        position: sticky;
-        top: 130px;
         pointer-events: none;
         display: inline-flex;
         align-items: center;
@@ -1275,13 +1265,13 @@
         pointer-events: auto;
         transform: translateY(0);
       }
-      .file-card:not(.is-full-mode) .card-float-dock:not(:has(.float-mode-pill)),
-      .file-card.is-collapsed .card-float-dock { display: none; }
-      .file-card.is-error .card-float-dock { display: none !important; }
+      .file-card:not(.is-full-mode) .card-float-tools:not(:has(.float-mode-pill)),
+      .file-card:is(.is-collapsed, .is-error) .card-float-tools { display: none; }
       @media (hover: none) {
         .file-card:not(.is-collapsed) .card-float-tools { opacity: 0.94; pointer-events: auto; transform: none; }
       }
       .float-mode-pill {
+        position: relative;
         display: inline-flex;
         align-items: center;
         gap: 2px;
@@ -1294,11 +1284,10 @@
         box-shadow: 0 2px 8px rgba(15, 23, 42, 0.07);
       }
       .float-mode-pill button {
-        position: relative;
         display: inline-grid;
         place-items: center;
         width: 28px;
-        height: 24px;
+        height: 20px;
         padding: 0;
         border: none;
         border-radius: 999px;
@@ -1316,8 +1305,8 @@
       .float-mode-pill button[data-tip]::after {
         content: attr(data-tip);
         position: absolute;
-        top: calc(100% + 8px);
-        right: 0;
+        top: 50%;
+        right: calc(100% + 6px);
         white-space: nowrap;
         padding: 5px 11px;
         border-radius: 10px;
@@ -1330,14 +1319,13 @@
         line-height: 1.3;
         pointer-events: none;
         opacity: 0;
-        transform: translateY(-2px);
-        transition: opacity 0.1s ease, transform 0.1s ease;
+        transform: translateY(-50%);
+        transition: opacity 0.1s ease;
         z-index: 30;
       }
       .float-mode-pill button[data-tip]:hover::after,
       .float-mode-pill button[data-tip]:focus-visible::after {
         opacity: 1;
-        transform: translateY(0);
       }
       .float-back-diff {
         display: none;
@@ -1413,6 +1401,9 @@
       .dline.add .lno { background: var(--add-bg); color: var(--add); border-left: 2px solid #4ade80; padding-left: 2px; }
       .dline.del .lno { background: var(--del-bg); color: var(--del); border-left: 2px solid #f87171; padding-left: 2px; }
       .dline.ctx-expanded .lno { background: #fbfcfd; }
+      .lno[data-line-btn] { touch-action: none; }
+      .dline:is(.in-range, .draft-range) .code { background: rgba(99, 102, 241, 0.12); }
+      .dline:is(.in-range, .draft-range) .lno { background: var(--accent-soft); color: var(--accent); }
       .lno[data-noted] .lno-num { color: var(--accent); font-weight: 500; }
       .lno-num { display: inline-block; }
       .line-comment-btn {
@@ -1489,9 +1480,6 @@
         gap: 10px;
         padding: 0 14px 0 8px;
       }
-      @media (min-width: 781px) and (min-height: 501px) {
-        .file-card:has(.float-mode-pill) .diff-inner > .hunk-sep:first-child .hunk-track { padding-right: 88px; }
-      }
       .diff-inner > .hunk-sep:first-child .hunk-rule:first-of-type { flex: 0 0 12px; min-width: 12px; }
       .hunk-ctx-hint { font: 11.5px/1.3 var(--mono); font-variant-ligatures: none; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 38%; flex-shrink: 1; }
       .hunk-rule { flex: 1; height: 1px; background: var(--hairline); min-width: 16px; }
@@ -1553,6 +1541,11 @@
       .md-body a:not([href]) { color: var(--sub); border-bottom: 1px dashed var(--border); cursor: default; }
       .md-body code { font: 0.87em var(--mono); font-variant-ligatures: none; background: #f1f3f7; border: 1px solid #e6e8ee; padding: 0 4px; border-radius: 4px; overflow-wrap: anywhere; }
       .md-body pre { background: #f6f8fa; padding: 12px 14px; border-radius: 8px; overflow-x: auto; font-size: 12.5px; line-height: 1.55; font-variant-ligatures: none; }
+      .md-body pre.md-diagram { padding: 0; background: var(--surface); }
+      .md-diagram img { width: auto; max-width: 100%; max-height: 65vh; margin: auto; }
+      img.diagram-image { background: white; }
+      .scene-stage .diagram-image { border-radius: 14px; box-shadow: 0 12px 48px rgb(0 0 0 / 20%); }
+      .scene-stage:not(.actual) .diagram-image { padding: clamp(8px, 1.5vw, 20px); }
       .md-body pre code { background: none; border: none; padding: 0; overflow-wrap: normal; }
       .md-body blockquote { margin: 0.8em 0; padding: 2px 14px; border-left: 3px solid var(--border); color: var(--sub); }
       .md-body .table-wrap { overflow-x: auto; max-width: 100%; margin: 1em 0; border-radius: 8px; border: 1px solid var(--border); -webkit-overflow-scrolling: touch; }
@@ -1822,9 +1815,7 @@
         .file-card:not(.is-collapsed) > .file-head { position: static; top: auto; z-index: auto; }
         .file-head { gap: 6px; }
         .file-head-actions { gap: 4px; }
-        .card-float-dock { padding: 8px 8px 8px 0; }
-        .card-float-tools { top: 94px; }
-        .float-mode-pill { display: none; }
+        .card-float-tools { display: none; }
         .stale-pill { font-size: 11px; padding: 1px 7px; }
         .read-btn { padding: 0 6px; font-size: 11.5px; }
         .m-bar { position: sticky; top: 44px; z-index: 20; display: flex; align-items: center; gap: 5px; height: 42px; padding: 0 10px; background: rgba(255, 255, 255, 0.96); backdrop-filter: blur(8px); border-bottom: 1px solid var(--border); margin: 0 0 8px; }
@@ -1881,7 +1872,6 @@
         .pr-split .pr-merge-caret { min-width: 28px; justify-content: center; }
         .file-head .fp-dir { display: none; }
         .hunk-step-btn { min-height: 24px; }
-        .card-float-dock { display: none !important; }
       }
     </style>
   </head>
@@ -2205,6 +2195,7 @@
       const userCollapsedFiles = new Set()
       const fileCache = new Map()
       const diffCache = new Map()
+      const linesByDiffBody = new WeakMap()
       const fileDiffKind = new Map()
       const batchDiffInFlight = new Map()
       const batchDiffDone = new Set()
@@ -3435,8 +3426,7 @@
         </div>`
       }
 
-      function renderDiffHtml(raw, path = '') {
-        const lines = (raw || '').replaceAll('\r\n', '\n').split('\n')
+      function renderDiffHtml(lines, path) {
         const total = lines.length
         const hl = new Map()
         let inHunk = false, budget = 250
@@ -3504,8 +3494,8 @@
           const body = hl.has(i) ? hl.get(i) : syntaxTintSegment(rawCode, path)
           const gutterText = isDel ? '−' : String(num)
           out.push(
-            `<div class="dline${isDel ? ' del' : isAdd ? ' add' : ''}" data-line="${i + 1}" data-num="${num}">` +
-              `<button type="button" class="lno" data-line-btn="${i + 1}" aria-label="Comment on line ${num}" title="Add comment on line ${num}">` +
+            `<div class="dline${isDel ? ' del' : isAdd ? ' add' : ''}" data-line="${i + 1}" data-hunk="${hunkIdx}" data-num="${num}">` +
+              `<button type="button" class="lno" data-line-btn="${i + 1}" aria-label="Comment on line ${num}" aria-description="Drag across line numbers to comment on a range">` +
                 `<span class="lno-num">${gutterText}</span>` +
                 `<span class="line-comment-btn" aria-hidden="true"><span class="lcb-pill">${SVG.comment}</span></span>` +
               `</button>` +
@@ -3593,6 +3583,14 @@
       }
 
       // ===== Linear Threads, Inline Reply, Edit & Draft Composer =====
+      function commentLocation(c) {
+        const range = c.end_line > c.line
+        if (!c.source_line || (range && c.source_end - c.source_line !== c.end_line - c.line)) {
+          return range ? `Diff lines ${c.line}–${c.end_line}` : `Diff line ${c.line}`
+        }
+        return range ? `Lines ${c.source_line}–${c.source_end}` : `Line ${c.source_line}`
+      }
+
       function renderThreadInnerHtml(c, { showOutdatedTag = false, showResolvedTag = true } = {}) {
         const agentReplied = isAgentWaiting(c)
         const outdatedTag = showOutdatedTag && c.outdated
@@ -3624,6 +3622,7 @@
               <div class="c-head-meta">
                 <strong>You</strong>
                 <span class="c-time" title="${esc(fullDateTime(c.created))}">${esc(timeStr)}${c.edited ? ' (edited)' : ''}</span>
+                ${c.end_line > c.line ? `<span class="c-commit-tag">${esc(commentLocation(c))}</span>` : ''}
                 ${agentReplied ? '<span class="c-agent-tag">Agent replied</span>' : ''}
                 ${outdatedTag}
                 ${resolvedTag}
@@ -3744,13 +3743,17 @@
 
       function closeComposer({ skipFlush = false } = {}) {
         if (!activeComposer) return
+        for (const row of activeComposer.rangeRows) row.classList.remove('draft-range')
         activeComposer.el?.remove()
         activeComposer = null
         if (!skipFlush) flushPendingUpdates()
       }
 
-      function openComposer(anchorEl, context, { bare = false, inside = false, placeholder = 'Leave a comment...', draftKey = '' } = {}) {
-        const key = JSON.stringify([context.item || '', context.file || '', context.line || draftKey || ''])
+      function openComposer(anchorEl, context, { bare = false, inside = false, placeholder = 'Leave a comment...', draftKey = '', rangeRows = [] } = {}) {
+        const range = rangeRows.length > 0
+        const key = context.file
+          ? JSON.stringify([context.file, context.base ?? null, context.commit, context.line ?? draftKey, context.end_line])
+          : JSON.stringify([context.item || '', '', draftKey])
         if (activeComposer && activeComposer.el?.isConnected && activeComposer.key === key) {
           closeComposer()
           return
@@ -3766,7 +3769,7 @@
           <textarea required maxlength="8000" placeholder="${esc(placeholder)}" aria-label="Comment body"></textarea>
           <div class="composer-foot">
             <span class="composer-err" role="alert"></span>
-            <span class="composer-mode-pill">${SVG.comment}<span>Comment</span></span>
+            <span class="composer-mode-pill">${SVG.comment}<span>${range ? `Comment · ${rangeRows.length} lines` : 'Comment'}</span></span>
             <button type="submit" class="send-circle-btn" aria-label="Submit comment" title="Submit (Cmd/Ctrl+Enter)" disabled>${SVG.arrowUp}</button>
           </div>`
         const ta = $('textarea', el)
@@ -3788,24 +3791,36 @@
           e.preventDefault()
           const body = ta.value.trim()
           if (!body) return
+          const seq = prSwitchSeq
           sendBtn.disabled = ta.disabled = true
           $('.composer-err', el).textContent = ''
           try {
             const saved = await apiPost('comments', { ...context, body })
+            if (seq !== prSwitchSeq) return
             mergeComment(saved)
-            saveDraft(key, '')
-            flushDrafts()
-            closeComposer({ skipFlush: true })
-            refreshAfterComment(context)
-            if (pendingState || pendingRender) flushPendingUpdates()
+            if (activeComposer?.el === el) closeComposer({ skipFlush: true })
+            if (activeComposer?.key !== key && drafts.get(key) === ta.value) {
+              saveDraft(key, '')
+              flushDrafts()
+            }
+            if (hasLiveComposer() || isEditingInput()) {
+              if (view === 'files' && activeComposer && context.file) mountFileCommentsForCard(context.file)
+              pendingRender = true
+            } else {
+              refreshAfterComment(context)
+              flushPendingUpdates()
+            }
             toast('Comment saved')
           } catch (err) {
+            if (seq !== prSwitchSeq) return
+            if (activeComposer?.el !== el) { toast(err.message); return }
             if (err.status === 400) {
               const prevBase = context.base
               const prevHead = context.head
               const prevCommit = context.commit
               const prevItemVer = context.expected_item_version
               const refreshed = await fetchState(true, { keepComposer: true })
+              if (activeComposer?.el !== el) return
               let conflictMsg = ''
               if (refreshed && data) {
                 if (context.item && !context.file) {
@@ -3852,12 +3867,14 @@
         }
         if (inside) anchorEl.prepend(el)
         else anchorEl.after(el)
-        activeComposer = { key, el, openedAt: Date.now() }
+        for (const row of rangeRows) row.classList.add('draft-range')
+        activeComposer = { key, el, rangeRows, openedAt: Date.now() }
         ta.focus({ preventScroll: true })
         if (scroller) scroller.scrollLeft = prevScrollLeft
         const rect = el.getBoundingClientRect()
-        if (rect.bottom > window.innerHeight - 16) window.scrollBy({ top: rect.bottom - window.innerHeight + 24, behavior: 'smooth' })
-        else if (rect.top < 110) window.scrollBy({ top: rect.top - 120, behavior: 'smooth' })
+        const behavior = range ? 'instant' : 'smooth'
+        if (rect.bottom > window.innerHeight - 16) window.scrollBy({ top: rect.bottom - window.innerHeight + 24, behavior })
+        else if (rect.top < 110) window.scrollBy({ top: rect.top - 120, behavior })
       }
 
       function mergeComment(saved) {
@@ -4401,7 +4418,8 @@
           const row = body.querySelector(`.dline[data-line="${line}"]`)
           if (row) {
             $('.lno', row)?.setAttribute('data-noted', '')
-            row.insertAdjacentHTML('afterend', renderThreadCard(c, { showOutdatedTag: true }))
+            const anchor = row.nextElementSibling?.matches('.composer') ? row.nextElementSibling : row
+            anchor.insertAdjacentHTML('afterend', renderThreadCard(c, { showOutdatedTag: true }))
             mountedIds.add(c.id)
           }
         }
@@ -4419,11 +4437,7 @@
               if (c.resolved) resolvedCount++
               else if (isCommitOnly) commitCount++
               else outdatedCount++
-              const loc = c.source_line
-                ? `Line ${c.source_line}${c.outdated ? ' (old)' : ''}`
-                : c.line
-                  ? `Diff line ${c.line}${c.outdated ? ' (old)' : ''}`
-                  : 'File comment'
+              const loc = c.line ? `${commentLocation(c)}${c.outdated ? ' (old)' : ''}` : 'File comment'
               const badges = [
                 isCommitOnly && c.commit ? `<span class="c-commit-tag">Commit ${esc(short(c.commit))}</span>` : '',
                 c.resolved ? '<span class="c-resolved-tag">Resolved</span>' : '',
@@ -4669,8 +4683,11 @@
             bodyWrap.innerHTML = `<div class="file-comments-slot"></div><div class="raw-body">${renderRawHtml(res, path)}</div>`
             mountFileCommentsForCard(path)
           } else {
-            bodyWrap.innerHTML = `<div class="file-comments-slot"></div><div class="diff-body">${renderDiffHtml(res.diff, path)}</div>`
-            observeDiffBodyWidth($('.diff-body', bodyWrap))
+            const lines = (res.diff || '').replaceAll('\r\n', '\n').split('\n')
+            bodyWrap.innerHTML = `<div class="file-comments-slot"></div><div class="diff-body">${renderDiffHtml(lines, path)}</div>`
+            const diffBody = $('.diff-body', bodyWrap)
+            linesByDiffBody.set(diffBody, lines)
+            observeDiffBodyWidth(diffBody)
             mountFileCommentsForCard(path)
           }
           applyJumpWithinCard(path, card)
@@ -4728,6 +4745,13 @@
               ${dot}
             </div>
             <div class="file-head-actions">
+              <div class="card-float-tools">
+                ${md ? `<div class="float-mode-pill" data-card-mode="${esc(path)}">
+                  <button type="button" data-set-mode="diff" aria-pressed="${mode === 'diff'}" aria-label="Show source diff" data-tip="Show source diff">${SVG.code}</button>
+                  <button type="button" data-set-mode="preview" aria-pressed="${mode === 'preview'}" aria-label="Show Markdown preview" data-tip="Show Markdown preview">${SVG.preview}</button>
+                </div>` : ''}
+                <button type="button" class="float-back-diff" data-set-mode="diff">${SVG.code}<span>Back to diff</span></button>
+              </div>
               ${countHtml(fileStat(path))}
               <button type="button" class="read-btn" data-card-read="${esc(path)}" aria-pressed="${read}" ${canMark ? '' : 'hidden'}>
                 <span class="chk-box">${SVG.check}</span><span>Reviewed</span>
@@ -4736,15 +4760,6 @@
             </div>
           </div>
           <div class="file-body-wrap">
-            <div class="card-float-dock">
-              <div class="card-float-tools">
-                ${md ? `<div class="float-mode-pill" data-card-mode="${esc(path)}">
-                  <button type="button" data-set-mode="diff" aria-pressed="${mode === 'diff'}" aria-label="Show source diff" data-tip="Show source diff">${SVG.code}</button>
-                  <button type="button" data-set-mode="preview" aria-pressed="${mode === 'preview'}" aria-label="Show Markdown preview" data-tip="Show Markdown preview">${SVG.preview}</button>
-                </div>` : ''}
-                <button type="button" class="float-back-diff" data-set-mode="diff">${SVG.code}<span>Back to diff</span></button>
-              </div>
-            </div>
             <div class="file-body"></div>
           </div>
         </section>`
@@ -4992,7 +5007,12 @@
         const hasDesc = Boolean(bodyEl && clipEl && hasPrBody())
         const syncOverflow = () => {
           if (!hasDesc || !bodyEl.isConnected) return
-          const needsCollapse = bodyEl.scrollHeight > 304
+          const diagram = $('.md-diagram', bodyEl)
+          const boundary = diagram && diagram.offsetTop < 300 && diagram.offsetTop + diagram.offsetHeight > 240
+            ? diagram.offsetTop + diagram.offsetHeight : 0
+          clipEl.style.setProperty('--clip-height', `${boundary || 300}px`)
+          clipEl.classList.toggle('ends-at-diagram', Boolean(boundary))
+          const needsCollapse = bodyEl.scrollHeight > (boundary || 300) + 4
           clipEl.classList.toggle('is-collapsed', needsCollapse && !prDescExpanded)
           if (footEl) footEl.hidden = !needsCollapse
           const btn = $('#prDescToggle')
@@ -5003,6 +5023,13 @@
           if (hasDesc && bodyEl.isConnected) {
             md.render(bodyEl, data.pr_body, '', opts)
             syncOverflow()
+            if ($('code.language-mermaid', bodyEl)) {
+              const observer = new ResizeObserver(() => {
+                if (bodyEl.isConnected) syncOverflow()
+                else observer.disconnect()
+              })
+              observer.observe(bodyEl)
+            }
           }
           document.querySelectorAll('.topic-item .item-text, .topic-card h2').forEach((el) => md.enhancePrRefs(el, opts))
         }
@@ -5162,7 +5189,7 @@
         const stale = scene.head !== data.head
         const details = rows.map((item) => `
           <div class="scene-focus topic-item" data-item-id="${esc(item.id)}" ${item === selected ? '' : 'hidden'}>
-            <div ${stale ? '' : `class="item-row" role="button" tabindex="0" data-comment-item="${esc(item.id)}" title="Click to add a comment"`}>
+            <div ${stale ? '' : `class="item-row" role="button" tabindex="0" data-comment-item="${esc(item.id)}" aria-label="Comment on: ${esc(item.label)} ${esc(item.text)}"`}>
               <div class="item-text"><strong>${esc(item.label)}</strong>${prose(item.text)}</div>${stale ? '' : SVG.comment}
             </div>
             ${stale ? '' : chips(item.files)}
@@ -5231,7 +5258,7 @@
               ? sceneHtml(scene, rows, chips, threads)
               : `<ul class="topic-items">${rows.map((item) => `
                 <li class="topic-item" data-item-id="${esc(item.id)}">
-                  <div class="item-row" role="button" tabindex="0" data-comment-item="${esc(item.id)}" aria-label="Comment on: ${esc(item.text)}" title="Click to add a comment">
+                  <div class="item-row" role="button" tabindex="0" data-comment-item="${esc(item.id)}" aria-label="Comment on: ${esc(item.text)}">
                     <div class="item-text">${prose(item.text)}</div>
                   </div>
                   ${threads(item)}
@@ -5399,7 +5426,7 @@
           .map((c) => {
             const item = c.item ? data.items.find((i) => i.id === c.item) : null
             const loc = c.file
-              ? `${c.file}${c.source_line ? ` : Line ${c.source_line}` : c.line ? ` : Diff line ${c.line}` : ''}`
+              ? `${c.file}${c.line ? ` : ${commentLocation(c)}` : ''}`
               : item
                 ? item.text
                 : c.item_text
@@ -5871,17 +5898,89 @@
         toast(err.message)
       }
 
+      function openLineComment(selection) {
+        const first = selection[0], last = selection.at(-1)
+        const file = first.closest('.file-card').dataset.file
+        const line = Number(first.dataset.line)
+        const end = Number(last.dataset.line)
+        const rows = linesByDiffBody.get(first.closest('.diff-body')).slice(line - 1, end)
+        const ctx = {
+          item: '', file, line, end_line: end,
+          commit: selectedCommit || data.versions.files[file] || data.head,
+          quote: line === end ? rows[0].slice(1) : rows.join('\n'),
+          ...(!selectedCommit ? { base: data.base, head: data.head } : {}),
+        }
+        const label = line === end ? `line ${first.dataset.num}` : `${selection.length} selected lines`
+        openComposer(last, ctx, { placeholder: `Comment on ${label}...`, rangeRows: line === end ? [] : selection })
+      }
+
+      function startLineDrag(e, button, gesture) {
+        const start = button.closest('.dline')
+        let target = start
+        let selected = []
+        function clear() {
+          for (const row of selected) row.classList.remove('in-range')
+          selected = []
+        }
+        function update(event) {
+          const row = document.elementFromPoint(event.clientX, event.clientY)?.closest('.dline[data-line]')
+          if (row === target) return
+          clear()
+          target = row
+          if (!row || row === start || row.parentElement !== start.parentElement || row.dataset.hunk !== start.dataset.hunk) return
+          const backwards = Number(row.dataset.line) < Number(start.dataset.line)
+          const last = backwards ? start : row
+          for (let cur = backwards ? row : start; cur; cur = cur.nextElementSibling) {
+            if (cur.hasAttribute('data-line')) {
+              selected.push(cur)
+              cur.classList.add('in-range')
+            }
+            if (cur === last) break
+          }
+        }
+        function preventTouchScroll(event) {
+          if (event.cancelable) event.preventDefault()
+        }
+        button.setPointerCapture(e.pointerId)
+        if (e.pointerType === 'touch') button.addEventListener('touchmove', preventTouchScroll, { passive: false })
+        button.onpointermove = update
+        button.onpointerup = (event) => {
+          update(event)
+          if (target === start) return
+          gesture.rangeHandled = true
+          if (selected.length) openLineComment(selected)
+          else if (target) toast('Select lines within one diff hunk')
+        }
+        function finish() {
+          clear()
+          button.removeEventListener('touchmove', preventTouchScroll)
+          button.onpointermove = button.onpointerup = button.onlostpointercapture = null
+          gesture.cancelDrag = null
+        }
+        button.onlostpointercapture = finish
+        gesture.cancelDrag = () => {
+          gesture.rangeHandled = true
+          finish()
+        }
+      }
+
       // ===== Event Delegation =====
       document.addEventListener(
         'pointerdown',
         (e) => {
           activeAnchorPin = null
           activeJumpPin = null
+          if (!e.isPrimary) {
+            ptrDown?.cancelDrag?.()
+            return
+          }
           ptrDown = { x: e.clientX, y: e.clientY, hadSel: Boolean(getSelection()?.toString()) }
+          const gutter = e.target.closest('[data-line-btn]')
+          if (gutter && e.button === 0) startLineDrag(e, gutter, ptrDown)
         },
         true,
       )
-      document.addEventListener('pointercancel', () => { ptrDown = null }, true)
+      document.addEventListener('pointercancel', (e) => { if (e.isPrimary) ptrDown = null }, true)
 
       function isCleanSingleTap(e) {
         if (e.detail > 1) return false
@@ -6467,24 +6566,9 @@
         const inboxTab = t.closest('#inboxSeg button[data-inbox]')
         if (inboxTab) { inboxFilter = inboxTab.dataset.inbox; renderInbox(); return }
 
-        // Diff Gutter Line Comment Trigger ONLY (Clicking code text does NOT open composer)
         const lineBtn = t.closest('[data-line-btn]')
         if (lineBtn) {
-          const row = lineBtn.closest('.dline')
-          const card = row?.closest('.file-card')
-          const file = card?.dataset.file || selectedFile
-          const line = Number(row.dataset.line)
-          const sha = selectedCommit || data.versions.files[file] || data.head
-          const ctx = {
-            item: '',
-            commit: sha,
-            file,
-            line,
-            end_line: line,
-            quote: $('.code', row)?.textContent || '',
-            ...(!selectedCommit ? { base: data.base, head: data.head } : {}),
-          }
-          openComposer(row, ctx, { placeholder: `Comment on line ${row.dataset.num}...` })
+          if (!e.detail || !ptrDown?.rangeHandled) openLineComment([lineBtn.closest('.dline')])
           return
         }
         const ctxLineBtn = t.closest('[data-ctx-line]')

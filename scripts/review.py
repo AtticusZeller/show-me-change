@@ -1561,7 +1561,7 @@ TAILNET = IPv4Network("100.64.0.0/10")
 PUBLIC_ASSETS = {
     **{
         f"/{name}.js": "text/javascript; charset=utf-8"
-        for name in ("review-tools", "markdown", "markdown-it")
+        for name in ("review-tools", "markdown", "markdown-it", "mermaid", "diagram")
     },
     **{f"/{name}.png": "image/png" for name in ("icon-192", "icon-512", "apple-touch-icon")},
     "/icon.svg": "image/svg+xml",
