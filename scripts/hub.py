@@ -637,8 +637,6 @@ class Dashboard(Handler):
         if path == "/" and self.command == "GET":
             hub.refresh()
             return self._serve_shell(hub, active=None)
-        if path == "/manifest.webmanifest" and self.command == "GET":
-            return self.asset("manifest.webmanifest", "application/manifest+json")
         if path == "/api/pulls" and self.command == "GET":
             hub.refresh()
             params = parse_qs(query)

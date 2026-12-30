@@ -1589,6 +1589,7 @@ PUBLIC_ASSETS = {
     },
     **{f"/{name}.png": "image/png" for name in ("icon-192", "icon-512", "apple-touch-icon")},
     "/icon.svg": "image/svg+xml",
+    "/manifest.webmanifest": "application/manifest+json",
 }
 
 
@@ -1707,12 +1708,13 @@ class Handler(BaseHTTPRequestHandler):
         if port != str(self.server.server_port):
             return False
         local = self.connection.getsockname()[0]
-        if self.server.server_address[0] == "127.0.0.1":
-            return address == local
         peer = IPv4Address(self.client_address[0])
+        is_localhost = peer.is_loopback and address == "localhost"
+        if self.server.server_address[0] == "127.0.0.1":
+            return address == local or is_localhost
         if not (peer.is_loopback or peer in TAILNET or str(peer) == local):
             return False
-        if address == local or re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net", address):
+        if address == local or is_localhost or re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net", address):
             return True
         try:
             return IPv4Address(address) in TAILNET

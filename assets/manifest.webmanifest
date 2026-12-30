@@ -6,6 +6,20 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "launch_handler": {
+    "client_mode": [
+      "focus-existing",
+      "auto"
+    ]
+  },
+  "categories": [
+    "developer",
+    "productivity"
+  ],
   "background_color": "#ffffff",
   "theme_color": "#f7f8f9",
   "icons": [
