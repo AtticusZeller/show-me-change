@@ -131,6 +131,25 @@ def fixture(root):
         assert sock.connect_ex(("127.0.0.1", urlsplit(url).port)) != 0
 
 
+def drag_touch_gutter(page, card, second_finger=None):
+    card.scroll_into_view_if_needed()
+    gutter = card.locator(".dline.add .lno")
+    start, end = gutter.first.bounding_box(), gutter.last.bounding_box()
+    assert start and end
+    session = page.context.new_cdp_session(page)
+    try:
+        for step in range(9):
+            y = start["y"] + (end["y"] - start["y"]) * step / 8 + 10
+            points = [{"id": 1, "x": start["x"] + start["width"] / 2, "y": y}]
+            if second_finger is not None and step >= second_finger:
+                points.append({"id": 2, "x": start["x"] + 120, "y": y})
+            event = "touchStart" if step == 0 or step == second_finger else "touchMove"
+            session.send("Input.dispatchTouchEvent", {"type": event, "touchPoints": points})
+        session.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    finally:
+        session.detach()
+
+
 def exercise(page, url, cli, last, git, root, folder, mobile):
     def act(loc):
         if mobile:
@@ -185,6 +204,7 @@ def exercise(page, url, cli, last, git, root, folder, mobile):
         assert len(sel_text) > 0, f"Expected non-empty selection after double-click, got {sel_text!r}"
         page.evaluate("() => getSelection()?.removeAllRanges()")
 
+    expect(page.locator("[data-comment-item][title]")).to_have_count(0)
     # Add outline item comment
     if not mobile:
         page.locator('[data-comment-item="guide"]').focus()
@@ -322,7 +342,18 @@ def exercise(page, url, cli, last, git, root, folder, mobile):
     expect(doc_card.locator(".diff-body")).to_contain_text("使用说明")
 
     # Add line comment on example.txt (range mode -> c.base set; will become stale in c3)
-    act(ex_card.locator(".lno").first)
+    if mobile:
+        act(page.locator("#mPick"))
+        act(page.locator('#mDrawer .tree-file[data-open-file="example.txt"]'))
+        for second_finger in (0, 5):
+            drag_touch_gutter(page, ex_card, second_finger)
+            expect(page.locator(".composer, .draft-range, .in-range")).to_have_count(0)
+        drag_touch_gutter(page, ex_card)
+        expect(ex_card.locator(".composer")).to_contain_text("2 lines")
+        expect(ex_card.locator('.composer [type="submit"]')).to_be_in_viewport()
+        page.screenshot(path=folder / "diff-range-comment.png")
+    else:
+        act(ex_card.locator(".lno").first)
     # IME composing Escape must NOT close the composer
     ex_card.locator(".composer textarea").evaluate(
         "el => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing: true, bubbles: true, cancelable: true }))"
@@ -332,6 +363,8 @@ def exercise(page, url, cli, last, git, root, folder, mobile):
     act(ex_card.locator('.composer [type="submit"]'))
     expect(ex_card.locator(".diff-body .inline-thread")).to_contain_text("示例行需要补充边界说明。")
     if mobile:
+        note = next(c for c in cli() if c["body"] == "示例行需要补充边界说明。")
+        assert (note["source_line"], note["source_end"]) == (1, 2), note
         # Mobile persistent bottom Leave a reply... bar must NOT overflow .inline-thread boundaries
         reply_bar = ex_card.locator(".diff-body .inline-thread .c-reply-bar").first
         expect(reply_bar).to_be_visible()
@@ -2208,6 +2241,38 @@ def exercise_linear_w9c_features(browser, folder):
                 expect(page.locator('#inboxSeg button[data-inbox="resolved"]')).to_have_attribute("aria-pressed", "true")
                 expect(page.locator(".inbox-card")).to_contain_text("Overall architecture looks super clean.")
 
+                page.goto(url + "?file=scripts/app.py")
+                expect(py_card.locator(".diff-body")).to_contain_text("return 10")
+                py_card.scroll_into_view_if_needed()
+                start = py_card.locator('.dline.add[data-num="2"] .lno')
+                end = py_card.locator('.dline[data-num="4"] .lno')
+                draft = py_card.locator(".composer textarea")
+                start.drag_to(py_card.locator('.dline.add .lno').last)
+                expect(page.locator(".composer")).to_have_count(0)
+                start.drag_to(card_loc(page, "scripts/new_helper.py").locator(".lno").first)
+                expect(page.locator(".composer")).to_have_count(0)
+                end.drag_to(start)
+                expect(draft).to_be_visible()
+                draft.fill("Review this range")
+                draft.press("Escape")
+                start.click()
+                expect(draft).to_have_value("")
+                draft.press("Escape")
+                start.drag_to(end)
+                expect(draft).to_have_value("Review this range")
+                expect(py_card.locator(".composer")).to_contain_text("3 lines")
+                page.screenshot(path=folder / "diff-range-comment.png")
+                py_card.locator('.composer [type="submit"]').click()
+                expect(thread).to_contain_text("Review this range")
+                saved = next(c for c in json.loads(run(*cli, "comments")) if c["body"] == "Review this range")
+                assert (saved["source_line"], saved["source_end"], saved["side"]) == (2, 4, "new"), saved
+                assert saved["quote"] == f"+{long_line}\n+    return 10\n ", saved
+                page.locator("#inboxBtn").click()
+                jump = page.locator(f'[data-jump-cid="{saved["id"]}"]')
+                expect(jump).to_contain_text("Lines 2–4")
+                jump.click()
+                expect(py_card.locator('.dline[data-num="4"] + .inline-thread')).to_contain_text("Review this range")
+
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 assert_english_chrome(page)
                 assert not errors, errors
@@ -2217,6 +2282,85 @@ def exercise_linear_w9c_features(browser, folder):
                 server.wait(timeout=10)
 
 
+
+
+def exercise_draft_boundaries(browser, folder):
+    with TemporaryDirectory() as tmp, fixture(Path(tmp)) as (url, cli, _, git, root):
+        path = "example.txt"
+        (root / path).write_text("first\nsecond\nthird\nfourth\n", encoding="utf-8")
+        (root / "long.md").write_text("X" * 300 + "\n", encoding="utf-8")
+        git("add", path, "long.md")
+        git("commit", "-qm", "change the same patch offsets")
+        last = git("rev-parse", "HEAD")
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.set_default_timeout(5000)
+        page.goto(url + "?file=long.md")
+        md = card_loc(page, "long.md")
+        code = md.locator(".code").first
+        for width in (781, 1440):
+            page.set_viewport_size({"width": width, "height": 900})
+            code.hover()
+            modes = md.get_by_role("button", name="Show Markdown preview")
+            expect(modes).to_be_visible()
+            bounds, text = modes.bounding_box(), code.bounding_box()
+            assert bounds and text and bounds["y"] + bounds["height"] <= text["y"], (bounds, text)
+            code.click(position={"x": text["width"] - 32, "y": 30}, trial=True)
+            page.screenshot(path=folder / f"markdown-source-{width}.png")
+
+        page.goto(url + "?file=" + path)
+        card = card_loc(page, path)
+        added = card.locator(".dline.add .lno")
+        draft = card.locator(".composer textarea")
+        submit = card.get_by_role("button", name="Submit comment")
+        added.first.drag_to(added.nth(1))
+        draft.fill("Full diff only")
+        draft.press("Escape")
+        page.locator("#scopeToggle").click()
+        page.locator(f'#scopePop [data-pick-commit="{last}"]').click()
+        card.locator(".dline.del .lno").last.drag_to(added.first)
+        expect(draft).to_have_value("")
+        draft.fill("Commit only")
+        submit.click()
+        expect(card.locator(".inline-thread")).to_contain_text("Commit only")
+        page.locator("#scopeClear").click()
+        page.reload()
+        added.first.drag_to(added.nth(1))
+        expect(draft).to_have_value("Full diff only")
+        draft.press("Escape")
+
+        for same_range in (False, True):
+            held = []
+            page.route("**/api/comments", held.append, times=1)
+            added.first.drag_to(added.nth(1))
+            body = f"First request {same_range}"
+            draft.fill(body)
+            with page.expect_request("**/api/comments"):
+                submit.click()
+            expect(draft).to_be_disabled()
+            (route,) = held
+            response = route.fetch()
+            assert response.ok
+            if same_range:
+                page.keyboard.press("Escape")
+            start = 0 if same_range else 2
+            added.nth(start).drag_to(added.nth(start + 1))
+            draft.fill("Keep writing")
+            route.fulfill(response=response)
+            expect(card.locator(".inline-thread", has_text=body)).to_have_count(1)
+            expect(draft).to_be_focused()
+            expect(card.locator(f'.dline.add[data-num="{start + 2}"] + .composer textarea')).to_have_value("Keep writing")
+            draft.press("Escape")
+            page.reload()
+            added.nth(start).drag_to(added.nth(start + 1))
+            expect(draft).to_have_value("Keep writing")
+            draft.press("Escape")
+        notes = cli()
+        assert len(notes) == 3
+        commit, *full = notes
+        assert "base" not in commit and commit["quote"] == "-第二行\n+first", commit
+        assert all((n["line"], n["end_line"]) == (commit["line"], commit["end_line"]) for n in full)
+        assert all(n["head"] == last and n["quote"] == "+first\n+second" for n in full)
+        page.close()
 
 
 def exercise_qa20_regressions(browser):
@@ -2451,6 +2595,140 @@ def exercise_qa20_regressions(browser):
                 server.wait(timeout=10)
 
 
+def exercise_mermaid(browser, folder):
+    summary = '''## Summary
+
+```mermaid
+flowchart LR
+  subgraph Before["改前：规则分散"]
+    A["各处模板"]
+    B["发布规则"] -.->|"规则冲突"| A
+  end
+  subgraph After["改后：统一规则"]
+    C["公共规则"] --> D["聊天汇报"]
+    C --> E["PR 模板"]
+    C --> F["Issue 模板"]
+    G["独立检查"]
+  end
+```
+
+### 1. 统一聊天汇报、PR 与 Issue
+
+```text
+flowchart LR
+```
+
+```mermaid
+not a valid diagram
+```
+
+<details><summary>更多</summary>
+
+```mermaid
+flowchart TD
+  subgraph Input["输入"]
+    A["安全"] --> B["检查"]
+  end
+  subgraph Output["输出"]
+    C["汇总"] --> D["完成"]
+  end
+  B --> C
+  style D fill:#abf3de
+  click A "https://example.invalid/diagram"
+```
+
+</details>
+'''
+    with TemporaryDirectory() as tmp, fixture(Path(tmp)) as (url, _, _, git, root):
+        (root / "diagram.md").write_text(summary, encoding="utf-8")
+        git("add", "diagram.md")
+        git("commit", "-qm", "add diagram")
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.set_default_timeout(6000)
+        errors, bundles = [], []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+
+        def route_assets(route):
+            parsed = urlsplit(route.request.url)
+            if parsed.netloc != urlsplit(url).netloc:
+                errors.append(parsed.netloc)
+                route.abort()
+            elif parsed.path == "/api/state":
+                response = route.fetch()
+                if response.status == 304:
+                    route.fulfill(response=response)
+                else:
+                    route.fulfill(response=response, json={**response.json(), "pr_body": summary, "items": []})
+            else:
+                if parsed.path == "/mermaid.js":
+                    bundles.append(route.request.url)
+                route.continue_()
+
+        page.route("**/*", route_assets)
+        page.goto(url + "?file=diagram.md")
+        card = card_loc(page, "diagram.md")
+        expect(card.locator(".diff-body")).to_contain_text("flowchart LR")
+        assert not bundles
+        page.locator('#viewSwitch [data-view="outline"]').click()
+        desc = page.locator("#prDescBody")
+        diagram = desc.locator("img").first
+        expect(diagram).to_be_visible()
+        graph = diagram.evaluate('''img => {
+            const svg = new DOMParser().parseFromString(decodeURIComponent(img.src.split(',')[1]), 'image/svg+xml')
+            const panels = [...svg.querySelectorAll('.cluster')].map(cluster => {
+                const box = cluster.querySelector('rect')
+                const offset = cluster.closest('.root').transform.baseVal.getItem(0).matrix
+                return {top: offset.f + box.y.baseVal.value, width: box.width.baseVal.value, label: cluster.textContent}
+            }).sort((a,b) => a.top - b.top)
+            const x = label => [...svg.querySelectorAll('.node')].find(n => n.textContent.includes(label))
+                .transform.baseVal.getItem(0).matrix.e
+            return {panels, labels: svg.documentElement.textContent, edges: svg.querySelectorAll('.flowchart-link').length,
+                    dotted: svg.querySelectorAll('.edge-pattern-dotted').length, forward: x('公共规则') < x('聊天汇报')}
+        }''')
+        assert graph["edges"] == 4 and graph["dotted"] == 1 and graph["forward"], graph
+        before, after = graph["panels"]
+        assert "改前" in before["label"] and "改后" in after["label"] and before["top"] < after["top"], graph
+        assert abs(before["width"] - after["width"]) < 1, graph
+        assert all(label in graph["labels"] for label in ("改前", "改后", "规则冲突", "独立检查"))
+        expect(desc.locator("svg, script, [onclick]")).to_have_count(0)
+        desktop_width = diagram.evaluate("img => img.naturalWidth")
+        for width in (1440, 390):
+            page.set_viewport_size({"width": width, "height": 900})
+            if width == 390:
+                page.locator('#viewSwitch [data-view="files"]').click()
+                page.locator('#viewSwitch [data-view="outline"]').click()
+                expect(diagram).to_be_visible()
+                assert diagram.evaluate("img => img.naturalWidth") < desktop_width
+            expect(diagram).to_be_in_viewport(ratio=0.99)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            page.screenshot(path=folder / f"summary-mermaid-{width}.png")
+            diagram.click()
+            preview = page.locator("#sceneViewer img")
+            expect(preview).to_be_visible()
+            page.get_by_role("button", name="Actual size").click()
+            assert preview.evaluate("img => img.width === img.naturalWidth")
+            page.keyboard.press("Escape")
+        page.locator("#prDescToggle").click()
+        expect(desc.locator("h3")).to_have_text("1. 统一聊天汇报、PR 与 Issue")
+        expect(desc.locator("pre code")).to_have_text(["flowchart LR", "not a valid diagram"])
+        desc.locator("summary").click()
+        linked = desc.locator("details img")
+        expect(linked).to_be_visible()
+        assert linked.evaluate('''img => {
+            const svg = new DOMParser().parseFromString(decodeURIComponent(img.src.split(',')[1]), 'image/svg+xml')
+            return svg.querySelectorAll('.flowchart-link').length === 3 && svg.querySelectorAll('.cluster').length === 2
+                && [...svg.querySelectorAll('.node rect')].some(rect => rect.style.fill === 'rgb(171, 243, 222)')
+        }''')
+        assert len(bundles) == 1
+        for mode in ("preview", "full"):
+            page.goto(url + f"?file=diagram.md&mode={mode}")
+            expect(card.locator(".md-body img")).to_have_count(2)
+            expect(card.locator(".md-body code.language-mermaid")).to_have_text("not a valid diagram")
+        assert not errors, errors
+        page.close()
+
+
 def exercise_scene(browser, folder):
     with TemporaryDirectory() as tmp, fixture(Path(tmp)) as (url, cli, last, git, root):
         page = browser.new_page(viewport={"width": 1366, "height": 844})
@@ -2475,7 +2753,7 @@ def exercise_scene(browser, folder):
                 "label": "输出",
                 "x": 80,
                 "y": 45,
-                "text": "核对结果。",
+                "text": "核对结果。确认每一项输入都有对应的输出，检查处理前后的数值是否与示例一致，并记录需要进一步核实的差异。",
                 "commits": [last],
                 "files": ["example.txt"],
             },
@@ -2512,7 +2790,19 @@ def exercise_scene(browser, folder):
             expect(page.locator(".scene-focus:visible")).to_contain_text("先读文档。")
             pin = page.get_by_role("button", name="输出", exact=True)
             pin.click()
-            expect(page.locator(".scene-focus:visible")).to_contain_text("核对结果。")
+            focus = page.locator(".scene-focus:visible")
+            expect(focus).to_contain_text(pins[1]["text"])
+            row = focus.locator("[data-comment-item]")
+            row.hover()
+            gaps = row.evaluate(
+                """el => {
+                    const card = el.closest('.scene-focus').getBoundingClientRect()
+                    const row = el.getBoundingClientRect()
+                    return [row.left - card.left, card.right - row.right]
+                }"""
+            )
+            assert min(gaps) >= 0 and abs(gaps[0] - gaps[1]) < 1, gaps
+            assert not row.get_attribute("title")
             bounds, target = picture.bounding_box(), pin.bounding_box()
             assert abs(target["x"] + target["width"] / 2 - bounds["x"] - bounds["width"] * 0.8) < 2
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -2613,8 +2903,10 @@ def _run_viewport_suite(browser, out, width, height, *, doctor=False):
             exercise_lazy_inbox_jump(browser, folder)
             exercise_hub_single_shell(browser, url, folder)
             exercise_linear_w9c_features(browser, folder)
+            exercise_draft_boundaries(browser, folder)
             exercise_qa20_regressions(browser)
             exercise_scene(browser, folder)
+            exercise_mermaid(browser, folder)
         assert not errors, errors
     print(width, "OK")
     return False

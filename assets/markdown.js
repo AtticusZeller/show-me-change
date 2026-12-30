@@ -397,6 +397,58 @@ export function enhancePrRefs(container, options = {}) {
   return replaced
 }
 
+let diagramFrame
+
+function renderDiagram(source) {
+  if (!diagramFrame) {
+    const frame = document.createElement('iframe')
+    frame.setAttribute('sandbox', 'allow-scripts')
+    frame.style.cssText = 'position:fixed;visibility:hidden;left:0;top:0;width:100%;height:1px;border:none'
+    const nonce = crypto.getRandomValues(new Uint32Array(4)).join('')
+    frame.srcdoc = `<!doctype html>
+      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; style-src 'unsafe-inline'; base-uri 'none'">
+      <script nonce="${nonce}" src="/mermaid.js"></script>
+      <script nonce="${nonce}" src="/diagram.js"></script>`
+    diagramFrame = new Promise(resolve => {
+      frame.onload = () => resolve(frame.contentWindow)
+      document.body.append(frame)
+    })
+  }
+  return diagramFrame.then(renderer => new Promise(resolve => {
+    const { port1, port2 } = new MessageChannel()
+    port1.onmessage = ({ data }) => {
+      port1.close()
+      resolve(data)
+    }
+    renderer.postMessage(source, '*', [port2])
+  }))
+}
+
+async function renderDiagrams(body) {
+  for (const code of body.querySelectorAll('pre > code.language-mermaid')) {
+    if (!body.isConnected) return
+    const source = code.textContent
+    if (!source.trim() || source.length > 50000) continue
+    const svg = await renderDiagram(source)
+    if (!svg || !code.isConnected) continue
+    const image = new Image()
+    image.className = 'diagram-image'
+    image.alt = 'Mermaid diagram'
+    image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+    try { await image.decode() } catch { continue }
+    if (!code.isConnected) continue
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'scene-open'
+    button.setAttribute('aria-haspopup', 'dialog')
+    button.setAttribute('aria-label', 'Preview diagram')
+    button.append(image)
+    const pre = code.parentElement
+    pre.classList.add('md-diagram')
+    pre.replaceChildren(button)
+  }
+}
+
 export function render(body, source, currentPath = '', options = {}) {
   const {
     onNavigate = null,
@@ -514,6 +566,7 @@ export function render(body, source, currentPath = '', options = {}) {
     enhancePrRefs(body, { currentRepo, resolvePr, onOpenPr })
   }
 
+  renderDiagrams(body)
   return api
 }
 
