@@ -853,6 +853,19 @@
         pointer-events: none;
       }
       .pr-desc-body.md-body { max-width: none; padding: 0; font-size: 14px; line-height: 1.72; }
+      .md-body p.tight { margin: 0; }
+      [data-description-line][tabindex] {
+        cursor: pointer;
+        border-radius: 5px;
+        -webkit-tap-highlight-color: transparent;
+        transition: background 0.1s;
+      }
+      [data-description-line]:focus-visible { background: var(--accent-soft); outline: 2px solid var(--accent); }
+      @media (hover: hover) {
+        [data-description-line][tabindex]:hover { background: var(--hover); }
+      }
+      .pr-desc-card .inline-thread { margin: 8px 0; }
+      .pr-desc-card .inline-thread.hit { outline: 2px solid var(--accent); }
       .pr-desc-foot { display: flex; justify-content: flex-start; padding-top: 10px; }
       .pr-desc-toggle {
         border: 1px solid var(--border);
@@ -2173,7 +2186,7 @@
       let toastTimer = null
       let draftTimer = null
       let outlineScrollY = 0
-      let prDescExpanded = false
+      let prDescExpanded = null
       let pendingState = null
       let pendingRender = false
       let pendingHeadChanged = false
@@ -3069,7 +3082,7 @@
         batchDiffDone.clear()
         closedFolders.clear()
         fileFilterQuery = ''
-        prDescExpanded = false
+        prDescExpanded = null
         sceneFocus.clear()
         outlineScrollY = 0
         pendingState = null
@@ -3594,7 +3607,7 @@
       function renderThreadInnerHtml(c, { showOutdatedTag = false, showResolvedTag = true } = {}) {
         const agentReplied = isAgentWaiting(c)
         const outdatedTag = showOutdatedTag && c.outdated
-          ? `<span class="c-outdated-tag" title="${esc(c.outdated_reason || '')}">${c.file ? 'Outdated' : 'Item updated'}</span>`
+          ? `<span class="c-outdated-tag" title="${esc(c.outdated_reason || '')}">${c.file || c.description_line ? 'Outdated' : 'Item updated'}</span>`
           : ''
         const resolvedTag = showResolvedTag && c.resolved ? '<span class="c-resolved-tag">Resolved</span>' : ''
         const timeStr = relTime(c.created, { withAgo: true })
@@ -3643,7 +3656,8 @@
       }
 
       function renderThreadCard(c, opts = {}) {
-        return `<div class="inline-thread" data-cid="${c.id}">${renderThreadInnerHtml(c, opts)}</div>`
+        const quote = c.description_line ? `<div class="inbox-quote">${esc(c.quote)}</div>` : ''
+        return `<div class="inline-thread" data-cid="${c.id}">${quote}${renderThreadInnerHtml(c, opts)}</div>`
       }
 
       function openThreadEdit(cid) {
@@ -3872,7 +3886,7 @@
         ta.focus({ preventScroll: true })
         if (scroller) scroller.scrollLeft = prevScrollLeft
         const rect = el.getBoundingClientRect()
-        const behavior = range ? 'instant' : 'smooth'
+        const behavior = range || context.description_line ? 'instant' : 'smooth'
         if (rect.bottom > window.innerHeight - 16) window.scrollBy({ top: rect.bottom - window.innerHeight + 24, behavior })
         else if (rect.top < 110) window.scrollBy({ top: rect.top - 120, behavior })
       }
@@ -4976,7 +4990,8 @@
 
       // ===== Linear Dual-Column Overview =====
       function renderPrDescHtml() {
-        if (!hasPrBody()) return ''
+        const threads = data.comments.filter(c => c.description_line && (!c.resolved || c.id === jumpedOutlineCid))
+        if (!hasPrBody() && !threads.length) return ''
         return `<section class="pr-desc-card" id="prDescCard">
           <div class="pr-desc-clip${prDescExpanded ? '' : ' is-collapsed'}" id="prDescClip">
             <div class="pr-desc-body md-body" id="prDescBody"></div>
@@ -4984,7 +4999,35 @@
           <div class="pr-desc-foot" id="prDescFoot" hidden>
             <button type="button" class="pr-desc-toggle" id="prDescToggle">${prDescExpanded ? 'Collapse' : 'Show more'}</button>
           </div>
+          <div id="descThreads">${threads.map(c => renderThreadCard(c, { showOutdatedTag: true })).join('')}</div>
         </section>`
+      }
+
+      function mountDescriptionComments(body) {
+        if (!isRepoArchived(activePrMeta())) {
+          for (const block of body.querySelectorAll('[data-description-line]')) {
+            block.tabIndex = 0
+            block.setAttribute('aria-description', 'Press Enter or Space to comment')
+          }
+        }
+        const threads = $('#descThreads')
+        for (let i = data.comments.length - 1; i >= 0; i--) {
+          const note = data.comments[i]
+          if (!note.description_line || note.outdated) continue
+          const thread = $(`[data-cid="${note.id}"]`, threads)
+          const block = $(`[data-description-line="${note.description_line}"]`, body)
+          if (!thread || block?.dataset.quote !== note.quote) continue
+          $('.inbox-quote', thread).remove()
+          block.after(thread)
+          prDescExpanded ??= true
+          for (let el = block.closest('details'); el; el = el.parentElement.closest('details')) el.open = true
+        }
+      }
+
+      function setDescriptionExpanded(expanded) {
+        prDescExpanded = expanded
+        $('#prDescClip').classList.toggle('is-collapsed', !expanded)
+        $('#prDescToggle').textContent = expanded ? 'Collapse' : 'Show more'
       }
 
       function enhanceOverviewPrRefs() {
@@ -5021,7 +5064,8 @@
         const renderWith = (md) => {
           const opts = buildMarkdownOptions()
           if (hasDesc && bodyEl.isConnected) {
-            md.render(bodyEl, data.pr_body, '', opts)
+            md.render(bodyEl, data.pr_body, '', { ...opts, descriptionLines: true })
+            mountDescriptionComments(bodyEl)
             syncOverflow()
             if ($('code.language-mermaid', bodyEl)) {
               const observer = new ResizeObserver(() => {
@@ -5109,12 +5153,12 @@
         }
         const generalOpen = []
         for (const note of data.comments || []) {
-          if (!note.file && !note.item && !note.resolved) {
+          if (!note.file && !note.item && !note.description_line && !note.resolved) {
             generalOpen.push(note)
             continue
           }
           const ago = note.created ? relTime(note.created, { withAgo: true }) : ''
-          const target = note.file || 'overview'
+          const target = note.file || (note.description_line ? 'PR description' : 'overview')
           events.push(`<li class="act-row">
             <span class="act-ico">${SVG.comment}</span>
             <span class="act-text">
@@ -5431,9 +5475,9 @@
                 ? item.text
                 : c.item_text
                   ? c.item_text
-                  : 'Overview comment'
+                  : c.description_line ? `PR description · Line ${c.description_line}` : 'Overview comment'
             const commitTag = c.commit ? `<span class="c-commit-tag" style="flex-shrink:0">${esc(short(c.commit))}</span>` : ''
-            const isStaticResolvedGeneral = c.resolved && !c.file && !c.item
+            const isStaticResolvedGeneral = c.resolved && !c.file && !c.item && !c.description_line
             const headerHtml = isStaticResolvedGeneral
               ? `<div class="inbox-loc" style="cursor:default;color:var(--sub)" title="${esc(loc)}">
                   <span class="loc-text">${esc(loc)}</span>
@@ -5493,6 +5537,7 @@
             if (mdMod) restore()
             else Promise.resolve(ready).then(restore)
           }
+          return ready
         } else {
           renderFilesView({ scrollToSelected })
         }
@@ -5856,17 +5901,27 @@
           }
         }
         if (activeComposer || !row.isConnected || row.closest('[hidden]')) return
-        openOutlineItemComposer(row)
+        openOutlineComposer(row)
         $('.composer-err', activeComposer.el).textContent = 'Scene updated. Review the changes before resubmitting.'
       }
 
-      function openOutlineItemComposer(itemEl) {
-        const id = itemEl.dataset.commentItem
+      const outlineTarget = '[data-comment-item], [data-description-line][tabindex]'
+
+      function openOutlineComposer(row) {
+        if (row.dataset.descriptionLine) {
+          if (isRepoArchived(activePrMeta())) return
+          setDescriptionExpanded(true)
+          const line = Number(row.dataset.descriptionLine)
+          const quote = row.dataset.quote
+          const commit = data.commits.at(-1)?.sha || data.head
+          openComposer(row, { item: '', commit, description_line: line, quote }, { bare: true, draftKey: [line, quote] })
+          return
+        }
+        const id = row.dataset.commentItem
         const item = data.items.find((i) => i.id === id)
         if (!item) return
         const sha = selectedCommit || item.commits.filter((s) => bySha.has(s)).at(-1) || data.head
-        const li = itemEl.closest('.topic-item')
-        openComposer($('.item-row', li), { item: id, commit: sha, expected_item_version: data.versions.items[id] }, { bare: true, placeholder: 'Leave a comment...' })
+        openComposer(row, { item: id, commit: sha, expected_item_version: data.versions.items[id] }, { bare: true })
       }
 
       function closePrPop() {
@@ -5968,13 +6023,18 @@
       document.addEventListener(
         'pointerdown',
         (e) => {
+          cancelPendingItemClick()
           activeAnchorPin = null
           activeJumpPin = null
           if (!e.isPrimary) {
             ptrDown?.cancelDrag?.()
             return
           }
-          ptrDown = { x: e.clientX, y: e.clientY, hadSel: Boolean(getSelection()?.toString()) }
+          ptrDown = {
+            x: e.clientX, y: e.clientY,
+            touch: e.pointerType === 'touch',
+            hadSel: Boolean(getSelection()?.toString()),
+          }
           const gutter = e.target.closest('[data-line-btn]')
           if (gutter && e.button === 0) startLineDrag(e, gutter, ptrDown)
         },
@@ -6291,10 +6351,8 @@
         const retryCardBtn = t.closest('[data-retry-card]')
         if (retryCardBtn) { loadFileCard(retryCardBtn.dataset.retryCard, { force: true }); return }
         if (t.closest('#prDescToggle')) {
-          prDescExpanded = !prDescExpanded
-          $('#prDescClip')?.classList.toggle('is-collapsed', !prDescExpanded)
-          const btn = $('#prDescToggle')
-          if (btn) btn.textContent = prDescExpanded ? 'Collapse' : 'Show more'
+          setDescriptionExpanded(!prDescExpanded)
+          if (activeComposer && $('#prDescBody').contains(activeComposer.el)) closeComposer()
           return
         }
 
@@ -6582,16 +6640,15 @@
           return
         }
 
-        // Overview Topic Item Comment
-        const itemBtn = isCleanSingleTap(e) && !t.closest('a') ? t.closest('[data-comment-item]') : null
-        if (itemBtn) {
-          cancelPendingItemClick()
-          itemClickTimer = setTimeout(() => {
-            itemClickTimer = null
-            if (!itemBtn.isConnected || view !== 'outline') return
-            if (getSelection()?.toString()) return
-            openOutlineItemComposer(itemBtn)
-          }, 270)
+        const row = t.closest(outlineTarget)
+        if (row && !t.closest('a, input, .pr-ref-pill') && isCleanSingleTap(e)) {
+          if (ptrDown?.touch || e.detail === 0) openOutlineComposer(row)
+          else {
+            itemClickTimer = setTimeout(() => {
+              itemClickTimer = null
+              if (row.isConnected && !getSelection()?.toString()) openOutlineComposer(row)
+            }, 270)
+          }
           return
         }
 
@@ -6697,6 +6754,18 @@
             view = 'files'
             prevView = 'files'
             renderView({ push: true })
+          } else if (c.description_line) {
+            jumpedOutlineCid = c.resolved ? c.id : null
+            jumpedOutlineScope = `${apiBase}:${data.review || ''}`
+            prDescExpanded = true
+            view = prevView = 'outline'
+            await renderView({ push: true })
+            const thread = $(`#prDescCard .inline-thread[data-cid="${c.id}"]`)
+            if (thread) {
+              thread.classList.add('hit')
+              thread.scrollIntoView({ block: 'center' })
+              setTimeout(() => thread.classList.remove('hit'), 1600)
+            }
           } else if (c.item) {
             const item = data.items.find((i) => i.id === c.item)
             if (!item || !visibleInOverview(item)) {
@@ -6814,6 +6883,7 @@
 
       document.addEventListener('keydown', (e) => {
         if (sceneViewer.open || e.isComposing || e.keyCode === 229) return
+        cancelPendingItemClick()
 
         if (e.target.classList?.contains('c-reply-input')) {
           if ((e.key === 'Enter' && !e.shiftKey) || isCommentSubmitKey(e, false)) {
@@ -6909,9 +6979,9 @@
           updateShellModeClasses()
           return
         }
-        if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-comment-item]')) {
+        if ((e.key === 'Enter' || e.key === ' ') && e.target.matches(outlineTarget)) {
           e.preventDefault()
-          openOutlineItemComposer(e.target)
+          openOutlineComposer(e.target)
           return
         }
         if (view === 'files' && (e.key === 'j' || e.key === 'k')) {
