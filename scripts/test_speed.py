@@ -2615,6 +2615,8 @@ def test_pwa_manifest_public_assets_and_localhost_loopback():
 
         h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
         h.pages["demo/alpha"] = {"prs": [], "updated": 1}
+        h.next_sync = 9999999999
+        h.refresh = lambda manual=False: None
         with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
             srv.hub = h
             t = Thread(target=srv.serve_forever, daemon=True)

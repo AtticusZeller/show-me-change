@@ -3432,7 +3432,6 @@
 
       function syncInstallAppButton() {
         const standalone = isStandaloneApp()
-        document.body.classList.toggle('is-standalone', standalone)
         const btn = $('#installAppBtn')
         if (!btn) return
         if (isHubMode) {

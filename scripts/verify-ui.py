@@ -3539,7 +3539,7 @@ def exercise_desktop_pwa_install(browser, url):
     )
     try:
         standalone_page.goto(url)
-        expect(standalone_page.locator("body")).to_have_class(re.compile(r"\bis-standalone\b"))
+        expect(standalone_page.locator("#prTitle")).to_have_text("审阅使用说明")
         standalone_page.evaluate(
             """() => {
                 const ev = new Event('beforeinstallprompt', { cancelable: true })
