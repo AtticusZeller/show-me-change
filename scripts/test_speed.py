@@ -16,6 +16,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
+from threading import Thread
 
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
@@ -2551,6 +2552,280 @@ def test_w9d_add_comment_reuses_diff_cache():
         finally:
             review._raw_range_diff = orig_raw_range
 
+
+
+def test_pwa_manifest_public_assets_and_localhost_loopback():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        repo = root / "repo"
+        repo.mkdir()
+        git(repo, "init", "-qb", "main")
+        git(repo, "config", "user.name", "Test")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "remote", "add", "origin", "https://github.com/demo/alpha.git")
+        git(repo, "commit", "--allow-empty", "-qm", "base")
+        git(repo, "switch", "-qc", "topic")
+        (repo / "a.txt").write_text("hi\n")
+        git(repo, "add", ".")
+        git(repo, "commit", "-qm", "change")
+
+        rev = review.Review(str(repo), "pwa")
+        src = {"repo": rev.repo, "base": "main", "head": "topic", "title": "PWA", "pr": None}
+        with rev.state(write=True, source=src, include_stats=True):
+            pass
+
+        with review.ThreadingHTTPServer(("127.0.0.1", 0), review.Handler) as srv:
+            srv.review = rev
+            t = Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                for host_hdr in (f"127.0.0.1:{srv.server_port}", f"localhost:{srv.server_port}"):
+                    conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+                    try:
+                        conn.request("GET", "/manifest.webmanifest", headers={"Host": host_hdr})
+                        resp = conn.getresponse()
+                        body = resp.read()
+                        assert resp.status == 200, (host_hdr, resp.status, body)
+                        assert resp.getheader("Content-Type") == "application/manifest+json"
+                        etag = resp.getheader("ETag")
+                        assert etag
+                        manifest = json.loads(body)
+                        assert manifest["id"] == "/"
+                        assert manifest["start_url"] == "/"
+                        assert manifest["scope"] == "/"
+                        assert manifest["display"] == "standalone"
+                        assert "standalone" in manifest["display_override"]
+                        assert "focus-existing" in manifest["launch_handler"]["client_mode"]
+                        sizes = {icon["sizes"] for icon in manifest["icons"]}
+                        assert {"192x192", "512x512"}.issubset(sizes)
+
+                        conn.request(
+                            "GET",
+                            "/manifest.webmanifest",
+                            headers={"Host": host_hdr, "If-None-Match": etag},
+                        )
+                        r304 = conn.getresponse()
+                        r304.read()
+                        assert r304.status == 304
+                    finally:
+                        conn.close()
+            finally:
+                srv.shutdown()
+                t.join(timeout=5)
+
+        h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+        h.pages["demo/alpha"] = {"prs": [], "updated": 1}
+        h.next_sync = 9999999999
+        h.refresh = lambda manual=False: None
+        with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
+            srv.hub = h
+            t = Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+                try:
+                    conn.request("GET", "/", headers={"Host": f"localhost:{srv.server_port}"})
+                    r_home = conn.getresponse()
+                    r_home.read()
+                    assert r_home.status == 200
+                    conn.request("GET", "/manifest.webmanifest", headers={"Host": f"localhost:{srv.server_port}"})
+                    r_man = conn.getresponse()
+                    r_man.read()
+                    assert r_man.status == 200
+                    assert r_man.getheader("Content-Type") == "application/manifest+json"
+                finally:
+                    conn.close()
+            finally:
+                srv.shutdown()
+                t.join(timeout=5)
+
+    class _FakeConn:
+        def __init__(self, local_ip):
+            self._local_ip = local_ip
+
+        def getsockname(self):
+            return (self._local_ip, 42739)
+
+    class _FakeServer:
+        def __init__(self, bind_ip, port=42739):
+            self.server_address = (bind_ip, port)
+            self.server_port = port
+
+    def check_host(bind_ip, local_ip, peer_ip, host):
+        dummy = object.__new__(review.Handler)
+        dummy.server = _FakeServer(bind_ip)
+        dummy.connection = _FakeConn(local_ip)
+        dummy.client_address = (peer_ip, 54321)
+        return dummy.allowed_host(host)
+
+    assert check_host("127.0.0.1", "127.0.0.1", "127.0.0.1", "localhost:42739")
+    assert check_host("0.0.0.0", "127.0.0.1", "127.0.0.1", "localhost:42739")
+    assert not check_host("0.0.0.0", "100.64.0.2", "100.64.0.9", "localhost:42739")
+    assert not check_host("127.0.0.1", "127.0.0.1", "127.0.0.1", "example.org:42739")
+
+
+def test_loopback_tailscale_serve_https_proxy_origin_and_forged_headers():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        repo = root / "repo"
+        repo.mkdir()
+        git(repo, "init", "-qb", "main")
+        git(repo, "config", "user.name", "Test")
+        git(repo, "config", "user.email", "t@example.invalid")
+        git(repo, "remote", "add", "origin", "https://github.com/demo/alpha.git")
+        git(repo, "commit", "--allow-empty", "-qm", "base")
+        git(repo, "switch", "-qc", "topic")
+        (repo / "a.txt").write_text("hi\n")
+        git(repo, "add", ".")
+        git(repo, "commit", "-qm", "change")
+
+        h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+        h.pages["demo/alpha"] = {"prs": [], "updated": 1}
+        h.next_sync = 9999999999
+        h.refresh = lambda manual=False: None
+        with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
+            srv.hub = h
+            t = Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            try:
+                def send(method, path, headers, body=b""):
+                    conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
+                    try:
+                        conn.request(method, path, body=body, headers=headers)
+                        resp = conn.getresponse()
+                        data = resp.read()
+                        return resp.status, data
+                    finally:
+                        conn.close()
+
+                ts_host = "show-me-change.tail1234.ts.net"
+                ts_origin = f"https://{ts_host}"
+                upstream = f"127.0.0.1:{srv.server_port}"
+
+                # 1. tailscale serve default proxy (Host rewritten to 127.0.0.1:<port>)
+                st, _ = send(
+                    "GET",
+                    "/manifest.webmanifest",
+                    {"Host": upstream, "X-Forwarded-Proto": "https", "X-Forwarded-Host": ts_host},
+                )
+                assert st == 200, st
+                st, _ = send(
+                    "POST",
+                    "/api/sync",
+                    {
+                        "Host": upstream,
+                        "Origin": ts_origin,
+                        "Sec-Fetch-Site": "same-origin",
+                        "Content-Type": "application/json",
+                        "X-Forwarded-Proto": "https",
+                        "X-Forwarded-Host": ts_host,
+                    },
+                    b"{}",
+                )
+                assert st == 200, st
+
+                # 2. Preserved Host + :443 normalization + custom HTTPS port
+                st, _ = send(
+                    "GET",
+                    "/",
+                    {"Host": ts_host, "X-Forwarded-Proto": "https", "X-Forwarded-Host": f"{ts_host}:443"},
+                )
+                assert st == 200, st
+                st, _ = send(
+                    "POST",
+                    "/api/sync",
+                    {
+                        "Host": upstream,
+                        "Origin": f"{ts_origin}:8443",
+                        "Sec-Fetch-Site": "same-origin",
+                        "Content-Type": "application/json",
+                        "X-Forwarded-Proto": "https",
+                        "X-Forwarded-Host": f"{ts_host}:8443",
+                    },
+                    b"{}",
+                )
+                assert st == 200, st
+
+                # 3. Reject mismatched Origin, non-ts.net X-Forwarded-Host, HTTP proto, invalid port, cross-site
+                for bad_headers in (
+                    {
+                        "Host": upstream,
+                        "Origin": "https://evil.example",
+                        "Sec-Fetch-Site": "same-origin",
+                        "Content-Type": "application/json",
+                        "X-Forwarded-Proto": "https",
+                        "X-Forwarded-Host": ts_host,
+                    },
+                    {
+                        "Host": upstream,
+                        "Origin": f"http://{upstream}",
+                        "Sec-Fetch-Site": "same-origin",
+                        "Content-Type": "application/json",
+                        "X-Forwarded-Proto": "https",
+                        "X-Forwarded-Host": ts_host,
+                    },
+                    {
+                        "Host": upstream,
+                        "Origin": "https://evil.ts.net.attacker.com",
+                        "Sec-Fetch-Site": "same-origin",
+                        "Content-Type": "application/json",
+                        "X-Forwarded-Proto": "https",
+                        "X-Forwarded-Host": "evil.ts.net.attacker.com",
+                    },
+                    {
+                        "Host": upstream,
+                        "Origin": ts_origin,
+                        "Sec-Fetch-Site": "same-origin",
+                        "Content-Type": "application/json",
+                        "X-Forwarded-Proto": "http",
+                        "X-Forwarded-Host": ts_host,
+                    },
+                    {
+                        "Host": upstream,
+                        "Origin": f"{ts_origin}:70000",
+                        "Sec-Fetch-Site": "same-origin",
+                        "Content-Type": "application/json",
+                        "X-Forwarded-Proto": "https",
+                        "X-Forwarded-Host": f"{ts_host}:70000",
+                    },
+                    {
+                        "Host": upstream,
+                        "Origin": ts_origin,
+                        "Sec-Fetch-Site": "cross-site",
+                        "Content-Type": "application/json",
+                        "X-Forwarded-Proto": "https",
+                        "X-Forwarded-Host": ts_host,
+                    },
+                ):
+                    st, _ = send("POST", "/api/sync", bad_headers, b"{}")
+                    assert st == 403, (bad_headers, st)
+            finally:
+                srv.shutdown()
+                t.join(timeout=5)
+
+    # 4. Non-loopback peer cannot spoof X-Forwarded-Proto / X-Forwarded-Host
+    from email.message import Message
+
+    def check_forwarded(peer_ip, proto, fhost):
+        dummy = object.__new__(review.Handler)
+        dummy.connection = object()
+        dummy.client_address = (peer_ip, 54321)
+        msg = Message()
+        if proto is not None:
+            for v in (proto if isinstance(proto, list) else [proto]):
+                msg["X-Forwarded-Proto"] = v
+        if fhost is not None:
+            for v in (fhost if isinstance(fhost, list) else [fhost]):
+                msg["X-Forwarded-Host"] = v
+        dummy.headers = msg
+        return dummy.forwarded_ts_origin()
+
+    assert check_forwarded("127.0.0.1", "https", "show-me-change.tail1234.ts.net") == "https://show-me-change.tail1234.ts.net"
+    assert check_forwarded("127.0.0.1", "https", "show-me-change.tail1234.ts.net:443") == "https://show-me-change.tail1234.ts.net"
+    assert check_forwarded("100.64.0.9", "https", "show-me-change.tail1234.ts.net") is None
+    assert check_forwarded("127.0.0.1", ["https", "https"], "show-me-change.tail1234.ts.net") is None
+    assert check_forwarded("127.0.0.1", "https", ["a.ts.net", "b.ts.net"]) is None
+    assert check_forwarded("127.0.0.1", "https", "a.ts.net:0443") is None
 
 def load_tests(loader, tests, pattern):
     return unittest.TestSuite(

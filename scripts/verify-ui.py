@@ -3481,6 +3481,79 @@ def exercise_scene(browser, folder):
         page.close()
 
 
+def exercise_desktop_pwa_install(browser, url):
+    page = browser.new_page(viewport={"width": 1366, "height": 844})
+    page.set_default_timeout(6000)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.on("response", lambda r: errors.append([r.status, r.url]) if _is_unexpected_http_error(r) else None)
+    try:
+        page.goto(url)
+        expect(page.locator("#prTitle")).to_have_text("审阅使用说明")
+        expect(page.locator('head link[rel="manifest"]')).to_have_attribute("href", "/manifest.webmanifest")
+        expect(page.locator('head meta[name="application-name"]')).to_have_attribute("content", "Show Me Change")
+        expect(page.locator('head meta[name="mobile-web-app-capable"]')).to_have_attribute("content", "yes")
+        expect(page.locator('head meta[name="apple-mobile-web-app-capable"]')).to_have_attribute("content", "yes")
+        man_resp = page.request.get(url + "/manifest.webmanifest")
+        assert man_resp.status == 200
+        assert "application/manifest+json" in man_resp.headers.get("content-type", "")
+
+        install_btn = page.locator(".chrome-right #installAppBtn")
+        expect(install_btn).to_be_hidden()
+        page.evaluate(
+            """() => {
+                window.__pwaPromptCalls = 0
+                const ev = new Event('beforeinstallprompt', { cancelable: true })
+                ev.prompt = () => {
+                    window.__pwaPromptCalls += 1
+                    return Promise.resolve()
+                }
+                ev.userChoice = Promise.resolve({ outcome: 'dismissed', platform: 'web' })
+                window.dispatchEvent(ev)
+            }"""
+        )
+        expect(install_btn).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        install_btn.click()
+        assert page.evaluate("() => window.__pwaPromptCalls === 1")
+        expect(install_btn).to_be_hidden()
+        assert not errors, errors
+    finally:
+        page.close()
+
+    standalone_page = browser.new_page(viewport={"width": 1366, "height": 844})
+    standalone_page.set_default_timeout(6000)
+    standalone_errors = []
+    standalone_page.on("pageerror", lambda e: standalone_errors.append(str(e)))
+    standalone_page.add_init_script(
+        """(() => {
+            const orig = window.matchMedia.bind(window)
+            window.matchMedia = (q) => {
+                if (q === '(display-mode: standalone)') {
+                    return { matches: true, media: q, addEventListener() {}, removeEventListener() {} }
+                }
+                return orig(q)
+            }
+        })()"""
+    )
+    try:
+        standalone_page.goto(url)
+        expect(standalone_page.locator("#prTitle")).to_have_text("审阅使用说明")
+        standalone_page.evaluate(
+            """() => {
+                const ev = new Event('beforeinstallprompt', { cancelable: true })
+                ev.prompt = () => Promise.resolve()
+                ev.userChoice = Promise.resolve({ outcome: 'accepted', platform: 'web' })
+                window.dispatchEvent(ev)
+            }"""
+        )
+        expect(standalone_page.locator("#installAppBtn")).to_be_hidden()
+        assert not standalone_errors, standalone_errors
+    finally:
+        standalone_page.close()
+
+
 def _run_viewport_suite(browser, out, width, height, *, doctor=False):
     folder = out / str(width)
     folder.mkdir()
@@ -3514,6 +3587,7 @@ def _run_viewport_suite(browser, out, width, height, *, doctor=False):
             exercise_qa20_regressions(browser)
             exercise_scene(browser, folder)
             exercise_mermaid(browser, folder)
+            exercise_desktop_pwa_install(browser, url)
         assert not errors, errors
     print(width, "OK")
     return False

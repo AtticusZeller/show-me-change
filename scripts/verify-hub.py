@@ -593,9 +593,41 @@ else:
                 expect(desktop.locator("#hubSyncBtn")).not_to_have_class(re.compile(r"\bspin\b"))
                 assert desktop.evaluate("() => window.__hubNoReload") == "yes"
 
-                # Manifest asset is linked and served with HTTP 200
+                # Manifest asset is linked, served with desktop PWA fields, and localhost loopback works
                 expect(desktop.locator('head link[rel="manifest"]')).to_have_attribute("href", "/manifest.webmanifest")
-                assert desktop.request.get(url + "/manifest.webmanifest").status == 200
+                man_resp = desktop.request.get(url + "/manifest.webmanifest")
+                assert man_resp.status == 200
+                assert "application/manifest+json" in man_resp.headers.get("content-type", "")
+                man_json = man_resp.json()
+                assert man_json["display"] == "standalone"
+                assert "focus-existing" in man_json.get("launch_handler", {}).get("client_mode", [])
+                localhost_url = url.replace("http://127.0.0.1:", "http://localhost:")
+                assert desktop.request.get(localhost_url + "/").status == 200
+                assert desktop.request.get(localhost_url + "/manifest.webmanifest").status == 200
+
+                # Desktop PWA in-app quick-install button lifecycle in Hub sidebar header
+                install_btn = desktop.locator("#hubHead #installAppBtn")
+                expect(install_btn).to_be_hidden()
+                desktop.evaluate(
+                    """() => {
+                        window.__pwaPromptCalls = 0
+                        const ev = new Event('beforeinstallprompt', { cancelable: true })
+                        ev.prompt = () => {
+                            window.__pwaPromptCalls += 1
+                            return Promise.resolve()
+                        }
+                        ev.userChoice = Promise.resolve({ outcome: 'accepted', platform: 'web' })
+                        window.dispatchEvent(ev)
+                    }"""
+                )
+                expect(install_btn).to_be_visible()
+                assert desktop.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                desktop.screenshot(path=out / "1440x900-install-ready.png")
+                install_btn.click()
+                assert desktop.evaluate("() => window.__pwaPromptCalls === 1")
+                expect(install_btn).to_be_hidden()
+                desktop.evaluate("() => window.dispatchEvent(new Event('appinstalled'))")
+                expect(desktop.locator("#toast")).to_contain_text("App installed")
 
                 # 10. Mobile 390 / 320 / 844x390 drawer, frontmatter XSS, and zero overflow
                 phone = open_mobile_hub(390, 844)
