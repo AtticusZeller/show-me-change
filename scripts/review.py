@@ -92,7 +92,7 @@ def _merge_base(repo, base, head):
 
 PR_VIEW_FIELDS = (
     "baseRefOid,headRefOid,title,url,body,state,isDraft,author,"
-    "baseRefName,headRefName,mergeable,mergeStateStatus,reviewDecision"
+    "baseRefName,headRefName,isCrossRepository,mergeable,mergeStateStatus,reviewDecision"
 )
 
 DEFAULT_PR_META = {
@@ -102,6 +102,7 @@ DEFAULT_PR_META = {
     "author": None,
     "baseRefName": None,
     "headRefName": None,
+    "isCrossRepository": None,
     "mergeable": None,
     "mergeStateStatus": None,
     "reviewDecision": None,
@@ -201,6 +202,7 @@ def _extract_pr_info(pr, repo_flags=None):
         "author": author,
         "baseRefName": _opt_str(pr.get("baseRefName")),
         "headRefName": _opt_str(pr.get("headRefName")),
+        "isCrossRepository": pr.get("isCrossRepository") if isinstance(pr.get("isCrossRepository"), bool) else None,
         "mergeable": _opt_str(pr.get("mergeable")),
         "mergeStateStatus": _opt_str(pr.get("mergeStateStatus")),
         "reviewDecision": _opt_str(pr.get("reviewDecision")),

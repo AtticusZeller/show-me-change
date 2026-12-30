@@ -331,6 +331,7 @@ else:
                     "author": "alice",
                     "baseRefName": "main",
                     "headRefName": "topic",
+                    "isCrossRepository": None,
                     "mergeable": "MERGEABLE",
                     "mergeStateStatus": "CLEAN",
                     "reviewDecision": "REVIEW_REQUIRED",
@@ -810,12 +811,46 @@ print(Path({str(resp_file)!r}).read_text())
             git(repo, "config", "user.name", "Test")
             git(repo, "config", "user.email", "t@example.invalid")
             git(repo, "commit", "--allow-empty", "-qm", "base")
-            assert "changedFiles" in hub.Hub._SLIM_KEYS
+            for key in (
+                "changedFiles",
+                "baseRefName",
+                "headRefName",
+                "isCrossRepository",
+                "mergeable",
+                "mergeStateStatus",
+                "reviewDecision",
+            ):
+                assert key in hub.Hub._SLIM_KEYS, key
             h = hub.Hub({"demo/old": repo}, root / "cache", 180)
             h.pages["demo/old"] = {"prs": [dict(prs[0], changedFiles=29)], "updated": 1}
             slim_open = h.snapshot("open", slim=True)["repositories"][0]["prs"]
             assert len(slim_open) == 1 and slim_open[0]["changedFiles"] == 29, slim_open
-            assert "headRefOid" not in slim_open[0] and "url" not in slim_open[0], slim_open[0]
+            assert "headRefOid" not in slim_open[0] and "url" not in slim_open[0], slim_open
+            assert h.update_pr_state(
+                "demo/old",
+                prs[0]["number"],
+                "OPEN",
+                pr_meta={
+                    "baseRefName": "main",
+                    "headRefName": "feat/stack-root",
+                    "isCrossRepository": False,
+                    "mergeable": "MERGEABLE",
+                    "mergeStateStatus": "CLEAN",
+                    "reviewDecision": "CHANGES_REQUESTED",
+                },
+            )
+            slim_after = h.snapshot("open", slim=True)["repositories"][0]["prs"][0]
+            assert slim_after["baseRefName"] == "main" and slim_after["headRefName"] == "feat/stack-root", slim_after
+            assert slim_after["isCrossRepository"] is False, slim_after
+            assert slim_after["reviewDecision"] == "CHANGES_REQUESTED", slim_after
+            assert h.update_pr_state(
+                "demo/old",
+                prs[0]["number"],
+                "OPEN",
+                pr_meta={"reviewDecision": None},
+            )
+            slim_cleared = h.snapshot("open", slim=True)["repositories"][0]["prs"][0]
+            assert slim_cleared["reviewDecision"] is None, slim_cleared[0]
 
             h.pages["demo/old"] = {"prs": prs2, "updated": 1}
             assert h.snapshot("open", slim=True)["repositories"][0]["prs"] == []

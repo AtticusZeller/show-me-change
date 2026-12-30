@@ -302,14 +302,18 @@ def verify_hub_viewports(
             local_chk = count_local_cards(page)
             if local_chk["total"] > 0:
                 vp_errors.append(f"hub {vp_label} found Local cards/badges: {local_chk}")
-            archived_in_open = page.locator('[data-hub-group="open"] .hub-sig.is-archived').count()
+            archived_in_open = page.locator(
+                '[data-hub-group="ready"] .hub-sig.is-archived, [data-hub-group="open"] .hub-sig.is-archived'
+            ).count()
             if archived_in_open > 0:
-                vp_errors.append(f"hub {vp_label} found {archived_in_open} archived PRs inside Open group")
+                vp_errors.append(f"hub {vp_label} found {archived_in_open} archived PRs inside Ready/Open groups")
             zh_chk = find_legacy_zh_chrome(page)
             if zh_chk:
                 vp_errors.append(f"hub {vp_label} legacy Chinese controls: {zh_chk}")
 
-            open_count = page.locator('[data-hub-group="open"] .hub-pr-item').count()
+            open_count = page.locator(
+                '[data-hub-group="ready"] .hub-pr-item, [data-hub-group="open"] .hub-pr-item'
+            ).count()
             merged_count = page.locator('[data-hub-group="merged"] .hub-pr-item').count()
 
             shot_name = f"hub-{vp_label}.png"
@@ -362,7 +366,9 @@ def verify_hub_viewports(
             # Desktop: verify left Reviews sidebar zero-reload PR switch (pushState)
             if width > 900 and open_count >= 2:
                 page.evaluate("() => { window.__liveShellToken = 'same-doc' }")
-                other = page.locator('[data-hub-group="open"] .hub-pr-item:not(.is-active)').first
+                other = page.locator(
+                    '[data-hub-group="ready"] .hub-pr-item:not(.is-active), [data-hub-group="open"] .hub-pr-item:not(.is-active)'
+                ).first
                 target_href = other.get_attribute("href") or ""
                 other.click()
                 page.wait_for_function(

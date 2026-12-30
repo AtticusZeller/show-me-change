@@ -24,6 +24,12 @@ EXPECTED_KEYS = {
     "additions",
     "deletions",
     "changedFiles",
+    "baseRefName",
+    "headRefName",
+    "isCrossRepository",
+    "mergeable",
+    "mergeStateStatus",
+    "reviewDecision",
     "author",
 }
 
@@ -81,6 +87,12 @@ def make_node(
     additions: int = 10,
     deletions: int = 2,
     changed_files: int = 1,
+    base_ref: str = "main",
+    head_ref: str | None = None,
+    is_cross_repo: bool = False,
+    mergeable: str = "MERGEABLE",
+    merge_state_status: str = "CLEAN",
+    review_decision: str | None = None,
 ) -> dict:
     return {
         "number": number,
@@ -92,6 +104,12 @@ def make_node(
         "additions": additions,
         "deletions": deletions,
         "changedFiles": changed_files,
+        "baseRefName": base_ref,
+        "headRefName": head_ref if head_ref is not None else f"feat/pr-{number}",
+        "isCrossRepository": is_cross_repo,
+        "mergeable": mergeable,
+        "mergeStateStatus": merge_state_status,
+        "reviewDecision": review_decision,
         "author": None if author is None else {"login": author},
     }
 
@@ -317,6 +335,78 @@ class GithubSyncTests(unittest.TestCase):
         self.assertEqual(by_num[3]["state"], "OPEN")
         self.assertEqual(by_num[4]["state"], "MERGED")
         self.assertEqual(by_num[0]["state"], "MERGED")
+
+    def test_legacy_open_cache_without_merge_fields_backfills_across_pages(self) -> None:
+        legacy_cached = [
+            {
+                "number": 10,
+                "title": "recent #10",
+                "url": "https://github.com/octo/demo/pull/10",
+                "state": "OPEN",
+                "isDraft": False,
+                "updatedAt": "2026-12-25T10:00:00Z",
+                "additions": 1,
+                "deletions": 0,
+                "changedFiles": 1,
+                "author": "octocat",
+            },
+            {
+                "number": 5,
+                "title": "older open #5",
+                "url": "https://github.com/octo/demo/pull/5",
+                "state": "OPEN",
+                "isDraft": False,
+                "updatedAt": "2026-12-20T05:00:00Z",
+                "additions": 2,
+                "deletions": 1,
+                "changedFiles": 1,
+                "author": "octocat",
+            },
+        ]
+        responses = {
+            "__FIRST__": {
+                "stdout": make_page(
+                    [
+                        make_node(
+                            10,
+                            "2026-12-25T10:00:00Z",
+                            base_ref="feat/pr-5",
+                            head_ref="feat/pr-10",
+                            merge_state_status="CLEAN",
+                        ),
+                        make_node(8, "2026-12-24T08:00:00Z", state="MERGED"),
+                    ],
+                    has_next=True,
+                    end_cursor="c1",
+                )
+            },
+            "c1": {
+                "stdout": make_page(
+                    [
+                        make_node(
+                            5,
+                            "2026-12-20T05:00:00Z",
+                            base_ref="main",
+                            head_ref="feat/pr-5",
+                            is_cross_repo=True,
+                            mergeable="CONFLICTING",
+                            merge_state_status="DIRTY",
+                        ),
+                    ],
+                    has_next=True,
+                    end_cursor="c2",
+                )
+            },
+            "c2": {"exit_code": 1, "stderr": "should stop once legacy open PRs are backfilled"},
+        }
+        with self._run_with_fake_gh(responses):
+            updated = github_sync.sync("octo/demo", previous=legacy_cached)
+        self.assertEqual(len(self._calls()), 2)
+        by_num = {item["number"]: item for item in updated}
+        self.assertEqual(by_num[10]["baseRefName"], "feat/pr-5")
+        self.assertEqual(by_num[5]["isCrossRepository"], True)
+        self.assertEqual(by_num[5]["mergeable"], "CONFLICTING")
+        self.assertEqual(by_num[5]["mergeStateStatus"], "DIRTY")
 
     def test_empty_previous_triggers_full_sync(self) -> None:
         responses = {
