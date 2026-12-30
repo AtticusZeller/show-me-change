@@ -2691,7 +2691,8 @@ flowchart TD
         assert "改前" in before["label"] and "改后" in after["label"] and before["top"] < after["top"], graph
         assert abs(before["width"] - after["width"]) < 1, graph
         assert all(label in graph["labels"] for label in ("改前", "改后", "规则冲突", "独立检查"))
-        expect(desc.locator("svg, script, [onclick]")).to_have_count(0)
+        unsafe = desc.locator("svg:not(button.desc-comment > svg:only-child), script, [onclick]")
+        expect(unsafe).to_have_count(0)
         desktop_width = diagram.evaluate("img => img.naturalWidth")
         for width in (1440, 390):
             page.set_viewport_size({"width": width, "height": 900})
@@ -2720,6 +2721,8 @@ flowchart TD
             return svg.querySelectorAll('.flowchart-link').length === 3 && svg.querySelectorAll('.cluster').length === 2
                 && [...svg.querySelectorAll('.node rect')].some(rect => rect.style.fill === 'rgb(171, 243, 222)')
         }''')
+        expect(unsafe).to_have_count(0)
+        expect(desc.locator(".composer")).to_have_count(0)
         assert len(bundles) == 1
         for mode in ("preview", "full"):
             page.goto(url + f"?file=diagram.md&mode={mode}")
