@@ -853,6 +853,20 @@
         pointer-events: none;
       }
       .pr-desc-body.md-body { max-width: none; padding: 0; font-size: 14px; line-height: 1.72; }
+      [data-description-line]:has(.desc-comment) { position: relative; cursor: pointer; padding-right: 34px; min-height: 26px; }
+      .md-body p.tight { margin: 0; }
+      .desc-comment {
+        position: absolute; right: 0; top: 0; width: 32px; height: 26px;
+        display: grid; place-items: center; border: none; border-radius: 6px;
+        background: transparent; color: var(--faint); cursor: pointer;
+      }
+      .desc-comment svg { width: 15px; height: 15px; }
+      @media (hover: hover) and (pointer: fine) {
+        [data-description-line]:not(:hover) .desc-comment:not(:focus-visible) { opacity: 0; }
+      }
+      [data-description-line]:hover .desc-comment, .desc-comment:focus-visible { color: var(--accent); background: var(--accent-soft); }
+      .pr-desc-card .inline-thread { margin: 8px 0; }
+      .pr-desc-card .inline-thread.hit { outline: 2px solid var(--accent); }
       .pr-desc-foot { display: flex; justify-content: flex-start; padding-top: 10px; }
       .pr-desc-toggle {
         border: 1px solid var(--border);
@@ -3594,7 +3608,7 @@
       function renderThreadInnerHtml(c, { showOutdatedTag = false, showResolvedTag = true } = {}) {
         const agentReplied = isAgentWaiting(c)
         const outdatedTag = showOutdatedTag && c.outdated
-          ? `<span class="c-outdated-tag" title="${esc(c.outdated_reason || '')}">${c.file ? 'Outdated' : 'Item updated'}</span>`
+          ? `<span class="c-outdated-tag" title="${esc(c.outdated_reason || '')}">${c.file || c.description_line ? 'Outdated' : 'Item updated'}</span>`
           : ''
         const resolvedTag = showResolvedTag && c.resolved ? '<span class="c-resolved-tag">Resolved</span>' : ''
         const timeStr = relTime(c.created, { withAgo: true })
@@ -3643,7 +3657,8 @@
       }
 
       function renderThreadCard(c, opts = {}) {
-        return `<div class="inline-thread" data-cid="${c.id}">${renderThreadInnerHtml(c, opts)}</div>`
+        const quote = c.description_line ? `<div class="inbox-quote">${esc(c.quote)}</div>` : ''
+        return `<div class="inline-thread" data-cid="${c.id}">${quote}${renderThreadInnerHtml(c, opts)}</div>`
       }
 
       function openThreadEdit(cid) {
@@ -3823,7 +3838,9 @@
               if (activeComposer?.el !== el) return
               let conflictMsg = ''
               if (refreshed && data) {
-                if (context.item && !context.file) {
+                if (context.description_line) {
+                  conflictMsg = 'PR description changed. Copy your draft and reopen the updated paragraph.'
+                } else if (context.item && !context.file) {
                   const latestVer = data.versions.items[context.item]
                   const latestItem = data.items.find((i) => i.id === context.item)
                   if (el.closest('.scene-focus') || latestItem?.scene) {
@@ -4976,7 +4993,8 @@
 
       // ===== Linear Dual-Column Overview =====
       function renderPrDescHtml() {
-        if (!hasPrBody()) return ''
+        const threads = data.comments.filter(c => c.description_line && (!c.resolved || c.id === jumpedOutlineCid))
+        if (!hasPrBody() && !threads.length) return ''
         return `<section class="pr-desc-card" id="prDescCard">
           <div class="pr-desc-clip${prDescExpanded ? '' : ' is-collapsed'}" id="prDescClip">
             <div class="pr-desc-body md-body" id="prDescBody"></div>
@@ -4984,7 +5002,33 @@
           <div class="pr-desc-foot" id="prDescFoot" hidden>
             <button type="button" class="pr-desc-toggle" id="prDescToggle">${prDescExpanded ? 'Collapse' : 'Show more'}</button>
           </div>
+          <div id="descThreads">${threads.map(c => renderThreadCard(c, { showOutdatedTag: true })).join('')}</div>
         </section>`
+      }
+
+      function mountDescriptionComments(body) {
+        const blocks = isRepoArchived(activePrMeta()) ? [] : body.querySelectorAll('[data-description-line]')
+        for (const block of blocks) {
+          const line = block.dataset.descriptionLine
+          if (block.tagName.startsWith('H')) block.setAttribute('aria-label', block.textContent)
+          block.insertAdjacentHTML('beforeend', `<button type="button" class="desc-comment" aria-label="Comment on description line ${line}">${SVG.comment}</button>`)
+        }
+        const threads = $('#descThreads')
+        for (const note of data.comments) {
+          if (!note.description_line || note.outdated) continue
+          const thread = $(`[data-cid="${note.id}"]`, threads)
+          const block = $(`[data-description-line="${note.description_line}"]`, body)
+          if (!thread || block?.dataset.quote !== note.quote) continue
+          $('.inbox-quote', thread).remove()
+          block.after(thread)
+          for (let el = block.closest('details'); el; el = el.parentElement.closest('details')) el.open = true
+        }
+      }
+
+      function setDescriptionExpanded(expanded) {
+        prDescExpanded = expanded
+        $('#prDescClip').classList.toggle('is-collapsed', !expanded)
+        $('#prDescToggle').textContent = expanded ? 'Collapse' : 'Show more'
       }
 
       function enhanceOverviewPrRefs() {
@@ -5021,7 +5065,8 @@
         const renderWith = (md) => {
           const opts = buildMarkdownOptions()
           if (hasDesc && bodyEl.isConnected) {
-            md.render(bodyEl, data.pr_body, '', opts)
+            md.render(bodyEl, data.pr_body, '', { ...opts, descriptionLines: true })
+            mountDescriptionComments(bodyEl)
             syncOverflow()
             if ($('code.language-mermaid', bodyEl)) {
               const observer = new ResizeObserver(() => {
@@ -5109,12 +5154,12 @@
         }
         const generalOpen = []
         for (const note of data.comments || []) {
-          if (!note.file && !note.item && !note.resolved) {
+          if (!note.file && !note.item && !note.description_line && !note.resolved) {
             generalOpen.push(note)
             continue
           }
           const ago = note.created ? relTime(note.created, { withAgo: true }) : ''
-          const target = note.file || 'overview'
+          const target = note.file || (note.description_line ? 'PR description' : 'overview')
           events.push(`<li class="act-row">
             <span class="act-ico">${SVG.comment}</span>
             <span class="act-text">
@@ -5431,9 +5476,9 @@
                 ? item.text
                 : c.item_text
                   ? c.item_text
-                  : 'Overview comment'
+                  : c.description_line ? `PR description · Line ${c.description_line}` : 'Overview comment'
             const commitTag = c.commit ? `<span class="c-commit-tag" style="flex-shrink:0">${esc(short(c.commit))}</span>` : ''
-            const isStaticResolvedGeneral = c.resolved && !c.file && !c.item
+            const isStaticResolvedGeneral = c.resolved && !c.file && !c.item && !c.description_line
             const headerHtml = isStaticResolvedGeneral
               ? `<div class="inbox-loc" style="cursor:default;color:var(--sub)" title="${esc(loc)}">
                   <span class="loc-text">${esc(loc)}</span>
@@ -5493,6 +5538,7 @@
             if (mdMod) restore()
             else Promise.resolve(ready).then(restore)
           }
+          return ready
         } else {
           renderFilesView({ scrollToSelected })
         }
@@ -6291,10 +6337,8 @@
         const retryCardBtn = t.closest('[data-retry-card]')
         if (retryCardBtn) { loadFileCard(retryCardBtn.dataset.retryCard, { force: true }); return }
         if (t.closest('#prDescToggle')) {
-          prDescExpanded = !prDescExpanded
-          $('#prDescClip')?.classList.toggle('is-collapsed', !prDescExpanded)
-          const btn = $('#prDescToggle')
-          if (btn) btn.textContent = prDescExpanded ? 'Collapse' : 'Show more'
+          setDescriptionExpanded(!prDescExpanded)
+          if (activeComposer && $('#prDescBody').contains(activeComposer.el)) closeComposer()
           return
         }
 
@@ -6582,16 +6626,25 @@
           return
         }
 
-        // Overview Topic Item Comment
-        const itemBtn = isCleanSingleTap(e) && !t.closest('a') ? t.closest('[data-comment-item]') : null
-        if (itemBtn) {
+        const block = t.closest('[data-description-line]')
+        const itemBtn = t.closest('[data-comment-item]')
+        if ((itemBtn || block) && !t.closest('a, input, .pr-ref-pill')) {
           cancelPendingItemClick()
-          itemClickTimer = setTimeout(() => {
+          const open = () => {
             itemClickTimer = null
-            if (!itemBtn.isConnected || view !== 'outline') return
-            if (getSelection()?.toString()) return
-            openOutlineItemComposer(itemBtn)
-          }, 270)
+            if (!t.isConnected || view !== 'outline') return
+            if (itemBtn) return openOutlineItemComposer(itemBtn)
+            if (isRepoArchived(activePrMeta())) return
+            setDescriptionExpanded(true)
+            const line = Number(block.dataset.descriptionLine)
+            const quote = block.dataset.quote
+            const commit = data.commits.at(-1)?.sha || data.head
+            openComposer(block, { item: '', commit, description_line: line, quote }, { bare: true, draftKey: [line, quote] })
+          }
+          if (t.closest('.desc-comment')) open()
+          else if (isCleanSingleTap(e)) {
+            itemClickTimer = setTimeout(() => { if (!getSelection()?.toString()) open() }, 270)
+          }
           return
         }
 
@@ -6697,6 +6750,18 @@
             view = 'files'
             prevView = 'files'
             renderView({ push: true })
+          } else if (c.description_line) {
+            jumpedOutlineCid = c.resolved ? c.id : null
+            jumpedOutlineScope = `${apiBase}:${data.review || ''}`
+            prDescExpanded = true
+            view = prevView = 'outline'
+            await renderView({ push: true })
+            const thread = $(`#prDescCard .inline-thread[data-cid="${c.id}"]`)
+            if (thread) {
+              thread.classList.add('hit')
+              thread.scrollIntoView({ block: 'center' })
+              setTimeout(() => thread.classList.remove('hit'), 1600)
+            }
           } else if (c.item) {
             const item = data.items.find((i) => i.id === c.item)
             if (!item || !visibleInOverview(item)) {

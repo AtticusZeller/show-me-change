@@ -622,10 +622,21 @@ def _last_author(note):
     return replies[-1]["author"] if replies else "user"
 
 
+def description_lines(state):
+    return state.get("pr_body", "").replace("\r\n", "\n").split("\n")
+
+
+def description_matches(lines, note):
+    start = note["description_line"] - 1
+    quote = note["quote"].split("\n")
+    return lines[start : start + len(quote)] == quote
+
+
 def refresh_threads(state):
     shas = {c["sha"] for c in state["commits"]}
     items = {i["id"]: i for i in state["items"]}
     tokens = state["versions"]
+    description = description_lines(state)
     for note in state["comments"]:
         sha, key = note["commit"], note["item"]
         note["last_author"] = _last_author(note)
@@ -638,6 +649,9 @@ def refresh_threads(state):
                 reason = "commit_dropped"
             elif tokens["files"].get(path) != sha:
                 reason = "file_changed"
+        elif "description_line" in note:
+            if not description_matches(description, note):
+                reason = "description_changed"
         elif key:
             if sha not in shas:
                 reason = "commit_dropped"
@@ -1329,13 +1343,21 @@ def source_range(patch, data):
 
 def add_comment(repo, state, data, *, review=None):
     required = {"item", "commit", "body"}
-    optional = {"file", "line", "end_line", "quote", "expected_item_version", "base", "head"}
+    optional = {"file", "line", "end_line", "quote", "description_line", "expected_item_version", "base", "head"}
     if not required <= data.keys() <= required | optional or not text(data["body"]):
         raise ValueError("需要 item、commit 和非空 body")
     sha, key = data["commit"], data["item"]
     has_range = "base" in data or "head" in data
     if has_range and not ("base" in data and "head" in data and "file" in data):
         raise ValueError("范围批注须同时提供 base、head 和 file")
+    if "description_line" in data:
+        line = data["description_line"]
+        if (state.get("pr_meta") or {}).get("isArchived"):
+            raise ValueError("归档仓库的 PR 描述只读")
+        if key != "" or "file" in data or type(line) is not int or line < 1 or not text(data.get("quote")):
+            raise ValueError("PR 描述批注须指定正整数起始行和原文，不能关联文件或条目")
+        if not description_matches(description_lines(state), data):
+            raise ValueError("PR 描述已变更，请重新核对原文后再批注。")
     if "expected_item_version" in data:
         expected = data.pop("expected_item_version")
         if (

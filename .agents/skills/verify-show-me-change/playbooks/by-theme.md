@@ -70,6 +70,7 @@
 3. **归档与只读边界**：归档 PR 仅显示唯一一枚 `.pr-state-pill.archived`（`#heroArchivedPill`）与 `#prGhBtn`，0 写操作按钮，直接 `POST /api/pr/*` 返回 HTTP `400` 英文友好提示（不泄露 GraphQL/堆栈）；`READ`/`TRIAGE` 权限显示 `Read-only`。
 4. **PR 描述中的折叠区**：`<details>` 与 `<summary>` 同行或分行时都应生成可独立开合的折叠区。正文按 Markdown 渲染，代码示例和其他原始 HTML 仍按文本显示。
 5. **Summary 中的 Mermaid 图**：`mermaid` 围栏按需加载本地渲染器。独立分组按源码顺序等宽排列，`LR` 箭头向右；核对中文标题、独立节点、虚线和后续标题。跨组连线保持原布局与节点自定义颜色。折叠边界不截断首图，点击可放大。普通代码和错误图保留源码，错误图不影响后续图；图表链接不在宿主页执行。检查 `1366/summary-mermaid-1440.png` 和 `1366/summary-mermaid-390.png`，同时验证 Markdown `Preview` 与 `Full`。
+6. **Summary 段落批注**：在无主题条目的 PR，手机点标题或列表项右侧气泡，确认批注框不被折叠区截断。两条同文列表项仅命中所选项，草稿互不覆盖。刷新后从 `Comments` 回跳（含已解决），核对 CLI 中的原文和起始行；原文变化时旧线程保留引用，旧引用提交返回 `400`。
 
 ### 验证手法与证据
 - 隔离仓 + mock `gh` 核对去重文件树无 `(root)`、共享主题 `Mark all reviewed` 联级 Toast + `Undo`、PR 内链胶囊跳转与 `go_back()`、底部通用批注创建/回复/编辑/直接删除、PR 胶囊菜单、二次确认（确认前 0 调用、确认后带 `-R`）、左侧分组即时迁移及归档直调 POST `400`。

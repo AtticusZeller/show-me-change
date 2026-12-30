@@ -44,6 +44,7 @@
 3. **FAIL 红线**：右侧栏出现 `(root)` 或重复共享文件；`Undo` 未还原联级状态；PR 内链胶囊触发整页刷新；底部通用批注无法提交。
 4. **折叠区回归**：展开 `PR Description`，逐个点击两个折叠区的标题，检查正文显隐互不影响、加粗和代码块渲染正确，且事件属性未进入 DOM。
 5. **Mermaid**：按[主题 3](../playbooks/by-theme.md)验证桌面和手机端 Summary、折叠区、无效图回退及离线放大；源码 Diff 不应加载图表脚本。
+6. **正文批注**：按[主题 3](../playbooks/by-theme.md)核对 `e2e/summary-draft-390.png`、`e2e/summary-thread-390.png` 和 `e2e/summary-thread-1440.png`；段落批注不得混入通用线程。
 
 ## QA-08：`Overview` 条目内联批注、长代码换行与 `expected_item_version` 400 防护
 1. **场景**：点击概览条目文本展开内联批注、双击选中长 `` `code` `` 不误弹，以及条目更新时的并发版本冲突保护。

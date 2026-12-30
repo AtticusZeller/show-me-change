@@ -1277,6 +1277,88 @@ def run_scenario_4_pure_pr_hub_invariant(browser, url, root: Path, env: dict, er
     }
 
 
+def verify_summary_comments(browser, url, webapp, env, out, errors):
+    pr_url = f"{url}/r/demo/webapp/pr/103/"
+    prs = webapp / "prs.json"
+    rows = json.loads(prs.read_text())
+    pr = next(row for row in rows if row["number"] == 103)
+    quote = "- **Idea**：保留原始设置。"
+    pr["body"] = "\r\n".join([
+        "---", "label: review", "---", "## Summary", "", "重开后继续审阅。", "", quote, quote, "",
+        "<details><summary>验证</summary>", "", "关闭后重开。", "确认设置不变。", "", "</details>",
+        *(f"\n补充说明 {i}" for i in range(15)),
+    ])
+    prs.write_text(json.dumps(rows))
+    page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    page.set_default_timeout(5000)
+    attach_monitors(page, errors)
+    assert page.request.get(pr_url + "api/state?refresh=1").json()["items"] == []
+    page.goto(pr_url)
+    body = page.locator("#prDescBody")
+    editor = body.get_by_role("textbox", name="Comment body")
+    body.get_by_role("heading", name="Summary").tap()
+    expect(editor).to_be_focused()
+    expect(page.locator("#prDescToggle")).to_have_text("Collapse")
+    editor.fill("标题草稿")
+    first, second = body.locator("li").all()
+    second.get_by_role("button").tap()
+    expect(editor).to_have_value("")
+    editor.fill("请解释这里的设置范围。")
+    expect(editor).to_be_in_viewport()
+    assert_no_overflow(page, "summary-draft")
+    page.screenshot(path=out / "summary-draft-390.png")
+    second.get_by_role("button", name="Submit comment").tap()
+    expect(second.locator(".inline-thread")).to_contain_text("请解释这里的设置范围。")
+    expect(first.locator(".inline-thread")).to_have_count(0)
+    expect(page.locator("#ovGeneralThreads")).to_have_count(0)
+    body.get_by_role("heading", name="Summary").get_by_role("button").tap()
+    expect(editor).to_have_value("标题草稿")
+    page.reload()
+    expect(second.locator(".inline-thread")).to_be_visible()
+    page.locator("#inboxBtn").tap()
+    expect(page.locator(".inbox-quote")).to_have_text(quote)
+    page.locator(".inbox-loc").tap()
+    expect(second.locator(".inline-thread")).to_be_in_viewport()
+    assert_no_overflow(page, "summary-thread")
+    page.screenshot(path=out / "summary-thread-390.png")
+    page.close()
+
+    page = browser.new_page(viewport={"width": 1440, "height": 900})
+    page.set_default_timeout(5000)
+    attach_monitors(page, errors)
+    page.goto(pr_url + "?panel=comments")
+    card = page.locator(".inbox-card")
+    card.hover()
+    card.locator("[data-resolve]").click()
+    expect(card).to_have_count(0)
+    page.locator('[data-inbox="resolved"]').click()
+    card.locator(".inbox-loc").click()
+    body = page.locator("#prDescBody")
+    expect(body.locator("li").last.locator(".c-resolved-tag")).to_be_in_viewport()
+    body.locator("details:not(.frontmatter) summary").click()
+    body.get_by_text("关闭后重开。", exact=False).click()
+    body.locator(".composer textarea").fill("验证重开路径。")
+    body.locator('.composer [type="submit"]').click()
+    expect(body.locator("details .inline-thread")).to_contain_text("验证重开路径。")
+    page.screenshot(path=out / "summary-thread-1440.png")
+    raw = sp.check_output(
+        [sys.executable, REVIEW_PY, "--pr", "103", "comments", "--needs-reply"], cwd=webapp, env=env
+    )
+    (note,) = json.loads(raw)
+    assert note["description_line"] == 13 and note["quote"] == "关闭后重开。\n确认设置不变。", note
+    pr["body"] = pr["body"].replace("确认设置不变。", "已更新设置。")
+    prs.write_text(json.dumps(rows))
+    state = page.request.get(pr_url + "api/state?refresh=1").json()
+    assert state["comments"][-1]["outdated_reason"] == "description_changed"
+    stale = {k: note[k] for k in ("item", "body", "commit", "description_line", "quote")}
+    assert page.request.post(pr_url + "api/comments", data=stale).status == 400
+    assert len(page.request.get(pr_url + "api/state").json()["comments"]) == 2
+    page.reload()
+    expect(page.locator("#descThreads .inbox-quote")).to_have_text(note["quote"])
+    expect(body.locator(".inline-thread")).to_have_count(0)
+    page.close()
+
+
 def run_scenario_5_viewports_and_chrome(browser, url, out: Path, errors: dict) -> dict:
     t0 = time.perf_counter()
     results = []
@@ -1399,6 +1481,7 @@ def main():
                     s3 = run_scenario_3_archived_readonly(browser, url, out, errors)
                     s4 = run_scenario_4_pure_pr_hub_invariant(browser, url, root, env, errors)
                     s5 = run_scenario_5_viewports_and_chrome(browser, url, out, errors)
+                    verify_summary_comments(browser, url, info["webapp"], env, out, errors)
                 finally:
                     browser.close()
         finally:
@@ -1433,6 +1516,7 @@ def main():
             "3_archived_readonly": s3,
             "4_pure_pr_hub_invariant": s4,
             "5_viewports_and_chrome": s5,
+            "6_summary_comments": {"passed": True},
         },
         "screenshots": screenshots,
         "errors": errors,
@@ -1440,7 +1524,7 @@ def main():
     report_path = out / "e2e-report.json"
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(
-        f"E2E PASS ({report['total_duration_ms']} ms): 5 scenarios, "
+        f"E2E PASS ({report['total_duration_ms']} ms): 6 scenarios, "
         f"{len(screenshots)} screenshots -> {report_path}",
         flush=True,
     )

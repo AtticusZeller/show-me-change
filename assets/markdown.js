@@ -74,6 +74,21 @@ parser.renderer.rules.details_header = (tokens, index, options, env) => {
 
 parser.renderer.rules.details_close = () => '</details>\n'
 
+parser.core.ruler.push('description_lines', ({ env, src, tokens }) => {
+  if (!env.descriptionLines) return
+  const lines = src.split('\n')
+  for (const token of tokens) {
+    if (token.hidden && token.tag === 'p') {
+      token.hidden = false
+      if (token.nesting === 1) token.attrSet('class', 'tight')
+    }
+    if (token.type !== 'paragraph_open' && token.type !== 'heading_open') continue
+    const [start, end] = token.map
+    token.attrSet('data-description-line', String(start + env.lineOffset + 1))
+    token.attrSet('data-quote', lines.slice(start, end).join('\n'))
+  }
+})
+
 const slug = (text) =>
   text
     .trim()
@@ -89,7 +104,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
 const PR_URL_RE = /^https?:\/\/(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?(?:#.*)?$/i
 const PR_REF_RE =
   /(?<url>https?:\/\/(?:www\.)?github\.com\/(?<urlRepo>[\w.-]+\/[\w.-]+)\/pull\/(?<urlNum>[1-9]\d*)\/?(?:#[A-Za-z0-9_.-]*[A-Za-z0-9_-])?)(?![/?#A-Za-z0-9_=&%-])|(?<![A-Za-z0-9_/.:-])(?<fullRepo>[A-Za-z0-9][\w.-]*\/[\w.-]+)#(?<fullNum>[1-9]\d*)(?![0-9A-Za-z_])|(?<![A-Za-z0-9_/.:-])PR[ \t]*#(?<prNum>[1-9]\d*)(?![0-9A-Za-z_])|(?<![A-Za-z0-9_/.:-])(?<shortRepo>[A-Za-z0-9][\w.-]*)#(?<shortNum>[1-9]\d*)(?![0-9A-Za-z_])|(?<![A-Za-z0-9_/.:#&-])#(?<bareNum>[1-9]\d*)(?![0-9A-Za-z_])/gi
-const SKIP_PR_ANCESTOR_SELECTOR = 'a, code, pre, script, style, textarea, svg, .pr-ref-pill'
+const SKIP_PR_ANCESTOR_SELECTOR = 'a, code, pre, script, style, textarea, svg, .pr-ref-pill, .inline-thread, .composer'
 
 const PR_STATE_ICONS = {
   open: {
@@ -457,8 +472,8 @@ export function render(body, source, currentPath = '', options = {}) {
     resolvePr = null,
     onOpenPr = null,
   } = options || {}
-  const { metadata, frontText, mdSource } = extractFrontmatter(source)
-  body.innerHTML = parser.render(mdSource)
+  const { metadata, frontText, mdSource, lineOffset } = extractFrontmatter(source)
+  body.innerHTML = parser.render(mdSource, { descriptionLines: options?.descriptionLines, lineOffset })
   if (metadata) {
     const details = document.createElement('details')
     details.className = 'frontmatter'
