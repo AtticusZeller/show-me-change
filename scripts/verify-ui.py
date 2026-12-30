@@ -890,6 +890,7 @@ def exercise_pr_and_regressions(browser, url, folder):
             route.fulfill(response=resp)
             return
         data = resp.json()
+        data["pr_body"] = "## Summary\n\n发布前核对配置。"
         if state_rev["n"] >= 1:
             for it in data["items"]:
                 if it["id"] == "guide":
@@ -900,7 +901,9 @@ def exercise_pr_and_regressions(browser, url, folder):
     def handle_conflict_post(route):
         payload = route.request.post_data_json
         post_payloads.append(payload)
-        if len(post_payloads) == 1:
+        if "description_line" in payload:
+            route.fulfill(status=400, json={"error": "This commit is no longer in the review."})
+        elif len(post_payloads) == 1:
             state_rev["n"] = 1
             route.fulfill(status=400, json={"error": "item version mismatch"})
         else:
@@ -935,6 +938,12 @@ def exercise_pr_and_regressions(browser, url, folder):
     page_b3.locator('.composer [type="submit"]').click()
     expect(page_b3.locator(".composer")).to_have_count(0)
     assert len(post_payloads) == 2 and post_payloads[1]["expected_item_version"] == "v2-updated-hash", post_payloads
+    page_b3.locator("#prDescBody p").press("Space")
+    page_b3.locator(".composer textarea").fill("提交失效时保留正文草稿")
+    page_b3.locator('.composer [type="submit"]').click()
+    expect(page_b3.locator(".composer-err")).to_have_text("This commit is no longer in the review.")
+    expect(page_b3.locator(".composer textarea")).to_have_value("提交失效时保留正文草稿")
+    assert len(post_payloads) == 3
     page_b3.close()
 
     # 4. pendingRender flushes on composer close even when subsequent polls return 304!
@@ -2691,7 +2700,7 @@ flowchart TD
         assert "改前" in before["label"] and "改后" in after["label"] and before["top"] < after["top"], graph
         assert abs(before["width"] - after["width"]) < 1, graph
         assert all(label in graph["labels"] for label in ("改前", "改后", "规则冲突", "独立检查"))
-        unsafe = desc.locator("svg:not(button.desc-comment > svg:only-child), script, [onclick]")
+        unsafe = desc.locator("svg, script, [onclick]")
         expect(unsafe).to_have_count(0)
         desktop_width = diagram.evaluate("img => img.naturalWidth")
         for width in (1440, 390):

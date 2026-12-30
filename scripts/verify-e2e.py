@@ -1187,6 +1187,15 @@ def run_scenario_3_archived_readonly(browser, url, out: Path, errors: dict) -> d
     expect(page.locator("#prCloseMenuBtn")).to_have_count(0)
     expect(page.locator("#prGhBtn")).to_be_visible()
     expect(page.locator("#prGhBtn")).to_have_attribute("href", "https://github.com/demo/legacy/pull/201")
+    desc = page.locator("#prDescBody p").first
+    expect(desc).to_be_visible()
+    assert desc.evaluate("el => el.tabIndex") == -1
+    archived_api = f"{url}/r/demo/legacy/pr/201/api"
+    state = page.request.get(archived_api + "/state").json()
+    response = page.request.post(archived_api + "/comments", data={
+        "commit": state["head"], "item": "", "description_line": 1, "quote": state["pr_body"], "body": "只读检查"
+    })
+    assert response.status == 400 and "archived" in response.json()["error"].lower()
     assert_english_chrome(page, "s3-archived-pr")
     assert_no_overflow(page, "s3-archived-pr")
     page.screenshot(path=out / "archived-readonly.png")
@@ -1282,7 +1291,7 @@ def verify_summary_comments(browser, url, webapp, env, out, errors):
     prs = webapp / "prs.json"
     rows = json.loads(prs.read_text())
     pr = next(row for row in rows if row["number"] == 103)
-    quote = "- **Idea**：保留原始设置。"
+    quote = "- **Idea**：保留原始设置。切换到其他页面再回来时，继续显示上次选择的审阅范围和文件。"
     pr["body"] = "\r\n".join([
         "---", "label: review", "---", "## Summary", "", "重开后继续审阅。", "", quote, quote, "",
         "<details><summary>验证</summary>", "", "关闭后重开。", "确认设置不变。", "", "</details>",
@@ -1296,12 +1305,17 @@ def verify_summary_comments(browser, url, webapp, env, out, errors):
     page.goto(pr_url)
     body = page.locator("#prDescBody")
     editor = body.get_by_role("textbox", name="Comment body")
-    body.get_by_role("heading", name="Summary").tap()
+    heading = body.get_by_role("heading", name="Summary")
+    expect(body.get_by_role("button")).to_have_count(0)
+    heading.tap()
     expect(editor).to_be_focused()
     expect(page.locator("#prDescToggle")).to_have_text("Collapse")
     editor.fill("标题草稿")
     first, second = body.locator("li").all()
-    second.get_by_role("button").tap()
+    paragraph = second.locator("p")
+    assert paragraph.evaluate("p => getComputedStyle(p).paddingRight === '0px' && p.clientHeight > 40")
+    paragraph.tap(position={"x": 30, "y": 36})
+    expect(editor).to_be_focused()
     expect(editor).to_have_value("")
     editor.fill("请解释这里的设置范围。")
     expect(editor).to_be_in_viewport()
@@ -1311,10 +1325,11 @@ def verify_summary_comments(browser, url, webapp, env, out, errors):
     expect(second.locator(".inline-thread")).to_contain_text("请解释这里的设置范围。")
     expect(first.locator(".inline-thread")).to_have_count(0)
     expect(page.locator("#ovGeneralThreads")).to_have_count(0)
-    body.get_by_role("heading", name="Summary").get_by_role("button").tap()
+    heading.tap()
     expect(editor).to_have_value("标题草稿")
     page.reload()
-    expect(second.locator(".inline-thread")).to_be_visible()
+    expect(second.locator(".inline-thread")).to_be_in_viewport(ratio=0.99)
+    expect(page.locator("#prDescToggle")).to_have_text("Collapse")
     page.locator("#inboxBtn").tap()
     expect(page.locator(".inbox-quote")).to_have_text(quote)
     page.locator(".inbox-loc").tap()
@@ -1335,26 +1350,55 @@ def verify_summary_comments(browser, url, webapp, env, out, errors):
     card.locator(".inbox-loc").click()
     body = page.locator("#prDescBody")
     expect(body.locator("li").last.locator(".c-resolved-tag")).to_be_in_viewport()
+    text = body.get_by_text("重开后继续审阅。", exact=True)
+    background = text.evaluate("p => getComputedStyle(p).backgroundColor")
+    text.hover()
+    page.wait_for_function(
+        "bg => getComputedStyle(document.querySelector('#prDescBody > p')).backgroundColor !== bg",
+        arg=background,
+    )
+    text.dblclick()
+    page.wait_for_timeout(350)
+    assert page.evaluate("getSelection().toString().length > 0")
+    expect(body.locator(".composer")).to_have_count(0)
+    page.evaluate("getSelection().removeAllRanges()")
+    text.click()
     body.locator("details:not(.frontmatter) summary").click()
-    body.get_by_text("关闭后重开。", exact=False).click()
-    body.locator(".composer textarea").fill("验证重开路径。")
-    body.locator('.composer [type="submit"]').click()
-    expect(body.locator("details .inline-thread")).to_contain_text("验证重开路径。")
+    page.wait_for_timeout(350)
+    expect(body.locator(".composer")).to_have_count(0)
+    target = body.get_by_text("关闭后重开。", exact=False)
+    messages = ["验证重开路径。", "补充一下设置的默认值。"]
+    for index, message in enumerate(messages):
+        if index == 0:
+            target.click()
+        else:
+            target.press("Enter")
+        body.locator(".composer textarea").fill(message)
+        body.locator('.composer [type="submit"]').click()
+        expect(body.locator("details .inline-thread .c-body")).to_have_text(messages[:index + 1])
+    page.reload()
+    expect(body.locator("details .inline-thread .c-body")).to_have_text(messages)
+    expect(body.locator("details .inline-thread").last).to_be_in_viewport(ratio=0.99)
     page.screenshot(path=out / "summary-thread-1440.png")
     raw = sp.check_output(
         [sys.executable, REVIEW_PY, "--pr", "103", "comments", "--needs-reply"], cwd=webapp, env=env
     )
-    (note,) = json.loads(raw)
+    note, followup = json.loads(raw)
+    assert [note["body"], followup["body"]] == messages
     assert note["description_line"] == 13 and note["quote"] == "关闭后重开。\n确认设置不变。", note
+    stale = {k: note[k] for k in ("item", "body", "commit", "description_line", "quote")}
+    response = page.request.post(pr_url + "api/comments", data={**stale, "commit": pr["baseRefOid"]})
+    assert response.status == 400 and "commit" in response.json()["error"].lower()
     pr["body"] = pr["body"].replace("确认设置不变。", "已更新设置。")
     prs.write_text(json.dumps(rows))
     state = page.request.get(pr_url + "api/state?refresh=1").json()
     assert state["comments"][-1]["outdated_reason"] == "description_changed"
-    stale = {k: note[k] for k in ("item", "body", "commit", "description_line", "quote")}
-    assert page.request.post(pr_url + "api/comments", data=stale).status == 400
-    assert len(page.request.get(pr_url + "api/state").json()["comments"]) == 2
+    response = page.request.post(pr_url + "api/comments", data=stale)
+    assert response.status == 400 and "description changed" in response.json()["error"]
+    assert len(page.request.get(pr_url + "api/state").json()["comments"]) == 3
     page.reload()
-    expect(page.locator("#descThreads .inbox-quote")).to_have_text(note["quote"])
+    expect(page.locator("#descThreads .inbox-quote")).to_have_text([note["quote"], followup["quote"]])
+    expect(page.locator("#descThreads .c-body")).to_have_text(messages)
     expect(body.locator(".inline-thread")).to_have_count(0)
     page.close()
 

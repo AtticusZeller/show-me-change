@@ -853,18 +853,17 @@
         pointer-events: none;
       }
       .pr-desc-body.md-body { max-width: none; padding: 0; font-size: 14px; line-height: 1.72; }
-      [data-description-line]:has(.desc-comment) { position: relative; cursor: pointer; padding-right: 34px; min-height: 26px; }
       .md-body p.tight { margin: 0; }
-      .desc-comment {
-        position: absolute; right: 0; top: 0; width: 32px; height: 26px;
-        display: grid; place-items: center; border: none; border-radius: 6px;
-        background: transparent; color: var(--faint); cursor: pointer;
+      [data-description-line][tabindex] {
+        cursor: pointer;
+        border-radius: 5px;
+        -webkit-tap-highlight-color: transparent;
+        transition: background 0.1s;
       }
-      .desc-comment svg { width: 15px; height: 15px; }
-      @media (hover: hover) and (pointer: fine) {
-        [data-description-line]:not(:hover) .desc-comment:not(:focus-visible) { opacity: 0; }
+      [data-description-line]:focus-visible { background: var(--accent-soft); outline: 2px solid var(--accent); }
+      @media (hover: hover) {
+        [data-description-line][tabindex]:hover { background: var(--hover); }
       }
-      [data-description-line]:hover .desc-comment, .desc-comment:focus-visible { color: var(--accent); background: var(--accent-soft); }
       .pr-desc-card .inline-thread { margin: 8px 0; }
       .pr-desc-card .inline-thread.hit { outline: 2px solid var(--accent); }
       .pr-desc-foot { display: flex; justify-content: flex-start; padding-top: 10px; }
@@ -2187,7 +2186,7 @@
       let toastTimer = null
       let draftTimer = null
       let outlineScrollY = 0
-      let prDescExpanded = false
+      let prDescExpanded = null
       let pendingState = null
       let pendingRender = false
       let pendingHeadChanged = false
@@ -3083,7 +3082,7 @@
         batchDiffDone.clear()
         closedFolders.clear()
         fileFilterQuery = ''
-        prDescExpanded = false
+        prDescExpanded = null
         sceneFocus.clear()
         outlineScrollY = 0
         pendingState = null
@@ -3838,9 +3837,7 @@
               if (activeComposer?.el !== el) return
               let conflictMsg = ''
               if (refreshed && data) {
-                if (context.description_line) {
-                  conflictMsg = 'PR description changed. Copy your draft and reopen the updated paragraph.'
-                } else if (context.item && !context.file) {
+                if (context.item && !context.file) {
                   const latestVer = data.versions.items[context.item]
                   const latestItem = data.items.find((i) => i.id === context.item)
                   if (el.closest('.scene-focus') || latestItem?.scene) {
@@ -3889,7 +3886,7 @@
         ta.focus({ preventScroll: true })
         if (scroller) scroller.scrollLeft = prevScrollLeft
         const rect = el.getBoundingClientRect()
-        const behavior = range ? 'instant' : 'smooth'
+        const behavior = range || context.description_line ? 'instant' : 'smooth'
         if (rect.bottom > window.innerHeight - 16) window.scrollBy({ top: rect.bottom - window.innerHeight + 24, behavior })
         else if (rect.top < 110) window.scrollBy({ top: rect.top - 120, behavior })
       }
@@ -5007,20 +5004,22 @@
       }
 
       function mountDescriptionComments(body) {
-        const blocks = isRepoArchived(activePrMeta()) ? [] : body.querySelectorAll('[data-description-line]')
-        for (const block of blocks) {
-          const line = block.dataset.descriptionLine
-          if (block.tagName.startsWith('H')) block.setAttribute('aria-label', block.textContent)
-          block.insertAdjacentHTML('beforeend', `<button type="button" class="desc-comment" aria-label="Comment on description line ${line}">${SVG.comment}</button>`)
+        if (!isRepoArchived(activePrMeta())) {
+          for (const block of body.querySelectorAll('[data-description-line]')) {
+            block.tabIndex = 0
+            block.setAttribute('aria-description', 'Press Enter or Space to comment')
+          }
         }
         const threads = $('#descThreads')
-        for (const note of data.comments) {
+        for (let i = data.comments.length - 1; i >= 0; i--) {
+          const note = data.comments[i]
           if (!note.description_line || note.outdated) continue
           const thread = $(`[data-cid="${note.id}"]`, threads)
           const block = $(`[data-description-line="${note.description_line}"]`, body)
           if (!thread || block?.dataset.quote !== note.quote) continue
           $('.inbox-quote', thread).remove()
           block.after(thread)
+          prDescExpanded ??= true
           for (let el = block.closest('details'); el; el = el.parentElement.closest('details')) el.open = true
         }
       }
@@ -5902,17 +5901,27 @@
           }
         }
         if (activeComposer || !row.isConnected || row.closest('[hidden]')) return
-        openOutlineItemComposer(row)
+        openOutlineComposer(row)
         $('.composer-err', activeComposer.el).textContent = 'Scene updated. Review the changes before resubmitting.'
       }
 
-      function openOutlineItemComposer(itemEl) {
-        const id = itemEl.dataset.commentItem
+      const outlineTarget = '[data-comment-item], [data-description-line][tabindex]'
+
+      function openOutlineComposer(row) {
+        if (row.dataset.descriptionLine) {
+          if (isRepoArchived(activePrMeta())) return
+          setDescriptionExpanded(true)
+          const line = Number(row.dataset.descriptionLine)
+          const quote = row.dataset.quote
+          const commit = data.commits.at(-1)?.sha || data.head
+          openComposer(row, { item: '', commit, description_line: line, quote }, { bare: true, draftKey: [line, quote] })
+          return
+        }
+        const id = row.dataset.commentItem
         const item = data.items.find((i) => i.id === id)
         if (!item) return
         const sha = selectedCommit || item.commits.filter((s) => bySha.has(s)).at(-1) || data.head
-        const li = itemEl.closest('.topic-item')
-        openComposer($('.item-row', li), { item: id, commit: sha, expected_item_version: data.versions.items[id] }, { bare: true, placeholder: 'Leave a comment...' })
+        openComposer(row, { item: id, commit: sha, expected_item_version: data.versions.items[id] }, { bare: true })
       }
 
       function closePrPop() {
@@ -6014,13 +6023,18 @@
       document.addEventListener(
         'pointerdown',
         (e) => {
+          cancelPendingItemClick()
           activeAnchorPin = null
           activeJumpPin = null
           if (!e.isPrimary) {
             ptrDown?.cancelDrag?.()
             return
           }
-          ptrDown = { x: e.clientX, y: e.clientY, hadSel: Boolean(getSelection()?.toString()) }
+          ptrDown = {
+            x: e.clientX, y: e.clientY,
+            touch: e.pointerType === 'touch',
+            hadSel: Boolean(getSelection()?.toString()),
+          }
           const gutter = e.target.closest('[data-line-btn]')
           if (gutter && e.button === 0) startLineDrag(e, gutter, ptrDown)
         },
@@ -6626,24 +6640,14 @@
           return
         }
 
-        const block = t.closest('[data-description-line]')
-        const itemBtn = t.closest('[data-comment-item]')
-        if ((itemBtn || block) && !t.closest('a, input, .pr-ref-pill')) {
-          cancelPendingItemClick()
-          const open = () => {
-            itemClickTimer = null
-            if (!t.isConnected || view !== 'outline') return
-            if (itemBtn) return openOutlineItemComposer(itemBtn)
-            if (isRepoArchived(activePrMeta())) return
-            setDescriptionExpanded(true)
-            const line = Number(block.dataset.descriptionLine)
-            const quote = block.dataset.quote
-            const commit = data.commits.at(-1)?.sha || data.head
-            openComposer(block, { item: '', commit, description_line: line, quote }, { bare: true, draftKey: [line, quote] })
-          }
-          if (t.closest('.desc-comment')) open()
-          else if (isCleanSingleTap(e)) {
-            itemClickTimer = setTimeout(() => { if (!getSelection()?.toString()) open() }, 270)
+        const row = t.closest(outlineTarget)
+        if (row && !t.closest('a, input, .pr-ref-pill') && isCleanSingleTap(e)) {
+          if (ptrDown?.touch || e.detail === 0) openOutlineComposer(row)
+          else {
+            itemClickTimer = setTimeout(() => {
+              itemClickTimer = null
+              if (row.isConnected && !getSelection()?.toString()) openOutlineComposer(row)
+            }, 270)
           }
           return
         }
@@ -6879,6 +6883,7 @@
 
       document.addEventListener('keydown', (e) => {
         if (sceneViewer.open || e.isComposing || e.keyCode === 229) return
+        cancelPendingItemClick()
 
         if (e.target.classList?.contains('c-reply-input')) {
           if ((e.key === 'Enter' && !e.shiftKey) || isCommentSubmitKey(e, false)) {
@@ -6974,9 +6979,9 @@
           updateShellModeClasses()
           return
         }
-        if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-comment-item]')) {
+        if ((e.key === 'Enter' || e.key === ' ') && e.target.matches(outlineTarget)) {
           e.preventDefault()
-          openOutlineItemComposer(e.target)
+          openOutlineComposer(e.target)
           return
         }
         if (view === 'files' && (e.key === 'j' || e.key === 'k')) {

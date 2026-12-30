@@ -1353,11 +1353,11 @@ def add_comment(repo, state, data, *, review=None):
     if "description_line" in data:
         line = data["description_line"]
         if (state.get("pr_meta") or {}).get("isArchived"):
-            raise ValueError("归档仓库的 PR 描述只读")
+            raise ValueError(ARCHIVED_REPO_ERROR)
         if key != "" or "file" in data or type(line) is not int or line < 1 or not text(data.get("quote")):
             raise ValueError("PR 描述批注须指定正整数起始行和原文，不能关联文件或条目")
         if not description_matches(description_lines(state), data):
-            raise ValueError("PR 描述已变更，请重新核对原文后再批注。")
+            raise ValueError("PR description changed. Copy your draft and reopen the updated paragraph.")
     if "expected_item_version" in data:
         expected = data.pop("expected_item_version")
         if (
@@ -1368,7 +1368,7 @@ def add_comment(repo, state, data, *, review=None):
         ):
             raise ValueError("说明已变更或关联已失效，请刷新并重新核对最新说明后再保存批注。")
     if not any(c["sha"] == sha for c in state["commits"]):
-        raise ValueError("提交不在评审范围内")
+        raise ValueError("This commit is no longer in the review. Refresh and check the latest changes.")
     if (
         not isinstance(data.get("quote", ""), str)
         or ("line" in data and "file" not in data)
