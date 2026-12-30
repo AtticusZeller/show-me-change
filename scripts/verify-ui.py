@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 import argparse
+import copy
 import json
 import os
 import re
 import socket
 import subprocess as sp
 import sys
+import urllib.parse
+import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
@@ -1807,6 +1810,404 @@ def exercise_hub_single_shell(browser, url, folder):
 
 
 
+
+
+def exercise_hub_pr_stacks_and_ready_group(browser, url, folder):
+    """Verify Linear-style Ready to merge vs Open split, PR stacks (linear + branching + blocked),
+    collapse/expand, search inside stacks, blocker badges, zero-reload child switch, and mobile layout."""
+    ctx = browser.new_context(viewport={"width": 1440, "height": 900})
+    page = ctx.new_page()
+    page.set_default_timeout(6000)
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+
+    raw_html = urllib.request.urlopen(url + "/").read().decode("utf-8")
+    real_state = json.loads(urllib.request.urlopen(url + "/api/state").read().decode("utf-8"))
+    real_diffs = json.loads(
+        urllib.request.urlopen(
+            f"{url}/api/diffs?base={urllib.parse.quote(real_state['base'])}&head={urllib.parse.quote(real_state['head'])}"
+        )
+        .read()
+        .decode("utf-8")
+    )["diffs"]
+
+    open_payload = {
+        "syncing": False,
+        "scope": "open",
+        "repositories": [
+            {
+                "name": "demo/skills",
+                "failed": False,
+                "historyCount": 0,
+                "mergedCount": 0,
+                "closedCount": 0,
+                "local": {},
+                "prs": [
+                    {
+                        "number": 10,
+                        "title": "feat(ship-issue): standalone ready PR",
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-29T20:00:00Z",
+                        "additions": 12,
+                        "deletions": 2,
+                        "changedFiles": 1,
+                        "author": "alice",
+                        "baseRefName": "main",
+                        "headRefName": "feat/ship-issue",
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "CLEAN",
+                        "reviewDecision": None,
+                    },
+                    {
+                        "number": 301,
+                        "title": "docs(repo): conflicting PR in Open",
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-29T18:00:00Z",
+                        "additions": 4,
+                        "deletions": 1,
+                        "changedFiles": 1,
+                        "author": "alice",
+                        "baseRefName": "main",
+                        "headRefName": "docs/conflict",
+                        "mergeable": "CONFLICTING",
+                        "mergeStateStatus": "DIRTY",
+                        "reviewDecision": None,
+                    },
+                    {
+                        "number": 302,
+                        "title": "wip(core): standalone draft PR",
+                        "state": "OPEN",
+                        "isDraft": True,
+                        "updatedAt": "2026-12-29T17:00:00Z",
+                        "additions": 8,
+                        "deletions": 0,
+                        "changedFiles": 2,
+                        "author": "alice",
+                        "baseRefName": "main",
+                        "headRefName": "wip/draft",
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "CLEAN",
+                        "reviewDecision": None,
+                    },
+                ],
+            },
+            {
+                "name": "demo/rua",
+                "failed": False,
+                "historyCount": 0,
+                "mergedCount": 0,
+                "closedCount": 0,
+                "local": {
+                    "pr-202": {
+                        "title": "feat(bench): middle stack PR",
+                        "pr": 202,
+                        "topics": 1,
+                        "notes": 1,
+                        "awaiting_human": 1,
+                        "awaiting_agent": 0,
+                        "reviewed_files": 0,
+                        "total_files": 2,
+                        "updated_at": 1700000000,
+                    }
+                },
+                "prs": [
+                    # Linear 3-PR stack whose root (#201) is CLEAN and top (#203) is Draft -> Ready to merge
+                    {
+                        "number": 203,
+                        "title": "refactor(runner): top draft on ready stack",
+                        "state": "OPEN",
+                        "isDraft": True,
+                        "updatedAt": "2026-12-29T19:30:00Z",
+                        "additions": 20,
+                        "deletions": 5,
+                        "changedFiles": 2,
+                        "author": "bob",
+                        "baseRefName": "feat/bench",
+                        "headRefName": "refactor/runner-top",
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "CLEAN",
+                        "reviewDecision": None,
+                    },
+                    {
+                        "number": 202,
+                        "title": "feat(bench): middle stack PR",
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-29T19:00:00Z",
+                        "additions": 30,
+                        "deletions": 4,
+                        "changedFiles": 2,
+                        "author": "bob",
+                        "baseRefName": "feat/stage-c1",
+                        "headRefName": "feat/bench",
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "CLEAN",
+                        "reviewDecision": None,
+                    },
+                    {
+                        "number": 201,
+                        "title": "Stage C1-C2 contact foundation",
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-28T10:00:00Z",
+                        "additions": 50,
+                        "deletions": 10,
+                        "changedFiles": 4,
+                        "author": "bob",
+                        "baseRefName": "v3-stage-b",
+                        "headRefName": "feat/stage-c1",
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "CLEAN",
+                        "reviewDecision": None,
+                    },
+                    # Branching 3-PR stack (#101 root <- #102 and #103 both target issue-101) -> Ready to merge
+                    {
+                        "number": 103,
+                        "title": "feat(runner): sibling B on stage B",
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-28T15:00:00Z",
+                        "additions": 15,
+                        "deletions": 2,
+                        "changedFiles": 1,
+                        "author": "bob",
+                        "baseRefName": "issue-101",
+                        "headRefName": "issue-103",
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "CLEAN",
+                        "reviewDecision": None,
+                    },
+                    {
+                        "number": 102,
+                        "title": "feat(host): sibling A on stage B",
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-28T14:00:00Z",
+                        "additions": 14,
+                        "deletions": 1,
+                        "changedFiles": 1,
+                        "author": "bob",
+                        "baseRefName": "issue-101",
+                        "headRefName": "issue-102",
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "CLEAN",
+                        "reviewDecision": None,
+                    },
+                    {
+                        "number": 101,
+                        "title": "Stage B contact core",
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-28T12:00:00Z",
+                        "additions": 40,
+                        "deletions": 5,
+                        "changedFiles": 3,
+                        "author": "bob",
+                        "baseRefName": "main",
+                        "headRefName": "issue-101",
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "CLEAN",
+                        "reviewDecision": None,
+                    },
+                    # Blocked stack (#401 root has conflict -> whole stack in Open)
+                    {
+                        "number": 402,
+                        "title": "feat(follow): child on conflicting root",
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-29T16:30:00Z",
+                        "additions": 9,
+                        "deletions": 1,
+                        "changedFiles": 1,
+                        "author": "bob",
+                        "baseRefName": "feat/blocked-root",
+                        "headRefName": "feat/blocked-child",
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "CLEAN",
+                        "reviewDecision": None,
+                    },
+                    {
+                        "number": 401,
+                        "title": "fix(base): conflicting stack root",
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-29T16:00:00Z",
+                        "additions": 11,
+                        "deletions": 3,
+                        "changedFiles": 2,
+                        "author": "bob",
+                        "baseRefName": "main",
+                        "headRefName": "feat/blocked-root",
+                        "mergeable": "CONFLICTING",
+                        "mergeStateStatus": "DIRTY",
+                        "reviewDecision": None,
+                    },
+                ],
+            },
+        ],
+    }
+    history_payload = {
+        "syncing": False,
+        "scope": "history",
+        "repositories": [
+            {"name": r["name"], "failed": False, "historyCount": 0, "mergedCount": 0, "closedCount": 0, "local": {}, "prs": []}
+            for r in open_payload["repositories"]
+        ],
+    }
+    prs_by_key = {
+        (repo["name"], pr["number"]): pr
+        for repo in open_payload["repositories"]
+        for pr in repo["prs"]
+    }
+
+    def shell_html(active=None):
+        boot = json.dumps({"hub": True, "open": open_payload, "active": active}, separators=(",", ":")).replace(
+            "<", "\u003c"
+        )
+        return raw_html.replace("<!--HUB_BOOT-->", f'<script id="hubBoot" type="application/json">{boot}</script>', 1)
+
+    def make_state(repo_name, num):
+        pr = prs_by_key[(repo_name, num)]
+        st = copy.deepcopy(real_state)
+        st["title"] = pr["title"]
+        st["pr"] = num
+        st["github"] = repo_name
+        st["pr_meta"] = {
+            "state": pr["state"],
+            "isDraft": pr["isDraft"],
+            "url": f"https://github.com/{repo_name}/pull/{num}",
+            "author": pr["author"],
+            "baseRefName": pr["baseRefName"],
+            "headRefName": pr["headRefName"],
+            "mergeable": pr["mergeable"],
+            "mergeStateStatus": pr["mergeStateStatus"],
+            "reviewDecision": pr["reviewDecision"],
+            "isArchived": False,
+            "viewerPermission": "ADMIN",
+        }
+        return st
+
+    def route_stacks(route):
+        parsed = urllib.parse.urlparse(route.request.url)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+        if path == "/":
+            route.fulfill(status=200, content_type="text/html; charset=utf-8", body=shell_html())
+            return
+        if path == "/api/pulls":
+            body = history_payload if qs.get("scope") == ["history"] else open_payload
+            route.fulfill(status=200, json=body)
+            return
+        m = re.fullmatch(r"/r/([\w.-]+/[\w.-]+)/pr/(\d+)/api/(state|diffs)", path)
+        if m:
+            repo_name, num, ep = m.group(1), int(m.group(2)), m.group(3)
+            if ep == "state":
+                route.fulfill(status=200, json=make_state(repo_name, num))
+            else:
+                route.fulfill(status=200, json={"base": real_state["base"], "head": real_state["head"], "diffs": real_diffs})
+            return
+        route.continue_()
+
+    page.route("**/*", route_stacks)
+    page.goto(url + "/")
+
+    # 1. Ready to merge (3 top-level items: #10 + 2 stacks) vs Open (3 top-level items: #301 + #302 + blocked stack)
+    ready_grp = page.locator('[data-hub-group="ready"]')
+    open_grp = page.locator('[data-hub-group="open"]')
+    expect(ready_grp).to_be_visible()
+    expect(open_grp).to_be_visible()
+    expect(ready_grp.locator(".hub-group-hdr")).to_contain_text("Ready to merge")
+    expect(ready_grp.locator(".hub-group-cnt")).to_have_text("3")
+    expect(open_grp.locator(".hub-group-cnt")).to_have_text("3")
+
+    # Auto-selects first Ready to merge PR (#10)
+    expect(page.locator("#prTitle")).to_have_text("feat(ship-issue): standalone ready PR")
+    assert "/r/demo/skills/pr/10/" in page.url
+
+    # 2. Linear stack (#201) sits in Ready to merge, ordered top-to-bottom [#203, #202, #201]
+    c_stack = ready_grp.locator('.hub-stack[data-hub-stack="demo/rua#stack:201"]')
+    expect(c_stack).to_be_visible()
+    expect(c_stack.locator(".hub-stack-meta")).to_contain_text("3")
+    expect(c_stack.locator(".hub-pr-ico.is-stack-ready")).to_be_visible()
+    c_nums = c_stack.locator(".hub-stack-node .hub-pr-item").evaluate_all(
+        "els => els.map(e => Number(e.dataset.hubPr))"
+    )
+    assert c_nums == [203, 202, 201], c_nums
+
+    # 3. Branching stack (#101) sits in Ready to merge, ordered [#103, #102, #101]
+    b_stack = ready_grp.locator('.hub-stack[data-hub-stack="demo/rua#stack:101"]')
+    expect(b_stack).to_be_visible()
+    b_nums = b_stack.locator(".hub-stack-node .hub-pr-item").evaluate_all(
+        "els => els.map(e => Number(e.dataset.hubPr))"
+    )
+    assert b_nums == [103, 102, 101], b_nums
+
+    # 4. Open group holds conflicting standalone PR (#301 with red x badge), draft PR (#302 without blocker badge),
+    # and blocked stack (#401 with neutral stack icon + conflict badge on #401)
+    expect(open_grp.locator('.hub-pr-item[data-hub-pr="301"] [data-pr-blocker="conflict"]')).to_be_visible()
+    expect(open_grp.locator('.hub-pr-item[data-hub-pr="302"]')).to_be_visible()
+    expect(open_grp.locator('.hub-pr-item[data-hub-pr="302"] [data-pr-blocker]')).to_have_count(0)
+    blk_stack = open_grp.locator('.hub-stack[data-hub-stack="demo/rua#stack:401"]')
+    expect(blk_stack).to_be_visible()
+    expect(blk_stack.locator(".hub-pr-ico.is-stack-open")).to_be_visible()
+    expect(blk_stack.locator('.hub-pr-item[data-hub-pr="401"] [data-pr-blocker="conflict"]')).to_be_visible()
+    blk_nums = blk_stack.locator(".hub-stack-node .hub-pr-item").evaluate_all(
+        "els => els.map(e => Number(e.dataset.hubPr))"
+    )
+    assert blk_nums == [402, 401], blk_nums
+
+    page.screenshot(path=folder / "hub-stacks-1440.png")
+
+    # 5. Click child PR #202 inside stack -> zero-reload switch; collapse stack -> shows .has-active & collapsed review dot
+    page.evaluate("() => { window.__stackNoReload = true }")
+    c_stack.locator('.hub-pr-item[data-hub-pr="202"]').click()
+    expect(page.locator("#prTitle")).to_have_text("feat(bench): middle stack PR")
+    assert "/r/demo/rua/pr/202/" in page.url
+    assert page.evaluate("() => window.__stackNoReload === true")
+    expect(c_stack).to_have_class(re.compile(r"\bhas-active\b"))
+    expect(c_stack.locator(".hub-stack-dot")).to_be_hidden()
+
+    c_stack.locator('[data-hub-toggle-stack="demo/rua#stack:201"]').click()
+    expect(c_stack).to_have_class(re.compile(r"\bis-collapsed\b"))
+    expect(c_stack.locator(".hub-stack-body")).to_be_hidden()
+    expect(c_stack.locator(".hub-stack-dot")).to_be_visible()
+
+    # 6. Search inside collapsed stack auto-expands & shows filtered count "1/3"; branch search works
+    page.locator("#hubSearchInput").fill("middle")
+    expect(c_stack).not_to_have_class(re.compile(r"\bis-collapsed\b"))
+    expect(c_stack.locator(".hub-stack-meta")).to_contain_text("1/3")
+    expect(c_stack.locator(".hub-stack-node .hub-pr-item")).to_have_count(1)
+    page.locator("#hubSearchInput").fill("issue-101")
+    expect(ready_grp.locator('.hub-stack[data-hub-stack="demo/rua#stack:101"] .hub-pr-item')).to_have_count(3)
+    page.locator("#hubSearchInput").fill("")
+    expect(c_stack).to_have_class(re.compile(r"\bis-collapsed\b"))
+    c_stack.locator('[data-hub-toggle-stack="demo/rua#stack:201"]').click()
+    expect(c_stack).not_to_have_class(re.compile(r"\bis-collapsed\b"))
+
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert_english_chrome(page)
+    assert not errors, errors
+    ctx.close()
+
+    # 7. Mobile viewport (390x844): stacks & Ready to merge render with zero horizontal overflow
+    mctx = browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+    mpage = mctx.new_page()
+    mpage.set_default_timeout(6000)
+    merrors = []
+    mpage.on("pageerror", lambda e: merrors.append(str(e)))
+    mpage.route("**/*", route_stacks)
+    mpage.goto(url + "/")
+    expect(mpage.locator('[data-hub-group="ready"] .hub-stack')).to_have_count(2)
+    expect(mpage.locator('[data-hub-group="open"] .hub-stack')).to_have_count(1)
+    assert mpage.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    mpage.screenshot(path=folder / "hub-stacks-390.png")
+    assert not merrors, merrors
+    mctx.close()
+
+
 def exercise_linear_w9c_features(browser, folder):
     """Verify Linear UI features on a real multi-hunk git repo:
     - Right-rail semantic Files changed grouping (Implementation / Documentation / Tests, zero '(root)', indented tree)
@@ -2914,6 +3315,7 @@ def _run_viewport_suite(browser, out, width, height, *, doctor=False):
             exercise_batch_diffs_commit_and_fallback(browser, url, last)
             exercise_lazy_inbox_jump(browser, folder)
             exercise_hub_single_shell(browser, url, folder)
+            exercise_hub_pr_stacks_and_ready_group(browser, url, folder)
             exercise_linear_w9c_features(browser, folder)
             exercise_draft_boundaries(browser, folder)
             exercise_qa20_regressions(browser)

@@ -34,6 +34,11 @@ query($owner: String!, $name: String!, $pageSize: Int!, $after: String) {
         additions
         deletions
         changedFiles
+        baseRefName
+        headRefName
+        mergeable
+        mergeStateStatus
+        reviewDecision
         author {
           login
         }
@@ -85,6 +90,11 @@ def sync(repo: str, previous: list[dict] | None = None) -> list[dict]:
     owner, name = repo.split("/")
     rows = {pr["number"]: pr for pr in previous or []}
     latest = max((pr["updatedAt"] for pr in rows.values()), default="")
+    missing_open = {
+        num
+        for num, pr in rows.items()
+        if pr.get("state") == "OPEN" and ("mergeStateStatus" not in pr or "baseRefName" not in pr)
+    }
     cursor = None
     cursors = set()
     repo_archived = None
@@ -102,9 +112,10 @@ def sync(repo: str, previous: list[dict] | None = None) -> list[dict]:
             pr["author"] = (pr.get("author") or {}).get("login", "")
             if page_archived is not None:
                 pr["repoArchived"] = page_archived
+            missing_open.discard(pr["number"])
             if pr["updatedAt"] >= rows.get(pr["number"], {}).get("updatedAt", ""):
                 rows[pr["number"]] = pr
-        if not info["hasNextPage"] or any(p["updatedAt"] < latest for p in nodes):
+        if not info["hasNextPage"] or (not missing_open and any(p["updatedAt"] < latest for p in nodes)):
             break
         cursor = info["endCursor"]
         if not nodes or not cursor or cursor in cursors:

@@ -681,6 +681,81 @@ else:
                 assert "<" not in boot_raw, boot_raw
                 assert r"\u003c!-- \u003cscript>alert(1)\u003c/script>" in boot_raw, boot_raw
 
+                # 12. Real Hub sync -> SSR #hubBoot -> PR stack in Ready to merge vs conflicting PR in Open
+                beta_prs.extend(
+                    [
+                        {
+                            "number": 20,
+                            "state": "OPEN",
+                            "isDraft": False,
+                            "title": "feat(stack): root PR ready",
+                            "url": "https://github.com/demo/beta/pull/20",
+                            "headRefOid": beta_head,
+                            "baseRefOid": beta_base,
+                            "baseRefName": "main",
+                            "headRefName": "stack-base",
+                            "mergeable": "MERGEABLE",
+                            "mergeStateStatus": "CLEAN",
+                            "reviewDecision": None,
+                            "author": {"login": "demo"},
+                            "updatedAt": "2026-01-03T00:00:00Z",
+                            "additions": 3,
+                            "deletions": 0,
+                            "changedFiles": 1,
+                        },
+                        {
+                            "number": 21,
+                            "state": "OPEN",
+                            "isDraft": False,
+                            "title": "feat(stack): child PR stacked on root",
+                            "url": "https://github.com/demo/beta/pull/21",
+                            "headRefOid": beta_head,
+                            "baseRefOid": beta_base,
+                            "baseRefName": "stack-base",
+                            "headRefName": "stack-child",
+                            "mergeable": "MERGEABLE",
+                            "mergeStateStatus": "CLEAN",
+                            "reviewDecision": None,
+                            "author": {"login": "demo"},
+                            "updatedAt": "2026-01-03T01:00:00Z",
+                            "additions": 2,
+                            "deletions": 1,
+                            "changedFiles": 1,
+                        },
+                        {
+                            "number": 22,
+                            "state": "OPEN",
+                            "isDraft": False,
+                            "title": "fix(conflict): dirty PR stays in Open",
+                            "url": "https://github.com/demo/beta/pull/22",
+                            "headRefOid": beta_head,
+                            "baseRefOid": beta_base,
+                            "baseRefName": "main",
+                            "headRefName": "dirty-branch",
+                            "mergeable": "CONFLICTING",
+                            "mergeStateStatus": "DIRTY",
+                            "reviewDecision": None,
+                            "author": {"login": "demo"},
+                            "updatedAt": "2026-01-03T02:00:00Z",
+                            "additions": 1,
+                            "deletions": 1,
+                            "changedFiles": 1,
+                        },
+                    ]
+                )
+                (root / "beta/prs.json").write_text(json.dumps(beta_prs))
+                desktop.locator("#hubSyncBtn").click()
+                ready_stack = desktop.locator(
+                    '[data-hub-group="ready"] .hub-stack[data-hub-stack="demo/beta#stack:20"]'
+                )
+                expect(ready_stack).to_be_visible()
+                expect(ready_stack.locator(".hub-stack-node .hub-pr-item")).to_have_count(2)
+                expect(
+                    desktop.locator('[data-hub-group="open"] .hub-pr-item[data-hub-pr="22"] [data-pr-blocker="conflict"]')
+                ).to_be_visible()
+                ssr_home = desktop.request.get(url + "/").text()
+                assert '"mergeStateStatus":"CLEAN"' in ssr_home and '"baseRefName":"stack-base"' in ssr_home
+
                 desktop.close()
                 b.close()
                 assert not errors, errors

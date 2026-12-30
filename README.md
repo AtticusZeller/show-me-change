@@ -21,7 +21,7 @@ python3 scripts/hub.py --root ~/dev --port 42739
 ### 左侧常驻 `Reviews` 边栏
 
 - **零刷新切换与聚焦模式**：桌面端打开 `/` 自动加载左侧 `Reviews` 边栏与首条 `Open` PR；点击任意 PR 通过 `history.pushState` 零刷新切换右侧工作区，顶栏 `⤢`（或快捷键 `[`）一键折叠/展开边栏并铺满主工作区。手机端（`≤ 900px`）在 `/` 展示全屏列表，进入 PR 后通过左上角菜单抽屉切换 PR。
-- **`Open` / `Merged` / `Closed` 分组**：仅列出 GitHub PR（路由统一为 `/r/<owner>/<repo>/pr/<N>/`）；归档仓库 PR 归入 `Closed` 并标示 `Archived`。执行 `Merge` / `Close` / `Reopen` 后左侧分组即时迁移。
+- **`Ready to merge` / `Open` / `Merged` / `Closed` 分组与 PR Stack**：仅列出 GitHub PR（路由统一为 `/r/<owner>/<repo>/pr/<N>/`）；按同仓库 `baseRefName`/`headRefName` 链自动折叠展示 PR Stack，可合并 PR 及根 PR 可合并的 Stack 归入 `Ready to merge`，冲突/草稿/受阻 PR 归入 `Open`，归档仓库 PR 归入 `Closed` 并标示 `Archived`。执行 `Merge` / `Close` / `Reopen` 后左侧分组即时迁移。
 - **搜索、筛选与同步**：支持按仓库、标题、编号和作者搜索（`/` 聚焦、`Esc` 清空），点击 `repo#N` 胶囊精确筛选单仓；列表展示 `Needs review`、`N comments`、`Reviewed X/Y` / `✓ Reviewed` 与 `Archived` 信号。单仓同步失败时保留缓存，点击同步图标在浮层重试。
 
 ### 审阅工作区

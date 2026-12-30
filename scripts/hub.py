@@ -316,11 +316,29 @@ class Hub:
         "changedFiles",
         "author",
         "repoArchived",
+        "baseRefName",
+        "headRefName",
+        "mergeable",
+        "mergeStateStatus",
+        "reviewDecision",
+    )
+    _SYNC_META_KEYS = (
+        "isDraft",
+        "baseRefName",
+        "headRefName",
+        "mergeable",
+        "mergeStateStatus",
+        "reviewDecision",
     )
 
-    def update_pr_state(self, name, number, state):
+    def update_pr_state(self, name, number, state, *, pr_meta=None):
         if state not in ("OPEN", "CLOSED", "MERGED"):
             return False
+        patch = {"state": state}
+        if isinstance(pr_meta, dict):
+            for key in self._SYNC_META_KEYS:
+                if key in pr_meta and pr_meta[key] is not None:
+                    patch[key] = pr_meta[key]
         updated = False
         with self.lock:
             page = self.pages.get(name)
@@ -329,8 +347,12 @@ class Hub:
                 if isinstance(prs, list):
                     new_prs = []
                     for pr in prs:
-                        if isinstance(pr, dict) and pr.get("number") == number and pr.get("state") != state:
-                            pr = {**pr, "state": state}
+                        if (
+                            isinstance(pr, dict)
+                            and pr.get("number") == number
+                            and any(pr.get(k) != v for k, v in patch.items())
+                        ):
+                            pr = {**pr, **patch}
                             updated = True
                         new_prs.append(pr)
                     if updated:
@@ -680,7 +702,7 @@ class Dashboard(Handler):
                 pr_meta = result.get("pr_meta") if isinstance(result, dict) else None
                 new_state = pr_meta.get("state") if isinstance(pr_meta, dict) else None
                 if new_state:
-                    hub.update_pr_state(name, pr_number, new_state)
+                    hub.update_pr_state(name, pr_number, new_state, pr_meta=pr_meta)
                     hub.refresh(True)
 
         return self.panel(review, tail, query, on_post=on_post)
