@@ -331,6 +331,7 @@ else:
                     "author": "alice",
                     "baseRefName": "main",
                     "headRefName": "topic",
+                    "isCrossRepository": None,
                     "mergeable": "MERGEABLE",
                     "mergeStateStatus": "CLEAN",
                     "reviewDecision": "REVIEW_REQUIRED",
@@ -814,6 +815,7 @@ print(Path({str(resp_file)!r}).read_text())
                 "changedFiles",
                 "baseRefName",
                 "headRefName",
+                "isCrossRepository",
                 "mergeable",
                 "mergeStateStatus",
                 "reviewDecision",
@@ -831,13 +833,24 @@ print(Path({str(resp_file)!r}).read_text())
                 pr_meta={
                     "baseRefName": "main",
                     "headRefName": "feat/stack-root",
+                    "isCrossRepository": False,
                     "mergeable": "MERGEABLE",
                     "mergeStateStatus": "CLEAN",
+                    "reviewDecision": "CHANGES_REQUESTED",
                 },
             )
             slim_after = h.snapshot("open", slim=True)["repositories"][0]["prs"][0]
             assert slim_after["baseRefName"] == "main" and slim_after["headRefName"] == "feat/stack-root", slim_after
-            assert slim_after["mergeable"] == "MERGEABLE" and slim_after["mergeStateStatus"] == "CLEAN", slim_after[0]
+            assert slim_after["isCrossRepository"] is False, slim_after
+            assert slim_after["reviewDecision"] == "CHANGES_REQUESTED", slim_after
+            assert h.update_pr_state(
+                "demo/old",
+                prs[0]["number"],
+                "OPEN",
+                pr_meta={"reviewDecision": None},
+            )
+            slim_cleared = h.snapshot("open", slim=True)["repositories"][0]["prs"][0]
+            assert slim_cleared["reviewDecision"] is None, slim_cleared[0]
 
             h.pages["demo/old"] = {"prs": prs2, "updated": 1}
             assert h.snapshot("open", slim=True)["repositories"][0]["prs"] == []

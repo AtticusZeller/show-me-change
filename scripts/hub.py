@@ -318,6 +318,7 @@ class Hub:
         "repoArchived",
         "baseRefName",
         "headRefName",
+        "isCrossRepository",
         "mergeable",
         "mergeStateStatus",
         "reviewDecision",
@@ -326,10 +327,12 @@ class Hub:
         "isDraft",
         "baseRefName",
         "headRefName",
+        "isCrossRepository",
         "mergeable",
         "mergeStateStatus",
         "reviewDecision",
     )
+    _NULLABLE_SYNC_META_KEYS = frozenset({"reviewDecision"})
 
     def update_pr_state(self, name, number, state, *, pr_meta=None):
         if state not in ("OPEN", "CLOSED", "MERGED"):
@@ -337,7 +340,7 @@ class Hub:
         patch = {"state": state}
         if isinstance(pr_meta, dict):
             for key in self._SYNC_META_KEYS:
-                if key in pr_meta and pr_meta[key] is not None:
+                if key in pr_meta and (pr_meta[key] is not None or key in self._NULLABLE_SYNC_META_KEYS):
                     patch[key] = pr_meta[key]
         updated = False
         with self.lock:

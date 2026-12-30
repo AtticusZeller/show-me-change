@@ -1877,6 +1877,23 @@ def exercise_hub_pr_stacks_and_ready_group(browser, url, folder):
                         "reviewDecision": None,
                     },
                     {
+                        "number": 11,
+                        "title": "feat(hooks): HAS_HOOKS ready PR",
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-29T19:45:00Z",
+                        "additions": 6,
+                        "deletions": 1,
+                        "changedFiles": 1,
+                        "author": "alice",
+                        "baseRefName": "main",
+                        "headRefName": "feat/hooks",
+                        "isCrossRepository": False,
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "HAS_HOOKS",
+                        "reviewDecision": None,
+                    },
+                    {
                         "number": 302,
                         "title": "wip(core): standalone draft PR",
                         "state": "OPEN",
@@ -1888,9 +1905,61 @@ def exercise_hub_pr_stacks_and_ready_group(browser, url, folder):
                         "author": "alice",
                         "baseRefName": "main",
                         "headRefName": "wip/draft",
+                        "isCrossRepository": False,
                         "mergeable": "MERGEABLE",
-                        "mergeStateStatus": "CLEAN",
+                        "mergeStateStatus": "DRAFT",
+                        "reviewDecision": "CHANGES_REQUESTED",
+                    },
+                    {
+                        "number": 303,
+                        "title": "contrib(fork): main to main fork PR must not hijack",
+                        "state": "OPEN",
+                        "isDraft": True,
+                        "updatedAt": "2026-12-29T20:10:00Z",
+                        "additions": 3,
+                        "deletions": 0,
+                        "changedFiles": 1,
+                        "author": "ext-fork",
+                        "baseRefName": "main",
+                        "headRefName": "main",
+                        "isCrossRepository": True,
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "DRAFT",
                         "reviewDecision": None,
+                    },
+                    {
+                        "number": 304,
+                        "title": "fix(ci): checks failing PR",
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-29T16:50:00Z",
+                        "additions": 2,
+                        "deletions": 1,
+                        "changedFiles": 1,
+                        "author": "alice",
+                        "baseRefName": "main",
+                        "headRefName": "fix/ci-unstable",
+                        "isCrossRepository": False,
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "UNSTABLE",
+                        "reviewDecision": None,
+                    },
+                    {
+                        "number": 305,
+                        "title": "feat(review): review required PR",
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-29T16:40:00Z",
+                        "additions": 2,
+                        "deletions": 1,
+                        "changedFiles": 1,
+                        "author": "alice",
+                        "baseRefName": "main",
+                        "headRefName": "feat/needs-review",
+                        "isCrossRepository": False,
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "BLOCKED",
+                        "reviewDecision": "REVIEW_REQUIRED",
                     },
                 ],
             },
@@ -2041,8 +2110,62 @@ def exercise_hub_pr_stacks_and_ready_group(browser, url, folder):
                         "author": "bob",
                         "baseRefName": "main",
                         "headRefName": "feat/blocked-root",
+                        "isCrossRepository": False,
                         "mergeable": "CONFLICTING",
                         "mergeStateStatus": "DIRTY",
+                        "reviewDecision": None,
+                    },
+                    # Cross-repo fork PR sharing headRefName with stack #201 root must NOT hijack #202
+                    {
+                        "number": 209,
+                        "title": "fork(collide): cross-repo headRefName collision",
+                        "state": "OPEN",
+                        "isDraft": True,
+                        "updatedAt": "2026-12-29T20:05:00Z",
+                        "additions": 1,
+                        "deletions": 0,
+                        "changedFiles": 1,
+                        "author": "ext-fork",
+                        "baseRefName": "main",
+                        "headRefName": "feat/stage-c1",
+                        "isCrossRepository": True,
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "DRAFT",
+                        "reviewDecision": None,
+                    },
+                    # Cyclic branches (#501 <-> #502) must stay safely in Open without hanging
+                    {
+                        "number": 502,
+                        "title": "chore(cycle): branch B targeting A",
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-29T15:30:00Z",
+                        "additions": 1,
+                        "deletions": 0,
+                        "changedFiles": 1,
+                        "author": "bob",
+                        "baseRefName": "cycle-a",
+                        "headRefName": "cycle-b",
+                        "isCrossRepository": False,
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "CLEAN",
+                        "reviewDecision": None,
+                    },
+                    {
+                        "number": 501,
+                        "title": "chore(cycle): branch A targeting B",
+                        "state": "OPEN",
+                        "isDraft": False,
+                        "updatedAt": "2026-12-29T15:00:00Z",
+                        "additions": 1,
+                        "deletions": 0,
+                        "changedFiles": 1,
+                        "author": "bob",
+                        "baseRefName": "cycle-b",
+                        "headRefName": "cycle-a",
+                        "isCrossRepository": False,
+                        "mergeable": "MERGEABLE",
+                        "mergeStateStatus": "CLEAN",
                         "reviewDecision": None,
                     },
                 ],
@@ -2069,8 +2192,10 @@ def exercise_hub_pr_stacks_and_ready_group(browser, url, folder):
         )
         return raw_html.replace("<!--HUB_BOOT-->", f'<script id="hubBoot" type="application/json">{boot}</script>', 1)
 
+    state_overrides = {}
+
     def make_state(repo_name, num):
-        pr = prs_by_key[(repo_name, num)]
+        pr = {**prs_by_key[(repo_name, num)], **state_overrides.get((repo_name, num), {})}
         st = copy.deepcopy(real_state)
         st["title"] = pr["title"]
         st["pr"] = num
@@ -2082,6 +2207,7 @@ def exercise_hub_pr_stacks_and_ready_group(browser, url, folder):
             "author": pr["author"],
             "baseRefName": pr["baseRefName"],
             "headRefName": pr["headRefName"],
+            "isCrossRepository": pr.get("isCrossRepository", False),
             "mergeable": pr["mergeable"],
             "mergeStateStatus": pr["mergeStateStatus"],
             "reviewDecision": pr["reviewDecision"],
@@ -2096,6 +2222,9 @@ def exercise_hub_pr_stacks_and_ready_group(browser, url, folder):
         qs = urllib.parse.parse_qs(parsed.query)
         if path == "/":
             route.fulfill(status=200, content_type="text/html; charset=utf-8", body=shell_html())
+            return
+        if path == "/api/sync" and route.request.method == "POST":
+            route.fulfill(status=200, json={"syncing": False})
             return
         if path == "/api/pulls":
             body = history_payload if qs.get("scope") == ["history"] else open_payload
@@ -2114,14 +2243,16 @@ def exercise_hub_pr_stacks_and_ready_group(browser, url, folder):
     page.route("**/*", route_stacks)
     page.goto(url + "/")
 
-    # 1. Ready to merge (3 top-level items: #10 + 2 stacks) vs Open (3 top-level items: #301 + #302 + blocked stack)
+    # 1. Ready to merge (4 top-level items: #10, #11 HAS_HOOKS + 2 stacks)
+    #    Open (8 top-level items: #301, #302, fork #303, #304 failing, #305 review, fork #209 + blocked stack + cycle stack)
     ready_grp = page.locator('[data-hub-group="ready"]')
     open_grp = page.locator('[data-hub-group="open"]')
     expect(ready_grp).to_be_visible()
     expect(open_grp).to_be_visible()
     expect(ready_grp.locator(".hub-group-hdr")).to_contain_text("Ready to merge")
-    expect(ready_grp.locator(".hub-group-cnt")).to_have_text("3")
-    expect(open_grp.locator(".hub-group-cnt")).to_have_text("3")
+    expect(ready_grp.locator(".hub-group-cnt")).to_have_text("4")
+    expect(open_grp.locator(".hub-group-cnt")).to_have_text("8")
+    expect(ready_grp.locator('.hub-pr-item[data-hub-pr="11"]')).to_be_visible()
 
     # Auto-selects first Ready to merge PR (#10)
     expect(page.locator("#prTitle")).to_have_text("feat(ship-issue): standalone ready PR")
@@ -2150,6 +2281,13 @@ def exercise_hub_pr_stacks_and_ready_group(browser, url, folder):
     expect(open_grp.locator('.hub-pr-item[data-hub-pr="301"] [data-pr-blocker="conflict"]')).to_be_visible()
     expect(open_grp.locator('.hub-pr-item[data-hub-pr="302"]')).to_be_visible()
     expect(open_grp.locator('.hub-pr-item[data-hub-pr="302"] [data-pr-blocker]')).to_have_count(0)
+    expect(open_grp.locator('.hub-pr-item[data-hub-pr="304"] [data-pr-blocker="failing"]')).to_be_visible()
+    expect(open_grp.locator('.hub-pr-item[data-hub-pr="305"] [data-pr-blocker="review"]')).to_be_visible()
+    # Fork PRs #303 (main->main) and #209 (cross-repo headRefName collision) remain standalone and never hijack stacks
+    expect(open_grp.locator('> .hub-group-body > .hub-pr-item[data-hub-pr="303"]')).to_be_visible()
+    expect(open_grp.locator('> .hub-group-body > .hub-pr-item[data-hub-pr="209"]')).to_be_visible()
+    # Cyclic branch pair (#501 <-> #502) stays safely in Open
+    expect(open_grp.locator('.hub-stack[data-hub-stack="demo/rua#stack:501"] .hub-pr-item')).to_have_count(2)
     blk_stack = open_grp.locator('.hub-stack[data-hub-stack="demo/rua#stack:401"]')
     expect(blk_stack).to_be_visible()
     expect(blk_stack.locator(".hub-pr-ico.is-stack-open")).to_be_visible()
@@ -2175,17 +2313,39 @@ def exercise_hub_pr_stacks_and_ready_group(browser, url, folder):
     expect(c_stack.locator(".hub-stack-body")).to_be_hidden()
     expect(c_stack.locator(".hub-stack-dot")).to_be_visible()
 
-    # 6. Search inside collapsed stack auto-expands & shows filtered count "1/3"; branch search works
+    # 6. Search inside collapsed stack auto-expands & first click collapses immediately without clobbering pre-search state
     page.locator("#hubSearchInput").fill("middle")
     expect(c_stack).not_to_have_class(re.compile(r"\bis-collapsed\b"))
     expect(c_stack.locator(".hub-stack-meta")).to_contain_text("1/3")
     expect(c_stack.locator(".hub-stack-node .hub-pr-item")).to_have_count(1)
+    c_stack.locator('[data-hub-toggle-stack="demo/rua#stack:201"]').click()
+    expect(c_stack).to_have_class(re.compile(r"\bis-collapsed\b"))
     page.locator("#hubSearchInput").fill("issue-101")
     expect(ready_grp.locator('.hub-stack[data-hub-stack="demo/rua#stack:101"] .hub-pr-item')).to_have_count(3)
     page.locator("#hubSearchInput").fill("")
     expect(c_stack).to_have_class(re.compile(r"\bis-collapsed\b"))
     c_stack.locator('[data-hub-toggle-stack="demo/rua#stack:201"]').click()
     expect(c_stack).not_to_have_class(re.compile(r"\bis-collapsed\b"))
+
+    # 6b. Metadata precedence & nullable reviewDecision clearing:
+    #     - Open Draft+CHANGES_REQUESTED PR #302 -> click #hubSyncBtn with fresh CLEAN/null in hubOpenData (stale /api/state) -> moves to Ready to merge
+    #     - Open REVIEW_REQUIRED PR #305 -> click #refreshBtn with fresh CLEAN/null in /api/state (stale hubOpenData) -> moves to Ready to merge
+    open_grp.locator('.hub-pr-item[data-hub-pr="302"]').click()
+    expect(page.locator("#prTitle")).to_have_text("wip(core): standalone draft PR")
+    state_overrides[("demo/skills", 302)] = {"isDraft": True, "mergeStateStatus": "DRAFT", "reviewDecision": "CHANGES_REQUESTED"}
+    prs_by_key[("demo/skills", 302)].update({"isDraft": False, "mergeStateStatus": "CLEAN", "reviewDecision": None})
+    page.locator("#hubSyncBtn").click()
+    expect(ready_grp.locator('.hub-pr-item[data-hub-pr="302"]')).to_be_visible()
+    expect(open_grp.locator('.hub-pr-item[data-hub-pr="302"]')).to_have_count(0)
+
+    open_grp.locator('.hub-pr-item[data-hub-pr="305"]').click()
+    expect(page.locator("#prTitle")).to_have_text("feat(review): review required PR")
+    state_overrides[("demo/skills", 305)] = {"isDraft": False, "mergeStateStatus": "CLEAN", "reviewDecision": None}
+    page.locator("#refreshBtn").click()
+    expect(ready_grp.locator('.hub-pr-item[data-hub-pr="305"]')).to_be_visible()
+    expect(open_grp.locator('.hub-pr-item[data-hub-pr="305"]')).to_have_count(0)
+    prs_by_key[("demo/skills", 302)].update({"isDraft": True, "mergeStateStatus": "DRAFT", "reviewDecision": "CHANGES_REQUESTED"})
+    state_overrides.clear()
 
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert_english_chrome(page)
@@ -2201,7 +2361,7 @@ def exercise_hub_pr_stacks_and_ready_group(browser, url, folder):
     mpage.route("**/*", route_stacks)
     mpage.goto(url + "/")
     expect(mpage.locator('[data-hub-group="ready"] .hub-stack')).to_have_count(2)
-    expect(mpage.locator('[data-hub-group="open"] .hub-stack')).to_have_count(1)
+    expect(mpage.locator('[data-hub-group="open"] .hub-stack')).to_have_count(2)
     assert mpage.evaluate("document.documentElement.scrollWidth <= innerWidth")
     mpage.screenshot(path=folder / "hub-stacks-390.png")
     assert not merrors, merrors

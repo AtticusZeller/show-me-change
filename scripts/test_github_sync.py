@@ -26,6 +26,7 @@ EXPECTED_KEYS = {
     "changedFiles",
     "baseRefName",
     "headRefName",
+    "isCrossRepository",
     "mergeable",
     "mergeStateStatus",
     "reviewDecision",
@@ -88,6 +89,7 @@ def make_node(
     changed_files: int = 1,
     base_ref: str = "main",
     head_ref: str | None = None,
+    is_cross_repo: bool = False,
     mergeable: str = "MERGEABLE",
     merge_state_status: str = "CLEAN",
     review_decision: str | None = None,
@@ -104,6 +106,7 @@ def make_node(
         "changedFiles": changed_files,
         "baseRefName": base_ref,
         "headRefName": head_ref if head_ref is not None else f"feat/pr-{number}",
+        "isCrossRepository": is_cross_repo,
         "mergeable": mergeable,
         "mergeStateStatus": merge_state_status,
         "reviewDecision": review_decision,
@@ -385,6 +388,7 @@ class GithubSyncTests(unittest.TestCase):
                             "2026-12-20T05:00:00Z",
                             base_ref="main",
                             head_ref="feat/pr-5",
+                            is_cross_repo=True,
                             mergeable="CONFLICTING",
                             merge_state_status="DIRTY",
                         ),
@@ -400,6 +404,7 @@ class GithubSyncTests(unittest.TestCase):
         self.assertEqual(len(self._calls()), 2)
         by_num = {item["number"]: item for item in updated}
         self.assertEqual(by_num[10]["baseRefName"], "feat/pr-5")
+        self.assertEqual(by_num[5]["isCrossRepository"], True)
         self.assertEqual(by_num[5]["mergeable"], "CONFLICTING")
         self.assertEqual(by_num[5]["mergeStateStatus"], "DIRTY")
 

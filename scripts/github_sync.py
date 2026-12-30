@@ -36,6 +36,7 @@ query($owner: String!, $name: String!, $pageSize: Int!, $after: String) {
         changedFiles
         baseRefName
         headRefName
+        isCrossRepository
         mergeable
         mergeStateStatus
         reviewDecision
@@ -93,7 +94,7 @@ def sync(repo: str, previous: list[dict] | None = None) -> list[dict]:
     missing_open = {
         num
         for num, pr in rows.items()
-        if pr.get("state") == "OPEN" and ("mergeStateStatus" not in pr or "baseRefName" not in pr)
+        if pr.get("state") == "OPEN" and ("mergeStateStatus" not in pr or "baseRefName" not in pr or "isCrossRepository" not in pr)
     }
     cursor = None
     cursors = set()

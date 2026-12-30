@@ -2231,6 +2231,9 @@
       let activePr = isHubMode ? (hubBoot.active || parsePrPath(location.pathname)) : null
       let apiBase = activePr ? `/r/${activePr.repo}/pr/${activePr.number}` : '.'
       let prSwitchSeq = 0
+      let prMetaSeq = 0
+      let hubCatalogSeq = 0
+      let activeStateSeq = 0
       let prAbortCtrl = null
 
       // ===== Review Workbench State =====
@@ -2456,23 +2459,63 @@
         return err?.status === 400 && /archiv|read-only|归档/i.test(String(err.message || ''))
       }
 
+      function pickActivePrMeta(meta, listed) {
+        const hasMeta = Boolean(meta && meta.state)
+        const preferMeta = hasMeta && (!listed || activeStateSeq >= hubCatalogSeq)
+        const primary = preferMeta ? meta : (listed || meta || {})
+        const secondary = preferMeta ? (listed || {}) : (meta || {})
+        const mergedState = listed?.state === 'MERGED' || String(meta?.state || '').toUpperCase() === 'MERGED'
+          ? 'MERGED'
+          : String(primary.state || secondary.state || '').toUpperCase()
+        const rawDraft =
+          typeof primary.isDraft === 'boolean'
+            ? primary.isDraft
+            : typeof primary.draft === 'boolean'
+              ? primary.draft
+              : Boolean(secondary.isDraft ?? secondary.draft)
+        const pickStr = (k) => {
+          const pv = primary[k]
+          if (typeof pv === 'string' && pv) return pv
+          const sv = secondary[k]
+          return typeof sv === 'string' ? sv : ''
+        }
+        const pickNullableStr = (k) => {
+          if (Object.prototype.hasOwnProperty.call(primary, k)) return primary[k] ?? ''
+          if (Object.prototype.hasOwnProperty.call(secondary, k)) return secondary[k] ?? ''
+          return ''
+        }
+        const pickBool = (k) => {
+          if (typeof primary[k] === 'boolean') return primary[k]
+          return Boolean(secondary[k])
+        }
+        return {
+          state: mergedState,
+          isDraft: mergedState === 'OPEN' && rawDraft,
+          baseRefName: pickStr('baseRefName'),
+          headRefName: pickStr('headRefName'),
+          isCrossRepository: pickBool('isCrossRepository'),
+          mergeable: pickStr('mergeable'),
+          mergeStateStatus: pickStr('mergeStateStatus'),
+          reviewDecision: pickNullableStr('reviewDecision'),
+        }
+      }
+
       function activePrMeta() {
         const meta = data?.pr_meta
         if (!meta || !activePr) return meta
         const listed = resolvePrMeta(activePr.repo, activePr.number)
         if (!listed) return meta
-        const state = listed.state === 'MERGED' ? 'MERGED' : meta.state || listed.state
         return {
           ...meta,
-          state,
+          ...pickActivePrMeta(meta, listed),
           isArchived: isRepoArchived(meta) || isRepoArchived(listed),
-          isDraft: state === 'OPEN' && (meta.isDraft ?? meta.draft ?? listed.isDraft),
-          baseRefName: meta.baseRefName || listed.baseRefName || '',
-          headRefName: meta.headRefName || listed.headRefName || '',
-          mergeable: meta.mergeable || listed.mergeable || '',
-          mergeStateStatus: meta.mergeStateStatus || listed.mergeStateStatus || '',
-          reviewDecision: meta.reviewDecision || listed.reviewDecision || '',
         }
+      }
+
+      function isPrConflicting(pr) {
+        const mergeable = String(pr?.mergeable || '').toUpperCase()
+        const mss = String(pr?.mergeStateStatus || '').toUpperCase()
+        return mergeable === 'CONFLICTING' || mss === 'DIRTY'
       }
 
       function prMergeBlocker(pr) {
@@ -2480,10 +2523,9 @@
         const state = String(pr.state || '').toUpperCase()
         if (state !== 'OPEN' || isRepoArchived(pr)) return null
         if (pr.isDraft || pr.draft) return { key: 'draft', label: 'Draft PR' }
-        const mergeable = String(pr.mergeable || '').toUpperCase()
         const mss = String(pr.mergeStateStatus || '').toUpperCase()
         const rev = String(pr.reviewDecision || '').toUpperCase()
-        if (mergeable === 'CONFLICTING' || mss === 'DIRTY') return { key: 'conflict', label: 'Merge conflicts' }
+        if (isPrConflicting(pr)) return { key: 'conflict', label: 'Merge conflicts' }
         if (rev === 'CHANGES_REQUESTED') return { key: 'changes', label: 'Changes requested' }
         if (mss === 'UNSTABLE') return { key: 'failing', label: 'Checks failing' }
         if (rev === 'REVIEW_REQUIRED') return { key: 'review', label: 'Review required' }
@@ -2498,9 +2540,7 @@
         const state = String(pr.state || '').toUpperCase()
         if (state !== 'OPEN' || isRepoArchived(pr)) return false
         if (prMergeBlocker(pr)) return false
-        const mergeable = String(pr.mergeable || '').toUpperCase()
         const mss = String(pr.mergeStateStatus || '').toUpperCase()
-        if (mergeable === 'CONFLICTING') return false
         return mss === 'CLEAN' || mss === 'HAS_HOOKS'
       }
 
@@ -2581,9 +2621,10 @@
                 author: pr.author || '',
                 baseRefName: pr.baseRefName || '',
                 headRefName: pr.headRefName || '',
+                isCrossRepository: Boolean(pr.isCrossRepository),
                 mergeable: pr.mergeable || '',
                 mergeStateStatus: pr.mergeStateStatus || '',
-                reviewDecision: pr.reviewDecision || '',
+                ...('reviewDecision' in pr ? { reviewDecision: pr.reviewDecision ?? '' } : {}),
                 url: pr.url || `https://github.com/${repo.name}/pull/${pr.number}`,
               })
             }
@@ -2600,7 +2641,7 @@
           const files = Object.keys(data.stats || {})
           let add = 0, del = 0
           for (const s of Object.values(data.stats || {})) { add += s.additions || 0; del += s.deletions || 0 }
-          const curState = String(meta.state || '').toUpperCase()
+          const resolved = pickActivePrMeta(meta, listed)
           const curEntry = {
             repo: curIdent.fullRepo,
             shortRepo: curIdent.shortRepo,
@@ -2612,17 +2653,10 @@
             deletions: del,
             changedFiles: files.length,
             author: (typeof meta.author === 'string' ? meta.author : meta.author?.login) || '',
-            baseRefName: meta.baseRefName || listed?.baseRefName || '',
-            headRefName: meta.headRefName || listed?.headRefName || '',
-            mergeable: meta.mergeable || listed?.mergeable || '',
-            mergeStateStatus: meta.mergeStateStatus || listed?.mergeStateStatus || '',
-            reviewDecision: meta.reviewDecision || listed?.reviewDecision || '',
+            ...resolved,
             url: curIdent.url || `https://github.com/${curIdent.fullRepo}/pull/${curIdent.number}`,
           }
-          if (curState && (!listed || curState === 'MERGED')) {
-            curEntry.state = curState
-            curEntry.isDraft = Boolean(meta.isDraft ?? meta.draft)
-          }
+          if (!curEntry.state && listed?.state) curEntry.state = listed.state
           addEntry(curEntry)
         }
         for (const [key, pr] of previous) {
@@ -3007,6 +3041,7 @@
             blocker,
             baseRefName,
             headRefName,
+            isCrossRepository: Boolean(pr.isCrossRepository),
             updated: updatedAt,
             ts: updatedAt ? Date.parse(updatedAt) : 0,
             notes: loc?.notes || 0,
@@ -3031,7 +3066,8 @@
         for (const rows of byRepo.values()) {
           const byHead = new Map()
           for (const r of rows) {
-            if (r.headRefName && !byHead.has(r.headRefName)) byHead.set(r.headRefName, r)
+            if (!r.headRefName || r.isCrossRepository || r.headRefName === r.baseRefName) continue
+            if (!byHead.has(r.headRefName)) byHead.set(r.headRefName, r)
           }
           const parentOf = new Map()
           const childrenOf = new Map()
@@ -3074,14 +3110,9 @@
               })
               continue
             }
-            const compKeys = new Set(comp.map((r) => r.key))
-            let roots = comp.filter((r) => !parentOf.has(r.key) || !compKeys.has(parentOf.get(r.key).key))
-            const isCycle = roots.length === 0
-            if (isCycle) {
-              roots = [[...comp].sort((a, b) => (a.ts - b.ts) || (a.number - b.number))[0]]
-            } else {
-              roots.sort((a, b) => (b.ts - a.ts) || (b.number - a.number))
-            }
+            const rootNode = comp.find((r) => !parentOf.has(r.key)) || null
+            const isCycle = !rootNode
+            const root = rootNode || [...comp].sort((a, b) => (a.ts - b.ts) || (a.number - b.number))[0]
             const visited = new Set()
             const members = []
             const visit = (node) => {
@@ -3091,9 +3122,8 @@
               for (const k of kids) visit(k)
               members.push(node)
             }
-            for (const rt of roots) visit(rt)
+            visit(root)
             for (const r of comp) if (!visited.has(r.key)) members.push(r)
-            const root = roots.at(-1)
             const ready = !isCycle && Boolean(root.ready)
             let latest = members[0]
             for (const m of members) if (m.ts > latest.ts) latest = m
@@ -3112,7 +3142,6 @@
               baseRef: root.baseRefName || '',
               root,
               members,
-              hay: `${root.repo} ${root.shortRepo} ${root.title} ${root.baseRefName || ''}`.toLowerCase(),
             })
           }
         }
@@ -3165,7 +3194,6 @@
             } else {
               const matchedMembers = e.members.filter((m) => terms.every((t) => m.hay.includes(t)))
               if (matchedMembers.length) out.push({ ...e, members: matchedMembers, totalCount: e.members.length })
-              else if (terms.every((t) => e.hay.includes(t))) out.push(e)
             }
           }
           return out
@@ -3291,12 +3319,16 @@
           if (!res.ok) return false
           const tag = res.headers.get('ETag') || ''
           const json = await res.json()
-          const oldStatus = prStateInfo(activePrMeta()).key
+          const prevMeta = activePrMeta()
+          const oldSig = `${prStateInfo(prevMeta).key}|${isPrReadyToMerge(prevMeta)}|${prMergeBlocker(prevMeta)?.key || ''}`
           if (scope === 'history') { hubHistoryData = json; hubHistoryEtag = tag }
           else { hubOpenData = json; hubOpenEtag = tag }
+          hubCatalogSeq = ++prMetaSeq
           rebuildPrIndex()
           renderHubSidebar()
-          if (data && oldStatus !== prStateInfo(activePrMeta()).key) renderPrStatus()
+          const nextMeta = activePrMeta()
+          const newSig = `${prStateInfo(nextMeta).key}|${isPrReadyToMerge(nextMeta)}|${prMergeBlocker(nextMeta)?.key || ''}`
+          if (data && oldSig !== newSig) renderPrStatus()
           if (view === 'outline' && data) enhanceOverviewPrRefs()
           return !!json.syncing
         })()
@@ -3364,6 +3396,7 @@
         hideCommitHoverCard()
         hidePrHoverCard()
         data = null
+        activeStateSeq = 0
         bySha = new Map()
         stateEtag = ''
         selectedCommit = ''
@@ -4302,7 +4335,7 @@
 
       function renderPrPopHtml(meta) {
         const isDraft = Boolean(meta.isDraft ?? meta.draft)
-        const hasConflict = meta.mergeable === 'CONFLICTING' || meta.mergeStateStatus === 'DIRTY'
+        const hasConflict = isPrConflicting(meta)
 
         if (prPop === 'merge-menu') {
           const methods = [
@@ -4421,7 +4454,7 @@
           (typeof meta.author === 'string' ? meta.author : meta.author?.login) ||
           data.commits?.[0]?.author ||
           ''
-        const hasConflict = Boolean(meta.mergeable === 'CONFLICTING' || meta.mergeStateStatus === 'DIRTY')
+        const hasConflict = isPrConflicting(meta)
 
         const subParts = []
         if (author) subParts.push(`<span class="ov-avatar">${esc(author.slice(0, 1))}</span><span class="ov-author">${esc(author)}</span>`)
@@ -6035,6 +6068,7 @@
         bySha = new Map(data.commits.map((c) => [c.sha, c]))
         if (selectedCommit && !bySha.has(selectedCommit)) selectedCommit = ''
         const previous = activePr && resolvePrMeta(activePr.repo, activePr.number)
+        if (data?.pr_meta?.state) activeStateSeq = ++prMetaSeq
         rebuildPrIndex()
         const current = activePr && resolvePrMeta(activePr.repo, activePr.number)
         if (
@@ -6552,10 +6586,12 @@
         const hubStackBtn = t.closest('[data-hub-toggle-stack]')
         if (hubStackBtn) {
           const sid = hubStackBtn.dataset.hubToggleStack
-          const nextOpen = hubStackClosed.has(sid)
-          if (nextOpen) hubStackClosed.delete(sid)
-          else hubStackClosed.add(sid)
           const wrap = hubStackBtn.closest('.hub-stack')
+          const nextOpen = wrap ? wrap.classList.contains('is-collapsed') : hubStackClosed.has(sid)
+          if (!hubQuery.trim()) {
+            if (nextOpen) hubStackClosed.delete(sid)
+            else hubStackClosed.add(sid)
+          }
           if (wrap) {
             wrap.classList.toggle('is-collapsed', !nextOpen)
             hubStackBtn.setAttribute('aria-expanded', String(nextOpen))
