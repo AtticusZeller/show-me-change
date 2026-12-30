@@ -2232,7 +2232,8 @@
       let apiBase = activePr ? `/r/${activePr.repo}/pr/${activePr.number}` : '.'
       let prSwitchSeq = 0
       let prMetaSeq = 0
-      let hubCatalogSeq = 0
+      let hubOpenSeq = 0
+      let hubHistorySeq = 0
       let activeStateSeq = 0
       let prAbortCtrl = null
 
@@ -2461,7 +2462,7 @@
 
       function pickActivePrMeta(meta, listed) {
         const hasMeta = Boolean(meta && meta.state)
-        const preferMeta = hasMeta && (!listed || activeStateSeq >= hubCatalogSeq)
+        const preferMeta = hasMeta && (!listed || activeStateSeq >= (listed.catalogSeq || 0))
         const primary = preferMeta ? meta : (listed || meta || {})
         const secondary = preferMeta ? (listed || {}) : (meta || {})
         const mergedState = listed?.state === 'MERGED' || String(meta?.state || '').toUpperCase() === 'MERGED'
@@ -2598,13 +2599,14 @@
             else if (prIndexShort.get(sk).repo.toLowerCase() === merged.repo.toLowerCase()) prIndexShort.set(sk, merged)
           }
         }
-        const ingest = (payload) => {
+        const ingest = (payload, catalogSeq) => {
           if (!payload?.repositories) return
           for (const repo of payload.repositories) {
             const shortRepo = repo.name.split('/').at(-1)
             const localByPr = new Map(Object.values(repo.local || {}).map((info) => [info.pr, info]))
             for (const pr of repo.prs || []) {
               addEntry({
+                catalogSeq,
                 repo: repo.name,
                 loc: localByPr.get(pr.number),
                 repoArchived: Boolean(pr.repoArchived || repo.isArchived || repo.archived),
@@ -2630,8 +2632,8 @@
             }
           }
         }
-        ingest(hubHistoryData)
-        ingest(hubOpenData)
+        ingest(hubHistoryData, hubHistorySeq)
+        ingest(hubOpenData, hubOpenSeq)
         const curIdent = data && (!isHubMode || activePr) ? getPrIdentity() : null
         const listed = curIdent && resolvePrMeta(curIdent.fullRepo, curIdent.number)
         if (listed?.state === 'MERGED') {
@@ -2643,6 +2645,7 @@
           for (const s of Object.values(data.stats || {})) { add += s.additions || 0; del += s.deletions || 0 }
           const resolved = pickActivePrMeta(meta, listed)
           const curEntry = {
+            catalogSeq: listed?.catalogSeq || 0,
             repo: curIdent.fullRepo,
             shortRepo: curIdent.shortRepo,
             number: curIdent.number,
@@ -3319,16 +3322,14 @@
           if (!res.ok) return false
           const tag = res.headers.get('ETag') || ''
           const json = await res.json()
-          const prevMeta = activePrMeta()
-          const oldSig = `${prStateInfo(prevMeta).key}|${isPrReadyToMerge(prevMeta)}|${prMergeBlocker(prevMeta)?.key || ''}`
-          if (scope === 'history') { hubHistoryData = json; hubHistoryEtag = tag }
-          else { hubOpenData = json; hubOpenEtag = tag }
-          hubCatalogSeq = ++prMetaSeq
+          const statusSig = (m) =>
+            `${prStateInfo(m).key}|${isPrReadyToMerge(m)}|${prMergeBlocker(m)?.key || ''}|${isPrConflicting(m)}|${m?.baseRefName || ''}|${m?.headRefName || ''}`
+          const oldSig = statusSig(activePrMeta())
+          if (scope === 'history') { hubHistoryData = json; hubHistoryEtag = tag; hubHistorySeq = ++prMetaSeq }
+          else { hubOpenData = json; hubOpenEtag = tag; hubOpenSeq = ++prMetaSeq }
           rebuildPrIndex()
           renderHubSidebar()
-          const nextMeta = activePrMeta()
-          const newSig = `${prStateInfo(nextMeta).key}|${isPrReadyToMerge(nextMeta)}|${prMergeBlocker(nextMeta)?.key || ''}`
-          if (data && oldSig !== newSig) renderPrStatus()
+          if (data && oldSig !== statusSig(activePrMeta())) renderPrStatus()
           if (view === 'outline' && data) enhanceOverviewPrRefs()
           return !!json.syncing
         })()
@@ -4253,7 +4254,7 @@
 
       // ===== Topbar Chrome, PR Pill Dropdown & PR Actions =====
       function renderPrPillMenuHtml(ident) {
-        const meta = data?.pr_meta || {}
+        const meta = activePrMeta() || {}
         const headBranch = meta.headRefName || ''
         const items = []
         if (ident.url) {
@@ -4310,7 +4311,7 @@
 
       function handlePrPillAction(act) {
         const ident = getPrIdentity()
-        const meta = data?.pr_meta || {}
+        const meta = activePrMeta() || {}
         closePrPillMenu()
         if (!ident) return
         if (act === 'open-github' && ident.url) {
@@ -4449,7 +4450,7 @@
       }
 
       function overviewSubtitleHtml(st) {
-        const meta = data.pr_meta || {}
+        const meta = activePrMeta() || {}
         const author =
           (typeof meta.author === 'string' ? meta.author : meta.author?.login) ||
           data.commits?.[0]?.author ||

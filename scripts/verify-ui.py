@@ -2193,6 +2193,7 @@ def exercise_hub_pr_stacks_and_ready_group(browser, url, folder):
         return raw_html.replace("<!--HUB_BOOT-->", f'<script id="hubBoot" type="application/json">{boot}</script>', 1)
 
     state_overrides = {}
+    open_pulls_304 = {"enabled": False}
 
     def make_state(repo_name, num):
         pr = {**prs_by_key[(repo_name, num)], **state_overrides.get((repo_name, num), {})}
@@ -2227,8 +2228,11 @@ def exercise_hub_pr_stacks_and_ready_group(browser, url, folder):
             route.fulfill(status=200, json={"syncing": False})
             return
         if path == "/api/pulls":
+            if qs.get("scope") != ["history"] and open_pulls_304["enabled"]:
+                route.fulfill(status=304, body="")
+                return
             body = history_payload if qs.get("scope") == ["history"] else open_payload
-            route.fulfill(status=200, json=body)
+            route.fulfill(status=200, headers={"ETag": '"v1"'}, json=body)
             return
         m = re.fullmatch(r"/r/([\w.-]+/[\w.-]+)/pr/(\d+)/api/(state|diffs)", path)
         if m:
@@ -2344,7 +2348,36 @@ def exercise_hub_pr_stacks_and_ready_group(browser, url, folder):
     page.locator("#refreshBtn").click()
     expect(ready_grp.locator('.hub-pr-item[data-hub-pr="305"]')).to_be_visible()
     expect(open_grp.locator('.hub-pr-item[data-hub-pr="305"]')).to_have_count(0)
+
+    # 6c. Opposite-scope history 200 (while open returns 304) must NOT revert active OPEN PR #305 to stale hubOpenData
+    open_pulls_304["enabled"] = True
+    page.locator("#hubSyncBtn").click()
+    page.wait_for_timeout(900)
+    open_pulls_304["enabled"] = False
+    expect(ready_grp.locator('.hub-pr-item[data-hub-pr="305"]')).to_be_visible()
+    expect(open_grp.locator('.hub-pr-item[data-hub-pr="305"]')).to_have_count(0)
+
+    # 6d. #hubSyncBtn detecting conflict & changing baseRefName on a Draft PR updates .ov-subtitle in sync
+    open_grp.locator('.hub-pr-item[data-hub-pr="303"]').click()
+    expect(page.locator("#prTitle")).to_have_text("contrib(fork): main to main fork PR must not hijack")
+    expect(page.locator(".ov-warn-pill")).to_have_text(["Draft"])
+    state_overrides[("demo/skills", 303)] = {
+        "isDraft": True,
+        "mergeable": "MERGEABLE",
+        "mergeStateStatus": "DRAFT",
+        "baseRefName": "main",
+    }
+    prs_by_key[("demo/skills", 303)].update(
+        {"isDraft": True, "mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY", "baseRefName": "release-v2"}
+    )
+    page.locator("#hubSyncBtn").click()
+    expect(page.locator(".ov-warn-pill")).to_have_text(["Draft", "Merge conflicts"])
+    expect(page.locator(".ov-branch")).to_contain_text("release-v2")
+
     prs_by_key[("demo/skills", 302)].update({"isDraft": True, "mergeStateStatus": "DRAFT", "reviewDecision": "CHANGES_REQUESTED"})
+    prs_by_key[("demo/skills", 303)].update(
+        {"isDraft": True, "mergeable": "MERGEABLE", "mergeStateStatus": "DRAFT", "baseRefName": "main"}
+    )
     state_overrides.clear()
 
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
