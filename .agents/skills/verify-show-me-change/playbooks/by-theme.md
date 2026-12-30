@@ -51,14 +51,15 @@
 ## 主题 2：多文件 `Diff` 流、悬停 Markdown 预览折叠、上下文展开与三态阅读
 
 ### 回归防线与教训
-1. **三态模式（`diff` / `preview` / `full`）与仅 `.md` 悬停切换**：`.card-float-tools` 默认隐藏（`opacity: 0; pointer-events: none`），仅卡片悬停或 `:focus-visible` 显现（点击离开即隐藏）；纯图标 `[</>|doc]` `.float-mode-pill` **仅渲染在 `.md` 卡片**（`diff` / `preview` 切换，tooltip `Show source diff` / `Show Markdown preview`），非 `.md` 源码卡片 0 个 `.float-mode-pill`；所有文件的 `full` 完整阅读统一由卡片 `⋯` 菜单 `View full file` 进入，并配悬停 `.float-back-diff` 返回 `diff`。
+1. **三态模式（`diff` / `preview` / `full`）、标题栏切换与 `0px` 留白**：`.card-float-tools` 位于文件标题栏 `.file-head-actions` 内（不覆盖代码正文）；在支持悬停的非紧凑视口默认隐藏（`opacity: 0; pointer-events: none`）且仅卡片悬停或 `:focus-visible` 显现（点击离开即隐藏），无悬停宽屏触控（`@media (hover: none)`）常显，紧凑视口隐藏并改由 `#mMode` 处理；纯图标 `[</>|doc]` `.float-mode-pill` **仅渲染在 Markdown 卡片**（`isMd` 后缀集见 `AGENTS.md`，`diff` / `preview` 切换，tooltip `Show source diff` / `Show Markdown preview`）；非 Markdown 源码卡片在 `diff` 模式下 `.float-mode-pill` 数为 `0` 且隐藏 `.card-float-tools`（紧凑工具栏 `#mMode` 仍提供 `Diff`/`Full`，已移除右上悬浮文件评论按钮），文件级批注经卡片 `⋯` 菜单 `Add file comment` 或点击已展开未改行行号（`.lno[data-ctx-line]`）打开；`full` 由卡片 `⋯` 菜单 `View full file` 进入并配标题栏 `.float-back-diff` 返回 `diff`。`.diff-body` 上下留白为 `0px`（保留 `.file-head` `1px` 分隔线，`.raw-body` 维持 `6px 0 12px`）。
 2. **Markdown `preview` 折叠与差异高亮边界**：`preview` 复用 `assets/markdown.js` `renderMarkdownDiffPreview`，未改块与未改表格行折叠为 `.md-preview-fold`（点击展开），单行替换段落标记 `.md-diff-mod`，修改表格带琥珀色左边框 `.table-wrap.md-diff-table-mod` 与 `thead` 差异底色；真实含相对链接、YAML frontmatter（HTML 转义防 XSS）、同文件/跨文件 `#锚点`（`rect.top >= headBottom`）与 8+ 列宽表格（`.table-wrap` 横滚）零崩溃。
 3. **单 RTT `/api/diffs`、`↕ N unchanged lines` 展开与底部 Scroll-Spy**：初始 Diff 流收敛为单次 `GET /api/diffs`（`diffs=1, range=0`）；多块差异点击 `.hunk-expand-pill` 通过 `/api/file` 展开 `.dline.ctx-expanded`；滚到底部后侧栏必须锁定最后一个文件，不得被 `spyObserver` 回跳至倒数第二个文件。
 4. **折叠未加载卡片评论与 `>3000` 行大文件对齐**：对已折叠且尚未加载的卡片执行 `⋯ -> Add file comment` 后，异步展开加载完成时 `.file-comments-slot .composer` 必须保持打开不丢失；`.raw-chunk-row` 的 `.rn` 与 `.rc` 保持一致 `20px` 行高防行号漂移。
+5. **默认长行折行与 `Wrap` 开关**：Diff 默认开启 `#fileStream.wrap-lines` 在卡片内折行（连续长字符亦不横向溢出），桌面子工具栏与手机 `.m-bar` 的 `[data-wrap-lines]`（默认 `aria-pressed="true"`）可切换单行横滚并保留批注草稿；行号 `.lno` 与 `.line-comment-btn` 顶齐首行，`.raw-body` 与 `.md-body` 保持原样。
 
 ### 验证手法与证据
-- 验证 ≥10 文件多级目录 PR（含多 hunk 源码、复杂 `.md`、>3000 行大文件与 >200 字符长行）：核对单次 `/api/diffs`、`Files N` 折叠、`Filter files...` + `Esc`、仅 `.md` 悬停切换与 `.md-preview-fold`/`.md-diff-mod`、源码 `⋯ -> View full file` + `Back to diff`、`↕ N unchanged lines` 展开、底部 Scroll-Spy、折叠卡片 `Add file comment`、`☐ Reviewed` 自动折叠与橙色 `.stale-pill` 闭环。
-- 证据：`desktop-multi-file-stream.png`、`desktop-collapsed.png`、`w9c-md-preview.png`、`w12-code-card-hover.png`、`pr-*-md-preview-1440x900.png`；`diffs=1, range=0`、XSS `<strong>` 为 `0`、锚点无遮挡。
+- 验证 ≥10 文件多级目录 PR（含多 hunk 源码、复杂 Markdown、>3000 行大文件与 >200 字符长行）：核对单次 `/api/diffs`、`Files N` 折叠、`Filter files...` + `Esc`、仅 Markdown 悬停切换与 `.md-preview-fold`/`.md-diff-mod`、源码 `⋯ -> View full file` + `Back to diff`、`↕ N unchanged lines` 展开、底部 Scroll-Spy、折叠卡片 `Add file comment`、`☐ Reviewed` 自动折叠与橙色 `.stale-pill` 闭环。
+- 证据：`desktop-multi-file-stream.png`、`desktop-collapsed.png`、`w9c-md-preview.png`、`w12-code-card-hover.png`、桌面 `1366/code-wrap.png`（1440×900）、`1366/markdown-source-781.png`、`1366/markdown-source-1440.png`、`pr-*-md-preview-1440x900.png`；`diffs=1, range=0`、`.diff-body` 上下间距 `[0, 0]`、首行右侧可点击、XSS `<strong>` 为 `0`、锚点无遮挡。
 
 ---
 
@@ -67,14 +68,15 @@
 ### 回归防线与教训
 1. **双栏布局、去重文件树与共享主题 `Undo`**：默认落入 `.overview-layout`，左侧呈现无边框中文主题摘要（点击 `Mark all reviewed` 若联级影响共享文件主题，Toast 提示影响主题数并提供 `Undo` 按钮一键还原）、可折叠 `PR Description`（内链 PR 自动渲染 `.pr-ref-pill`，支持 `#prHoverCard` 悬停预览与零刷新跳转）、底部 `#ovCommentForm`（`Leave a comment...` 创建 `#ovGeneralThreads` 通用批注）与 `Activity`；右侧 `.ov-rail` 展示按主题去重或语义分组缩进树，严禁出现 `(root)` 或同一共享文件重复项。
 2. **PR 胶囊下拉菜单与高危二次确认**：点击 `#prGhBtn` 弹出 `#prPillMenu`（`Open in GitHub`、`Copy GitHub URL`、`Copy branch name`、`Copy checkout command`、`Copy pull request number` 等，`Esc` 关闭）；`Merge` 与 `Close PR` 必须二次确认（确认前 0 次 `gh` 调用，全站无 `Approve` 按钮），操作后左侧边栏即时迁组。
-3. **归档与只读边界**：归档 PR 仅显示唯一一枚 `.pr-state-pill.archived`（`#heroArchivedPill`）与 `#prGhBtn`，0 写操作按钮，直接 `POST /api/pr/*` 返回 HTTP `400` 英文友好提示（不泄露 GraphQL/堆栈）；`READ`/`TRIAGE` 权限显示 `Read-only`。
+3. **归档与只读边界**：归档 PR 顶栏仅显示唯一一枚 `.pr-state-pill.archived`（`#heroArchivedPill`）与 `#prGhBtn`（0 个 GitHub PR 写操作按钮），直接 `POST /api/pr/*` 或带 `description_line` 的 `POST /api/comments` 返回 HTTP `400` 英文友好提示（不泄露 GraphQL/堆栈），本地通用批注与已阅进度仍可写入；`READ`/`TRIAGE` 权限显示 `Read-only`。
 4. **PR 描述中的折叠区**：`<details>` 与 `<summary>` 同行或分行时都应生成可独立开合的折叠区。正文按 Markdown 渲染，代码示例和其他原始 HTML 仍按文本显示。
 5. **Summary 中的 Mermaid 图**：`mermaid` 围栏按需加载本地渲染器。独立分组按源码顺序等宽排列，`LR` 箭头向右；核对中文标题、独立节点、虚线和后续标题。跨组连线保持原布局与节点自定义颜色。折叠边界不截断首图，点击可放大。普通代码和错误图保留源码，错误图不影响后续图；图表链接不在宿主页执行。检查 `1366/summary-mermaid-1440.png` 和 `1366/summary-mermaid-390.png`，同时验证 Markdown `Preview` 与 `Full`。
-6. **Summary 段落批注**：手机轻点换行后的正文，桌面悬停整段浅色高亮，单击或按 `Enter` / `Space` 在段下输入；无常驻图标或右侧占位。双击选字、点链接、折叠或放大图表不触发批注。重复段落分别保存草稿，CLI 回读整段原文与起始行，仅写入内部 `Comments`。刷新后同段未解决线程按时间顺序可见，已解决线程可回跳。旧引用和失效提交均拒绝保存，错误原因须区分，草稿保留。
+6. **Summary 段落批注**：手机轻点换行后的正文，桌面悬停整段浅色高亮，单击或按 `Enter` / `Space` 在段下输入；无常驻图标或右侧占位。双击选字、点链接、折叠或放大图表不触发批注。重复段落分别保存草稿，CLI 回读整段原文与起始行，仅写入内部 `Comments`。刷新后整段仍匹配的未解决线程按时间顺序内联可见，整段不再匹配时可见线程保留在 `#descThreads`（同段末尾续行仍可能未标服务端过期），已解决线程默认隐藏且回跳时显示。原位置引用行不再匹配（`400`/`description_changed`）和失效提交均拒绝保存，错误原因须区分，草稿保留。
+7. **场景图概览与过期边界**：`.scene-map` 渲染本地 PNG 与百分比 `.scene-pin`，点图打开 `<dialog id="sceneViewer">` 支持 `Actual size`/`Fit to screen` 与 `Esc` 聚焦恢复，点 `.scene-focus` 文件胶囊直跳 Diff；`scene.head !== data.head` 时展示 `Outdated scene`，保留旧图并禁用新建场景批注、文件胶囊与整组标已阅，原有线程仍可回复、编辑、解决或删除。
 
 ### 验证手法与证据
 - 隔离仓 + mock `gh` 核对去重文件树无 `(root)`、共享主题 `Mark all reviewed` 联级 Toast + `Undo`、PR 内链胶囊跳转与 `go_back()`、底部通用批注创建/回复/编辑/直接删除、PR 胶囊菜单、二次确认（确认前 0 调用、确认后带 `-R`）、左侧分组即时迁移及归档直调 POST `400`。
-- 证据：`overview.png`、`w9c-pr-pill-menu-1440.png`、`w9c-pr-hover-card.png`、`w9c-overview-comment.png`、`archived-readonly.png`。
+- 证据：`overview.png`、`w9c-pr-pill-menu-1440.png`、`w9c-pr-hover-card.png`、`w9c-overview-comment.png`、`archived-readonly.png`、`scene-1366.png`、`scene-360.png`、`scene-preview-1366.png`、`scene-conflict.png`、`scene-rewritten.png`、`summary-mermaid-1440.png`、`summary-mermaid-390.png`、`e2e/summary-draft-390.png`、`e2e/summary-thread-390.png`、`e2e/summary-thread-1440.png`。
 
 ---
 
@@ -109,7 +111,7 @@
 
 ### 回归防线与教训
 1. **纯 PR 输出契约**：`hub.py list` 与 `hub.py inbox` 仅输出 GitHub PR（URL 统一 `/r/OWNER/REPO/pr/N/`），排除未绑定 PR 的本地记录与非活跃 PR（除非 `--all`）。
-2. **V3 CLI 与深链稳定**：`--pr <N>`、`status --summary`、`comments` 过滤、`reply --body-file - --resolve`、多 ID `resolve`/`reopen`/`delete`（仅已解决）、`batch` 原子回滚与 `update --replace --expected-head <sha>` 必须稳定；`?view=outline`、`?view=files`、`?file=...`、`?mode=preview`、`?mode=full`、`?panel=comments`、`?commit=...` 在 `reload()` 与前进/后退下不漂移。
+2. **V3 CLI 与深链稳定**：`--pr <N>`、`status --summary`、`comments` 过滤、`reply --body-file - --resolve`、多 ID `resolve`/`reopen`/`delete`（仅已解决）、`batch` 原子回滚、`update --replace --expected-head <sha>` 与场景快照 `update --replace --image <png>`（PNG 校验与 `<pr-base>/api/scene-images/<sha256>` 传输契约见 `AGENTS.md`）必须稳定；`?view=outline`、`?view=files`、`?file=...`、`?mode=preview`、`?mode=full`、`?panel=comments`、`?commit=...` 在 `reload()` 与前进/后退下不漂移。
 
 ### 验证手法与证据
 - `unittest`、`scripts/test-review.sh`、`verify-hub.py`、`verify-e2e.py` 全绿；`hub.py list/inbox` 零 `local` 键或 `/local/` 链接。
