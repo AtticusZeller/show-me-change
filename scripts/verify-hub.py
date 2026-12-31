@@ -798,7 +798,6 @@ else:
                 server.wait(timeout=10)
 
 
-
 def _verify_min_font_sync_hit_and_popover(pw, url: str, root: Path) -> None:
     with TemporaryDirectory() as prof_dir:
         pref_dir = Path(prof_dir) / "Default"
@@ -836,24 +835,26 @@ def _verify_min_font_sync_hit_and_popover(pw, url: str, root: Path) -> None:
             assert page.evaluate("getComputedStyle(document.body).fontSize") == "24px"
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
-            row_box = page.locator(".hub-head-row").bounding_box()
             btn_box = page.locator("#hubSyncBtn").bounding_box()
-            assert row_box and btn_box, (row_box, btn_box)
-            slack = row_box["height"] - btn_box["height"]
-            assert slack > 6.0, (row_box, btn_box)
-            click_x = btn_box["x"] + btn_box["width"] / 2
-            click_y = row_box["y"] + row_box["height"] - slack / 3
-            page.mouse.click(click_x, click_y)
-            page.wait_for_timeout(200)
-            assert len(sync_posts) == 1, f"Lower baseline band click missed Sync button: posts={sync_posts}"
-            expect(page.locator("#hubSyncBtn")).not_to_have_class(re.compile(r"\bspin\b"))
-
-            top_gap = btn_box["y"] - row_box["y"]
-            bottom_gap = (row_box["y"] + row_box["height"]) - (btn_box["y"] + btn_box["height"])
-            assert top_gap > bottom_gap + 2.0, (
-                f"Sync button shifted off line-box baseline toward flex center: "
-                f"top_gap={top_gap:.2f}, bottom_gap={bottom_gap:.2f}, row={row_box}, btn={btn_box}"
+            assert btn_box
+            baseline_delta = page.evaluate(
+                """() => {
+                    const mark = document.createElement('span')
+                    mark.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline'
+                    document.querySelector('.hub-title').append(mark)
+                    try {
+                        const baseline = mark.getBoundingClientRect().top
+                        return document.querySelector('#hubSyncBtn svg').getBoundingClientRect().bottom - baseline
+                    } finally {
+                        mark.remove()
+                    }
+                }"""
             )
+            assert abs(baseline_delta) < 0.25, f"Sync icon shifted off text baseline: delta={baseline_delta}"
+            with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/api/sync")):
+                page.mouse.click(btn_box["x"] + btn_box["width"] / 2, btn_box["y"] + btn_box["height"] - 2)
+            expect(page.locator("#hubSyncBtn")).not_to_have_class(re.compile(r"\bspin\b"))
+            assert len(sync_posts) == 1, sync_posts
 
             fail_flag.write_text("1")
             page.locator("#hubSyncBtn").click()
