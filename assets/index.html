@@ -3434,12 +3434,7 @@
         const standalone = isStandaloneApp()
         const btn = $('#installAppBtn')
         if (!btn) return
-        if (isHubMode) {
-          const syncWrap = $('.hub-sync-wrap')
-          if (syncWrap && btn.parentElement !== syncWrap.parentElement) {
-            syncWrap.parentElement.insertBefore(btn, syncWrap)
-          }
-        } else {
+        if (!isHubMode) {
           const copyBtn = $('#copyLinkBtn')
           if (copyBtn && btn.parentElement !== copyBtn.parentElement) {
             copyBtn.parentElement.insertBefore(btn, copyBtn)
