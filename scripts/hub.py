@@ -176,8 +176,7 @@ class Hub:
         self.pages = {}
         self._local_cache = {}
         self._pr_slugs = {}
-        self.syncing = False
-        self.first_sync = {name: Event() for name in repos}
+        self.pending = None
         self.failed = set()
         for name in repos:
             path = self.cache_path(name)
@@ -242,7 +241,8 @@ class Hub:
                     self.failed.add(name)
                 print("Sync failed:", name, file=sys.stderr, flush=True)
             finally:
-                self.first_sync[name].set()
+                if self.pending is not None:
+                    self.pending[name].set()
 
         with ThreadPoolExecutor(max_workers=3) as pool:
             list(pool.map(pull, self.repos))
@@ -387,7 +387,7 @@ class Hub:
         with self.lock:
             pages = dict(self.pages)
             failed = set(self.failed)
-            busy = self.syncing
+            busy = self.pending is not None
             discovery_failed = self.discovery_failed
         entries = []
         for name in self.repos:
@@ -482,10 +482,7 @@ class Hub:
         existing = self.local_entries(name)
         bound = pick_pr_slug(number, existing, allow_new=False)
         if not bound and not self.has_listed_pr(name, number):
-            if self.syncing:
-                self.first_sync[name].wait()
-            if not self.has_listed_pr(name, number):
-                raise LookupError("Review not found")
+            raise LookupError("Review not found")
         slug = bound or pick_pr_slug(number, existing, allow_new=True)
         with self.lock:
             if (name, slug) not in self.reviews:
@@ -669,12 +666,13 @@ class HubServer(ThreadingHTTPServer):
 
     def refresh(self, manual=False, *, inventory=None):
         with self.sync_lock:
-            if self.hub.syncing or time() < self.next_sync and not manual:
+            if self.hub.pending is not None or time() < self.next_sync and not manual:
                 return
-            self.hub.syncing = True
+            self.hub.pending = {name: Event() for name in self.hub.repos}
         Thread(target=self.fetch, args=(manual, inventory), daemon=True).start()
 
     def fetch(self, manual, inventory):
+        pending = self.hub.pending
         try:
             if inventory is None:
                 inventory = repositories()
@@ -682,17 +680,21 @@ class HubServer(ThreadingHTTPServer):
                 incoming = {name: storage_key(repo) for name, repo in inventory.items()}
                 if self.hub.discovery_failed or current != incoming:
                     hub = account_hub(self.args, inventory, self.local)
-                    hub.syncing = True
+                    pending.update({name: Event() for name in hub.repos if name not in pending})
+                    hub.pending = pending
                     self.hub = hub
             self.hub.fetch(inventory, manual)
         except ERRORS as exc:
             empty = Hub({}, self.args.cache, readonly=True)
             empty.discovery_failed = True
+            empty.pending = pending
             self.hub = empty
             print(f"GitHub repository sync failed: {exc}", file=sys.stderr, flush=True)
         finally:
             with self.sync_lock:
-                self.hub.syncing = False
+                self.hub.pending = None
+                for event in pending.values():
+                    event.set()
                 self.next_sync = time() + self.args.interval
 
 
@@ -760,9 +762,6 @@ class Dashboard(Handler):
             return self.send_error(404, "Repository not found")
         if not PR_KEY_RE.fullmatch(key):
             return self.send_error(404, "Review not found")
-        scope = self.headers.get("X-Review-Scope")
-        if scope is not None and scope != hub.repos[name].key:
-            return self.send_error(409, "GitHub account or repository changed. Reload this page.")
         if tail == "/" and self.command == "GET":
             self.server.refresh()
             return self._serve_shell(hub, active={"repo": name, "number": int(key)})
@@ -777,6 +776,15 @@ class Dashboard(Handler):
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             return
+        pending = hub.pending
+        if pending is not None and not hub.has_listed_pr(name, int(key)) and not hub.has_local_review(name, key):
+            pending[name].wait()
+            hub = self.server.hub
+            if name not in hub.repos:
+                return self.send_error(404, "Repository not found")
+        scope = self.headers.get("X-Review-Scope")
+        if scope is not None and scope != hub.repos[name].key:
+            return self.send_error(409, "GitHub account or repository changed. Reload this page.")
         try:
             review = hub.open_review(name, key)
         except LookupError as exc:

@@ -936,6 +936,17 @@ def verify_remote_review(client, root, url, hub_cli, page, cmd):
             raise AssertionError("PR catalog did not start loading")
         assert client.get(f"{base}/state").json()["title"] == "Private PR"
         (root / "delay").unlink()
+    extra = dict(pr, number=43, title="New PR", url="https://github.com/team/remote/pull/43")
+    (remote / "pr.json").write_text(json.dumps(extra))
+    (remote / "prs.json").write_text(json.dumps([extra, pr]))
+    (root / "delay").touch()
+    assert client.post("/api/sync", data={}).ok
+    next_page = client.get("/api/pulls").json()
+    assert next_page["syncing"] and all(row["number"] != 43 for row in next_page["repositories"][0]["prs"])
+    assert client.get("/r/team/remote/pr/43/api/state").json()["title"] == "New PR"
+    (root / "delay").unlink()
+    (remote / "pr.json").write_text(json.dumps(pr))
+    (remote / "prs.json").write_text(json.dumps([pr]))
     refresh("team/remote")
     checkout = root / "dev/remote"
     cmd(root, "git", "init", "-q", checkout)
