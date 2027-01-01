@@ -2121,7 +2121,8 @@
             return
           }
         }
-        window.__bootState = fetch(base + '/api/state')
+        var scope = act && boot.open.repositories.find((r) => r.name === act.repo)?.reviewScope
+        window.__bootState = fetch(base + '/api/state', { headers: scope ? { 'X-Review-Scope': scope } : {} })
           .then(function (r) {
             return r
               .json()
@@ -2455,8 +2456,12 @@
         }
       }
 
+      function reviewScope() {
+        return hubOpenData?.repositories.find((r) => r.name === activePr?.repo)?.reviewScope
+      }
       function draftStorageKey() {
-        return `smc2/${apiBase}/${data?.review || ''}/drafts`
+        const scope = reviewScope()
+        return `smc2/${scope ? scope + '/' : ''}${apiBase}/${data?.review || ''}/drafts`
       }
       function loadDrafts() {
         drafts.clear()
@@ -2872,9 +2877,12 @@
       }
 
       async function apiPost(path, body) {
+        const headers = { 'Content-Type': 'application/json' }
+        const scope = reviewScope()
+        if (scope) headers['X-Review-Scope'] = scope
         const res = await fetch(apiUrl(path), {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers,
           body: JSON.stringify(body),
           signal: prAbortCtrl?.signal,
         })
@@ -3368,9 +3376,14 @@
           if (!res.ok) return false
           const tag = res.headers.get('ETag') || ''
           const json = await res.json()
-          if (scope === 'open' && activePr && !json.repositories.some((r) => r.name === activePr.repo)) {
-            location.replace('/')
-            return false
+          if (scope === 'open' && activePr) {
+            const current = json.repositories.find((r) => r.name === activePr.repo)
+            if (!current || current.reviewScope !== reviewScope()) {
+              flushDrafts()
+              if (current) location.reload()
+              else location.replace('/')
+              return false
+            }
           }
           const statusSig = (m) =>
             `${prStateInfo(m).key}|${isPrReadyToMerge(m)}|${prMergeBlocker(m)?.key || ''}|${isPrConflicting(m)}|${m?.baseRefName || ''}|${m?.headRefName || ''}`
@@ -6287,8 +6300,11 @@
           }
           if (!json) {
             const headers = !force && stateEtag ? { 'If-None-Match': stateEtag } : {}
+            const scope = reviewScope()
+            if (scope) headers['X-Review-Scope'] = scope
             const res = await fetch(apiUrl('state' + (force ? '?refresh=1' : '')), { headers, signal: prAbortCtrl?.signal })
             if (seq !== prSwitchSeq) return false
+            if (res.status === 409) { location.reload(); return false }
             if (res.status === 304) {
               if (manual) {
                 reloadFailedOrUnloadedCards()

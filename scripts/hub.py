@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from time import time
 from urllib.parse import parse_qs, unquote
 
@@ -177,6 +177,7 @@ class Hub:
         self._local_cache = {}
         self._pr_slugs = {}
         self.syncing = False
+        self.first_sync = {name: Event() for name in repos}
         self.failed = set()
         for name in repos:
             path = self.cache_path(name)
@@ -221,7 +222,7 @@ class Hub:
                     prior = self.pages.get(name, {})
                     was_failed = name in self.failed
                 count = inventory[name].pull_count
-                if (not prior and not count) or (self.readonly and len(prior.get("prs", ())) == count):
+                if not prior and not count:
                     return
                 previous = prior.get("prs")
                 if (manual and was_failed) or (previous and len(previous) > count):
@@ -240,6 +241,8 @@ class Hub:
                 with self.lock:
                     self.failed.add(name)
                 print("Sync failed:", name, file=sys.stderr, flush=True)
+            finally:
+                self.first_sync[name].set()
 
         with ThreadPoolExecutor(max_workers=3) as pool:
             list(pool.map(pull, self.repos))
@@ -431,6 +434,7 @@ class Hub:
                     failed.add(name)
             entry = {
                 "name": name,
+                "reviewScope": self.repos[name].key,
                 "failed": name in failed,
                 "local": local,
                 "prs": prs,
@@ -456,6 +460,9 @@ class Hub:
         existing = self.local_entries(name)
         return pick_pr_slug(number, existing) is not None
 
+    def has_listed_pr(self, name, number):
+        return any(pr["number"] == number for pr in self.pages.get(name, {}).get("prs", ()))
+
     def open_review(self, name, key):
         if name not in self.repos:
             raise LookupError("Repository not found")
@@ -474,8 +481,11 @@ class Hub:
                 self._pr_slugs.pop((name, number), None)
         existing = self.local_entries(name)
         bound = pick_pr_slug(number, existing, allow_new=False)
-        if not bound and not any(x["number"] == number for x in self.pages.get(name, {}).get("prs", [])):
-            raise LookupError("Review not found")
+        if not bound and not self.has_listed_pr(name, number):
+            if self.syncing:
+                self.first_sync[name].wait()
+            if not self.has_listed_pr(name, number):
+                raise LookupError("Review not found")
         slug = bound or pick_pr_slug(number, existing, allow_new=True)
         with self.lock:
             if (name, slug) not in self.reviews:
@@ -638,12 +648,13 @@ def account_hub(args, inventory, local):
     repos = {}
     for name, repo in inventory.items():
         key = storage_key(repo)
-        path = local.get(name.lower())
-        if path:
-            repos[name] = Checkout.local(key, path)
+        path = data / key
+        managed = Checkout(key, path, path / ".git", managed=True)
+        existing = local.get(name.lower())
+        if existing and not any(managed.store.glob("*.sqlite3")):
+            repos[name] = Checkout.local(key, existing)
         else:
-            path = data / key
-            repos[name] = Checkout(key, path, path / ".git", managed=True)
+            repos[name] = managed
     return Hub(repos, args.cache, readonly=bool(args.command))
 
 
@@ -749,6 +760,9 @@ class Dashboard(Handler):
             return self.send_error(404, "Repository not found")
         if not PR_KEY_RE.fullmatch(key):
             return self.send_error(404, "Review not found")
+        scope = self.headers.get("X-Review-Scope")
+        if scope is not None and scope != hub.repos[name].key:
+            return self.send_error(409, "GitHub account or repository changed. Reload this page.")
         if tail == "/" and self.command == "GET":
             self.server.refresh()
             return self._serve_shell(hub, active={"repo": name, "number": int(key)})
@@ -843,8 +857,8 @@ def main():
             context.load_cert_chain(args.cert, args.key)
             server.socket = context.wrap_socket(server.socket, server_side=True)
         scheme = "https" if args.cert else "http"
-        print(f"{scheme}://127.0.0.1:{server.server_port}", flush=True)
         server.refresh(inventory=inventory)
+        print(f"{scheme}://127.0.0.1:{server.server_port}", flush=True)
         server.serve_forever()
 
 

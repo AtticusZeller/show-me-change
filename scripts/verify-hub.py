@@ -75,6 +75,9 @@ if args[:2] == ["api", "graphql"]:
     if (Path(__file__).parent / f"fail_{name}").exists():
         sys.stderr.write("simulated sync failure\\n")
         sys.exit(1)
+    if name == "remote" and (Path(__file__).parent / "delay").exists():
+        import time
+        time.sleep(1.5)
     rows = json.loads((Path(__file__).parent / name / "prs.json").read_text())
     print(
         json.dumps(
@@ -828,20 +831,20 @@ else:
 
                 _verify_min_font_sync_hit_and_popover(pw, url, root)
                 desktop.close()
-                b.close()
                 assert not errors, errors
                 client = pw.request.new_context(base_url=url)
                 try:
-                    verify_remote_review(client, root, url, hub_cli)
+                    verify_remote_review(client, root, url, hub_cli, b.new_page(), cmd)
                 finally:
                     client.dispose()
+                    b.close()
                 print("hub ok")
             finally:
                 server.terminate()
                 server.wait(timeout=10)
 
 
-def verify_remote_review(client, root, url, hub_cli):
+def verify_remote_review(client, root, url, hub_cli, page, cmd):
     remote = root / "remote"
     remote.mkdir()
     pr = json.loads((root / "beta/pr.json").read_text())
@@ -857,10 +860,15 @@ def verify_remote_review(client, root, url, hub_cli):
         assert {r["name"] for r in result["repositories"]} == set(names), result
         return result
 
-    refresh("team/remote")
+    initial = refresh("team/remote")
+    first_scope = initial["repositories"][0]["reviewScope"]
     assert client.get("/r/demo/alpha/pr/12/api/state").status == 404
     listed = hub_cli("list")
     assert len(listed) == 1 and listed[0]["repo_path"] is None and listed[0]["prs"][0]["number"] == 42
+    closed = dict(pr, state="CLOSED", updatedAt="2026-04-01T00:00:00Z")
+    (remote / "prs.json").write_text(json.dumps([closed]))
+    assert hub_cli("list")[0]["prs"] == []
+    (remote / "prs.json").write_text(json.dumps([pr]))
     assert client.get(f"{base}/state?prefetch=1").status == 204
     assert client.get("/r/team/remote/pr/43/api/state").status == 404
     assert not (root / "data").exists()
@@ -877,7 +885,8 @@ def verify_remote_review(client, root, url, hub_cli):
     assert client.get(f"{base}/state").status == 404
     refresh("team/remote", viewer="another-viewer")
     assert client.get(f"{base}/state?prefetch=1").status == 204
-    assert hub_cli("inbox") == []
+    stale = client.post(f"{base}/comments", data=note, headers={"X-Review-Scope": first_scope})
+    assert stale.status == 409 and hub_cli("inbox") == []
     refresh("team/remote")
     assert client.get(f"{base}/state").json()["comments"][0]["body"] == note["body"]
     (root / "inventory.json").write_text('{"errors":[{"message":"access denied"}]}')
@@ -886,6 +895,52 @@ def verify_remote_review(client, root, url, hub_cli):
     assert failed["discoveryFailed"] and not failed["repositories"]
     assert client.get(f"{base}/state").status == 404
     refresh("team/remote")
+
+    def line_draft():
+        page.locator('#viewSwitch button[data-view="files"]').click()
+        page.locator(".diff-body .dline.add .lno").first.click()
+        return page.locator(".composer textarea")
+
+    link = url + "/r/team/remote/pr/42/"
+    page.set_default_timeout(8000)
+    page.goto(link)
+    line_draft().fill("First account only")
+    page.wait_for_function("Object.values(sessionStorage).some(v => v.includes('First account only'))")
+    write_inventory(root, "team/remote", viewer="another-viewer")
+    with page.expect_navigation(wait_until="domcontentloaded"):
+        page.locator("#hubSyncBtn").click()
+    expect(line_draft()).to_have_value("")
+    page.reload()
+    expect(line_draft()).to_have_value("")
+    page.close()
+
+    for viewer in ("cold-viewer", "warm-viewer"):
+        if viewer == "warm-viewer":
+            (remote / "prs.json").write_text(json.dumps([dict(pr, number=40)]))
+            refresh("team/remote", viewer=viewer)
+            refresh("demo/alpha")
+            (remote / "prs.json").write_text(json.dumps([pr]))
+        write_inventory(root, "team/remote", viewer=viewer)
+        (root / "delay").touch()
+        assert client.post("/api/sync", data={}).ok
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            snapshot = client.get("/api/pulls").json()
+            entry = snapshot["repositories"][0]
+            if snapshot["syncing"] and entry["name"] == "team/remote" and not any(
+                row["number"] == 42 for row in entry["prs"]
+            ):
+                break
+            time.sleep(0.02)
+        else:
+            raise AssertionError("PR catalog did not start loading")
+        assert client.get(f"{base}/state").json()["title"] == "Private PR"
+        (root / "delay").unlink()
+    refresh("team/remote")
+    checkout = root / "dev/remote"
+    cmd(root, "git", "init", "-q", checkout)
+    cmd(checkout, "git", "remote", "add", "origin", "git@github.com:team/remote.git")
+    assert hub_cli("inbox") == inbox
 
 
 def _verify_min_font_sync_hit_and_popover(pw, url: str, root: Path) -> None:
