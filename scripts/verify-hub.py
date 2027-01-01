@@ -788,6 +788,7 @@ else:
                 ssr_home = desktop.request.get(url + "/").text()
                 assert '"mergeStateStatus":"CLEAN"' in ssr_home and '"baseRefName":"stack-base"' in ssr_home
 
+                _verify_min_font_sync_hit_and_popover(pw, url, root)
                 desktop.close()
                 b.close()
                 assert not errors, errors
@@ -795,6 +796,100 @@ else:
             finally:
                 server.terminate()
                 server.wait(timeout=10)
+
+
+def _verify_min_font_sync_hit_and_popover(pw, url: str, root: Path) -> None:
+    with TemporaryDirectory() as prof_dir:
+        pref_dir = Path(prof_dir) / "Default"
+        pref_dir.mkdir(parents=True)
+        (pref_dir / "Preferences").write_text(
+            json.dumps({"webkit": {"webprefs": {"minimum_font_size": 24}}})
+        )
+        ctx = pw.chromium.launch_persistent_context(
+            prof_dir,
+            channel="chromium",
+            headless=True,
+            viewport={"width": 1366, "height": 844},
+        )
+        fail_flag = root / "fail_beta"
+        try:
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.set_default_timeout(8000)
+            page_errors = []
+            sync_posts = []
+            page.on("pageerror", lambda e: page_errors.append(str(e)))
+            page.on("console", lambda m: page_errors.append(m.text) if m.type == "error" else None)
+            page.on("response", lambda r: page_errors.append([r.status, r.url]) if r.status >= 400 else None)
+            page.on(
+                "request",
+                lambda r: sync_posts.append(r.url)
+                if r.method == "POST" and r.url.endswith("/api/sync")
+                else None,
+            )
+            page.route("**/manifest.webmanifest", lambda route: route.fulfill(status=200, content_type="application/manifest+json", body='{"name":"Show Me Change","display":"browser"}'))
+            page.goto(url + "/")
+            expect(page.locator("#hubHead")).to_be_visible()
+            expect(page.locator(".hub-pr-item").first).to_be_visible()
+            expect(page.locator("#hubSyncBtn")).not_to_have_class(re.compile(r"\bspin\b"))
+            expect(page.locator("#installAppBtn")).to_be_hidden()
+            assert page.evaluate("getComputedStyle(document.body).fontSize") == "24px"
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+            btn_box = page.locator("#hubSyncBtn").bounding_box()
+            assert btn_box
+            baseline_delta = page.evaluate(
+                """() => {
+                    const mark = document.createElement('span')
+                    mark.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline'
+                    document.querySelector('.hub-title').append(mark)
+                    try {
+                        const baseline = mark.getBoundingClientRect().top
+                        return document.querySelector('#hubSyncBtn svg').getBoundingClientRect().bottom - baseline
+                    } finally {
+                        mark.remove()
+                    }
+                }"""
+            )
+            assert abs(baseline_delta) < 0.25, f"Sync icon shifted off text baseline: delta={baseline_delta}"
+            with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/api/sync")):
+                page.mouse.click(btn_box["x"] + btn_box["width"] / 2, btn_box["y"] + btn_box["height"] - 2)
+            expect(page.locator("#hubSyncBtn")).not_to_have_class(re.compile(r"\bspin\b"))
+            assert len(sync_posts) == 1, sync_posts
+
+            fail_flag.write_text("1")
+            page.locator("#hubSyncBtn").click()
+            expect(page.locator("#hubFailDot")).to_be_visible()
+            expect(page.locator("#hubSyncBtn")).not_to_have_class(re.compile(r"\bspin\b"))
+            assert len(sync_posts) == 2, sync_posts
+
+            page.locator("#hubSyncBtn").click()
+            expect(page.locator("#hubSyncPop")).to_be_visible()
+            assert len(sync_posts) == 2, sync_posts
+
+            btn_box = page.locator("#hubSyncBtn").bounding_box()
+            dot_box = page.locator("#hubFailDot").bounding_box()
+            pop_box = page.locator("#hubSyncPop").bounding_box()
+            assert btn_box and dot_box and pop_box
+            assert (
+                btn_box["x"] <= dot_box["x"]
+                and dot_box["x"] + dot_box["width"] <= btn_box["x"] + btn_box["width"]
+                and btn_box["y"] <= dot_box["y"]
+                and dot_box["y"] + dot_box["height"] <= btn_box["y"] + btn_box["height"]
+            ), (btn_box, dot_box)
+            expected_pop_top = round(btn_box["y"] + btn_box["height"] + 6)
+            assert abs(pop_box["y"] - expected_pop_top) <= 1, (expected_pop_top, pop_box, btn_box)
+            assert pop_box["y"] + pop_box["height"] <= 844, pop_box
+
+            fail_flag.unlink()
+            page.locator("#hubRetrySyncBtn").click()
+            expect(page.locator("#hubFailDot")).to_be_hidden()
+            expect(page.locator("#hubSyncBtn")).not_to_have_class(re.compile(r"\bspin\b"))
+            assert len(sync_posts) == 3, sync_posts
+            assert not page_errors, page_errors
+        finally:
+            if fail_flag.exists():
+                fail_flag.unlink()
+            ctx.close()
 
 
 if __name__ == "__main__":
