@@ -994,6 +994,7 @@ print(result)
         'isDraft': True,
         'url': 'https://github.com/demo/repo/pull/42',
         'author': 'octocat',
+        'isBot': False,
         'baseRefName': 'v3-base',
         'headRefName': 'v3-topic',
         'isCrossRepository': None,

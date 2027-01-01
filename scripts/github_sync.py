@@ -20,7 +20,15 @@ query($pageSize: Int!, $after: String) {
       nodes {
         id
         nameWithOwner
-        pullRequests { totalCount }
+        isArchived
+        pullRequests(first: 1, orderBy: {field: UPDATED_AT, direction: DESC}) {
+          totalCount
+          nodes { updatedAt }
+        }
+        open: pullRequests(first: $pageSize, states: [OPEN], orderBy: {field: UPDATED_AT, direction: DESC}) {
+          totalCount
+          nodes { number title state isDraft updatedAt author { __typename login } }
+        }
       }
     }
   }
@@ -57,9 +65,7 @@ query($owner: String!, $name: String!, $pageSize: Int!, $after: String) {
         mergeable
         mergeStateStatus
         reviewDecision
-        author {
-          login
-        }
+        author { __typename login }
       }
     }
   }
@@ -72,6 +78,21 @@ class Repository:
     viewer_id: str
     id: str
     pull_count: int
+    archived: bool = False
+    latest: str = ""
+    open_prs: list[dict] | None = None
+
+    def unchanged_history(self, previous):
+        return (
+            self.open_prs == []
+            and bool(self.latest)
+            and len(previous) == self.pull_count
+            and previous[0]["updatedAt"] == self.latest
+            and all(
+                pr["state"] != "OPEN" and pr.get("repoArchived") == self.archived and "isBot" in pr
+                for pr in previous
+            )
+        )
 
 
 def _graphql(query, cursor, **fields):
@@ -107,6 +128,21 @@ def _next_cursor(page, seen):
     return cursor
 
 
+def _normalize_pr(pr, archived):
+    if (
+        pr.get("state") not in _STATES
+        or not isinstance(pr.get("number"), int)
+        or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z", pr.get("updatedAt", ""))
+    ):
+        raise RuntimeError("GitHub 返回的 PR 不完整")
+    author = pr.get("author") or {}
+    pr["author"] = author.get("login", "")
+    pr["isBot"] = author.get("__typename") == "Bot"
+    if archived is not None:
+        pr["repoArchived"] = archived
+    return pr
+
+
 def repositories() -> dict[str, Repository]:
     repos = {}
     seen = set()
@@ -127,7 +163,14 @@ def repositories() -> dict[str, Repository]:
                     raise RuntimeError("GitHub 返回的仓库信息不完整")
                 if not isinstance(node["id"], str) or not node["id"]:
                     raise RuntimeError("GitHub 返回的仓库 ID 无效")
-                repos[name] = Repository(viewer_id, node["id"], count)
+                archived = node.get("isArchived", False)
+                recent = node["pullRequests"].get("nodes") or []
+                latest = recent[0]["updatedAt"] if recent else ""
+                opened = node.get("open")
+                open_prs = None
+                if opened and len(opened["nodes"]) == opened["totalCount"]:
+                    open_prs = [_normalize_pr(pr, archived) for pr in opened["nodes"]]
+                repos[name] = Repository(viewer_id, node["id"], count, archived, latest, open_prs)
             cursor = _next_cursor(page, seen)
         except (KeyError, TypeError, AttributeError) as exc:
             raise RuntimeError("GitHub 返回的仓库列表不完整") from exc
@@ -150,10 +193,14 @@ def sync(repo: str, previous: list[dict] | None = None) -> list[dict]:
     owner, name = repo.split("/")
     rows = {pr["number"]: pr for pr in previous or []}
     latest = max((pr["updatedAt"] for pr in rows.values()), default="")
-    missing_open = {
+    missing_metadata = {
         num
         for num, pr in rows.items()
-        if pr.get("state") == "OPEN" and ("mergeStateStatus" not in pr or "baseRefName" not in pr or "isCrossRepository" not in pr)
+        if "isBot" not in pr
+        or (
+            pr.get("state") == "OPEN"
+            and not {"mergeStateStatus", "baseRefName", "isCrossRepository"} <= pr.keys()
+        )
     }
     cursor = None
     cursors = set()
@@ -163,19 +210,11 @@ def sync(repo: str, previous: list[dict] | None = None) -> list[dict]:
         if page_archived is not None:
             repo_archived = page_archived
         for pr in nodes:
-            if (
-                pr.get("state") not in _STATES
-                or not isinstance(pr.get("number"), int)
-                or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+Z", pr.get("updatedAt", ""))
-            ):
-                raise RuntimeError("GitHub 返回的 PR 不完整")
-            pr["author"] = (pr.get("author") or {}).get("login", "")
-            if page_archived is not None:
-                pr["repoArchived"] = page_archived
-            missing_open.discard(pr["number"])
+            _normalize_pr(pr, page_archived)
+            missing_metadata.discard(pr["number"])
             if pr["updatedAt"] >= rows.get(pr["number"], {}).get("updatedAt", ""):
                 rows[pr["number"]] = pr
-        if not cursor or (not missing_open and any(p["updatedAt"] < latest for p in nodes)):
+        if not cursor or (not missing_metadata and any(p["updatedAt"] < latest for p in nodes)):
             break
     if repo_archived is not None:
         rows = {
