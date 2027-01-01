@@ -44,6 +44,10 @@ def main():
     print(out, flush=True)
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
         root = Path(tmp)
+        dev = root / "dev"
+        private = root / "private"
+        dev.mkdir()
+        private.mkdir()
         env = dict(
             os.environ,
             PATH=f"{root}:{os.environ['PATH']}",
@@ -108,16 +112,19 @@ else:
                 cmd(repo, sys.executable, APP / "scripts/review.py", "--review", "pr-12", *args)
             )
 
-        def hub_cli(*args):
+        def hub_cli(command, *args):
             return json.loads(
                 cmd(
                     root,
                     sys.executable,
                     APP / "scripts/hub.py",
                     "--root",
-                    str(root),
+                    dev,
                     "--cache",
-                    str(root / "cache"),
+                    root / "cache",
+                    command,
+                    "--root",
+                    private,
                     *args,
                 )
             )
@@ -126,6 +133,8 @@ else:
         for key in ("alpha", "beta"):
             repo = root / key
             repo.mkdir()
+            directory = dev if key == "alpha" else private
+            (directory / key).symlink_to(repo, target_is_directory=True)
 
             def git(*args, repo=repo):
                 return cmd(repo, "git", *args)
@@ -200,12 +209,23 @@ else:
                 # Non-PR local review on disk must NOT appear in pure PR Hub
                 cli(repo, "init", "--base", "main", "--head", "topic", "--title", "同名本地记录")
 
+        duplicate = private / "second-alpha"
+        cmd(private, "git", "init", "-q", duplicate)
+        cmd(duplicate, "git", "remote", "add", "origin", "git@github.com:Demo/alpha.git")
+        listed = hub_cli("list")
+        assert [(r["repo"], Path(r["repo_path"])) for r in listed] == [
+            ("demo/alpha", root / "alpha"),
+            ("demo/beta", root / "beta"),
+        ], listed
+
         with sp.Popen(
             [
                 sys.executable,
                 APP / "scripts/hub.py",
                 "--root",
-                root,
+                dev,
+                "--root",
+                private,
                 "--cache",
                 root / "cache",
                 "--port",
@@ -217,7 +237,8 @@ else:
         ) as server:
             try:
                 url = server.stdout.readline().strip()
-                wait_hub_ready(url, {"demo/alpha", "demo/beta"})
+                snapshot = wait_hub_ready(url, {"demo/alpha", "demo/beta"})
+                assert [r["name"] for r in snapshot["repositories"]] == ["demo/alpha", "demo/beta"]
                 b = pw.chromium.launch()
                 errors = []
 

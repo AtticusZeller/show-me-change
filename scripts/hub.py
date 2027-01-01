@@ -29,17 +29,18 @@ from review import (
 )
 
 
-def discover(root):
+def discover(roots):
     repos = {}
-    for git in sorted(root.glob("*/.git")):
-        command = ["git", "-C", str(git.parent), "remote", "get-url", "origin"]
-        url = subprocess.run(command, check=False, capture_output=True, text=True, timeout=10).stdout.strip()
-        match = re.fullmatch(
-            r"(?:https://github.com/|(?:ssh://)?git@github.com[:/])([\w.-]+/[\w.-]+?)(?:\.git)?", url
-        )
-        if match:
-            repos.setdefault(match[1], git.parent.resolve())
-    return repos
+    for root in roots:
+        for git in sorted(root.glob("*/.git")):
+            command = ["git", "-C", str(git.parent), "remote", "get-url", "origin"]
+            url = subprocess.run(command, check=False, capture_output=True, text=True, timeout=10).stdout.strip()
+            match = re.fullmatch(
+                r"(?:https://github.com/|(?:ssh://)?git@github.com[:/])([\w.-]+/[\w.-]+?)(?:\.git)?", url
+            )
+            if match:
+                repos.setdefault(match[1].lower(), (match[1], git.parent.resolve()))
+    return dict(repos.values())
 
 
 PR_KEY_RE = re.compile(r"[1-9][0-9]{0,9}")
@@ -711,7 +712,14 @@ class Dashboard(Handler):
 
 def main():
     parser = argparse.ArgumentParser(description="在本机查看多个仓库的 GitHub PR")
-    parser.add_argument("--root", type=Path, default=Path.home() / "dev")
+    root_options = {
+        "type": Path,
+        "action": "append",
+        "default": [],
+        "metavar": "DIR",
+        "help": "仓库父目录，可重复指定；同仓库优先使用首个目录（默认 ~/dev）",
+    }
+    parser.add_argument("--root", **root_options)
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/show-me-change")
     parser.add_argument("--port", type=int, default=42739)
     parser.add_argument("--host", choices=["127.0.0.1", "0.0.0.0"], default="127.0.0.1")
@@ -727,16 +735,15 @@ def main():
         action="store_true",
         help="包含已合并、已关闭或归档仓库的 PR",
     )
-    inbox_cmd.add_argument("--root", type=Path, default=argparse.SUPPRESS)
-    inbox_cmd.add_argument("--cache", type=Path, default=argparse.SUPPRESS)
-    inbox_cmd.add_argument("--port", type=int, default=argparse.SUPPRESS)
     list_cmd = sub.add_parser("list", help="跨仓库列出全部仓库的 OPEN PR 审阅摘要")
-    list_cmd.add_argument("--root", type=Path, default=argparse.SUPPRESS)
-    list_cmd.add_argument("--cache", type=Path, default=argparse.SUPPRESS)
-    list_cmd.add_argument("--port", type=int, default=argparse.SUPPRESS)
+    for cmd in (inbox_cmd, list_cmd):
+        cmd.add_argument("--root", dest="command_roots", **root_options)
+        cmd.add_argument("--cache", type=Path, default=argparse.SUPPRESS)
+        cmd.add_argument("--port", type=int, default=argparse.SUPPRESS)
     args = parser.parse_args()
-    if args.command in ("inbox", "list"):
-        repos = discover(args.root)
+    roots = args.root + args.command_roots if args.command else args.root
+    repos = discover(roots or [Path.home() / "dev"])
+    if args.command:
         hub = Hub(repos, args.cache, args.interval, readonly=True) if repos else None
         base_url = f"http://127.0.0.1:{args.port}"
         if hub is None:
@@ -753,7 +760,6 @@ def main():
         parser.error("请同时指定 --cert 和 --key")
     if args.interval < 30:
         parser.error("同步间隔至少为 30 秒")
-    repos = discover(args.root)
     if not repos:
         parser.error("没有找到带 GitHub origin 的本地仓库。")
     with ThreadingHTTPServer((args.host, args.port), Dashboard) as server:

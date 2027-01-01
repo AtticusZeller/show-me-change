@@ -47,6 +47,7 @@
    - **单测隔离**：隔离 `hub.Hub` 单测须禁用后台同步（`next_sync` + stub `refresh`），并以隔离 spy `gh` 或调用记录确认 0 次真实 `gh` 调用。
 
 ### 验证手法与证据
+- `verify-hub.py` 多目录样例：`--root dev --root private` 同时列出两个目录的 PR；旧版只保留最后一个目录，漏掉另一个目录的私仓。
 - 隔离 Hub（含 mock `gh`、≥2 仓库、`OPEN`/`MERGED`、PR Stack、跨仓 Fork PR、阻塞 PR 与归档 PR）+ `verify-live.py` 4 视口只读巡检：核对零刷新切 PR 与 0ms 连续快切（`window.__hubShellToken` 不变）、`#focusToggleBtn` 折叠/恢复宽度、四分组展开与 PR Stack 折叠/搜索、仓库胶囊精确筛选、`#hubSearchInput`/`Esc`、Sync 失败浮层（含键盘二次 `Enter`）、手机 `#hubMenuBtn` 抽屉，以及 `verify-hub.py`/`verify-ui.py` 的合成事件桌面 PWA 按钮回归与 `test_speed.py` 回环/反代边界单测。
 - 证据：`1440x900-install-ready.png`（`verify-hub.py` 合成 `beforeinstallprompt` 截图）、`verify-ui.py` 单 PR 合成事件与 `standalone` 隐藏断言、`test_speed.py` 回环/反代边界单测（配隔离 spy `gh` 记录 0 次调用）、`hub-1440x900.png`、`hub-stacks-1440.png`、`hub-stacks-390.png`、`hub-390x844.png`、`hub-360x740.png`、`hub-844x390.png`、`390x844-drawer.png`；HTTP/1.1 + `gzip` + ETag `304`、`max_warm_state_ms < 150`、`/local/ -> 404`、`pageerror=0`。（现有自动化仅用合成事件与本机回环，未覆盖：真实桌面 Chrome 安装交互、OS 快捷方式与二次启动 `focus-existing` 聚焦，真实 `tailscale serve` 守护进程端到端 `https://*.ts.net/`，以及真实跨机非回环套接字 `403`。）
 
