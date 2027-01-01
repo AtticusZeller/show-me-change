@@ -164,7 +164,7 @@ class Checkout:
 
 
 class Hub:
-    def __init__(self, repos, directory, *, readonly=False, open_pages=None):
+    def __init__(self, repos, directory, *, readonly=False, inventory=None, open_only=False):
         self.repos = repos
         self.directory = directory
         if not readonly:
@@ -179,9 +179,9 @@ class Hub:
         self.pending = None
         self.failed = set()
         for name in repos:
-            opened = open_pages.get(name) if open_pages else None
-            if readonly and opened is not None:
-                self.pages[name] = {"prs": opened}
+            repo = inventory[name] if inventory else None
+            if open_only and repo.complete_open:
+                self.pages[name] = {"prs": repo.open_prs}
                 continue
             path = self.cache_path(name)
             if path.exists():
@@ -189,8 +189,8 @@ class Hub:
                     self.pages[name] = json.loads(path.read_text())
                 except json.JSONDecodeError:
                     pass
-            if not readonly and open_pages and not self.has_author_types(name):
-                self.pages[name] = {"prs": opened or []}
+            if repo and (readonly or not self.has_author_types(name, repo)):
+                self.merge_open(name, repo)
         if not readonly and any(
             p.get("state") == "OPEN" and not p.get("repoArchived")
             for page in self.pages.values()
@@ -217,9 +217,19 @@ class Hub:
                 except ERRORS:
                     pass
 
-    def has_author_types(self, name):
+    def has_author_types(self, name, repo):
         cached = self.pages.get(name, {}).get("prs", ())
-        return bool(cached) and all("isBot" in pr for pr in cached)
+        return len(cached) >= repo.pull_count and all("isBot" in pr for pr in cached)
+
+    def merge_open(self, name, repo):
+        if not repo.open_prs:
+            return
+        cached = self.pages.get(name, {}).get("prs", ())
+        rows = {pr["number"]: pr for pr in cached}
+        for pr in repo.open_prs:
+            number = pr["number"]
+            rows[number] = {**rows.get(number, {}), **pr}
+        self.pages[name] = {"prs": list(rows.values())}
 
     def cache_path(self, name):
         return self.directory / f"{self.repos[name].key}.json"
@@ -251,6 +261,7 @@ class Hub:
                     self.failed.discard(name)
             except (RuntimeError, OSError, ValueError, TypeError):
                 with self.lock:
+                    self.merge_open(name, inventory[name])
                     self.failed.add(name)
                 print("Sync failed:", name, file=sys.stderr, flush=True)
             finally:
@@ -633,8 +644,7 @@ def account_hub(args, inventory, local):
             repos[name] = Checkout.local(key, existing)
         else:
             repos[name] = managed
-    opened = None if args.command == "inbox" else {name: repo.open_prs for name, repo in inventory.items()}
-    return Hub(repos, args.cache, readonly=bool(args.command), open_pages=opened)
+    return Hub(repos, args.cache, readonly=bool(args.command), inventory=inventory, open_only=args.command == "list")
 
 
 class HubServer(ThreadingHTTPServer):
@@ -833,11 +843,11 @@ def main():
     if args.command:
         hub = account_hub(args, inventory, local)
         if args.command == "list":
-            hub.fetch({name: repo for name, repo in inventory.items() if repo.open_prs is None})
+            hub.fetch({name: repo for name, repo in inventory.items() if not repo.complete_open})
         else:
             hub.fetch({
                 name: repo for name, repo in inventory.items()
-                if hub.repos[name].store.is_dir() and not hub.has_author_types(name)
+                if hub.repos[name].store.is_dir() and not hub.has_author_types(name, repo)
             })
         base_url = f"http://127.0.0.1:{args.port}"
         payload = (

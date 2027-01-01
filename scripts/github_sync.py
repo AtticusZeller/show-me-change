@@ -81,10 +81,15 @@ class Repository:
     archived: bool = False
     latest: str = ""
     open_prs: list[dict] | None = None
+    more_open: bool = False
+
+    @property
+    def complete_open(self):
+        return self.open_prs is not None and not self.more_open
 
     def unchanged_history(self, previous):
         return (
-            self.open_prs == []
+            self.complete_open and not self.open_prs
             and bool(self.latest)
             and len(previous) == self.pull_count
             and previous[0]["updatedAt"] == self.latest
@@ -168,9 +173,11 @@ def repositories() -> dict[str, Repository]:
                 latest = recent[0]["updatedAt"] if recent else ""
                 opened = node.get("open")
                 open_prs = None
-                if opened and len(opened["nodes"]) == opened["totalCount"]:
+                more_open = False
+                if opened:
                     open_prs = [_normalize_pr(pr, archived) for pr in opened["nodes"]]
-                repos[name] = Repository(viewer_id, node["id"], count, archived, latest, open_prs)
+                    more_open = len(open_prs) < opened["totalCount"]
+                repos[name] = Repository(viewer_id, node["id"], count, archived, latest, open_prs, more_open)
             cursor = _next_cursor(page, seen)
         except (KeyError, TypeError, AttributeError) as exc:
             raise RuntimeError("GitHub 返回的仓库列表不完整") from exc

@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -288,6 +289,67 @@ class GithubSyncTests(unittest.TestCase):
         self.assertEqual({p["number"] for p in rows["octo/large"]}, set(range(1, 102)))
         self.assertEqual([c["fields"].get("name") for c in self._calls()], [None, "large", "large"])
         self.assertFalse((self.tmp_dir / "cache").exists())
+
+    def test_known_bot_is_hidden_with_partial_inbox_and_failed_pagination(self):
+        name = "octo/demo"
+        stamp = "2026-12-25T12:00:00Z"
+        opened = [make_node(i, stamp) for i in range(1, 102)]
+        opened[0]["author"] = {"__typename": "User", "login": "dependabot"}
+        opened[1]["author"] = {"__typename": "Bot", "login": "ci"}
+        opened[2]["author"] = None
+        first = self.inventory_page(name)
+        node = first["stdout"]["data"]["viewer"]["repositories"]["nodes"][0]
+        node["open"] = {"totalCount": 3, "nodes": opened[:3]}
+        key = hub.storage_key(github_sync.Repository("viewer", name, 3))
+        cache = self.tmp_dir / "cache"
+        cache.mkdir()
+        file = cache / f"{key}.json"
+        store = self.tmp_dir / "data" / key / ".git/show-me-change"
+        store.mkdir(parents=True)
+        for number in (1, 2, 3):
+            record = {
+                "source": {"pr": number}, "pr_meta": {"state": "OPEN"},
+                "comments": [{"id": 1, "resolved": False, "replies": []}],
+            }
+            with sqlite3.connect(store / f"pr-{number}.sqlite3") as db:
+                db.execute("CREATE TABLE review (id INTEGER PRIMARY KEY, data TEXT)")
+                db.execute("INSERT INTO review VALUES (1, ?)", (json.dumps(record),))
+
+        def cli(*args):
+            with self._run_with_fake_gh([first, {"exit_code": 1}]):
+                proc = subprocess.run([
+                    sys.executable, str(Path(hub.__file__)), "--root", str(self.tmp_dir / "empty"),
+                    "--cache", str(cache), "--data", str(self.tmp_dir / "data"), *args,
+                ], check=True, capture_output=True)
+            return json.loads(proc.stdout)
+
+        cached = [dict(pr, author=(pr["author"] or {}).get("login", "")) for pr in opened]
+        file.write_text(json.dumps({"prs": [dict(cached[0], isBot=False)], "updated": 1}))
+        for flags in ([], ["--all"]):
+            self.assertEqual(sorted(p["pr"] for p in cli("inbox", *flags)), [1, 3])
+        self.assertEqual(sorted(p["pr"] for p in cli("inbox", "--include-bots")), [1, 2, 3])
+        node["open"] = {"totalCount": 101, "nodes": opened[:100]}
+        node["pullRequests"]["totalCount"] = 101
+        file.write_text(json.dumps({"prs": cached, "updated": 1}))
+        result = cli("list")[0]["prs"]
+        self.assertEqual({p["number"] for p in result}, set(range(1, 102)) - {2})
+        self.assertEqual(len(self._calls()), 2)
+        self.assertEqual(len(cli("list", "--include-bots")[0]["prs"]), 101)
+
+    def test_legacy_history_remains_visible_if_backfill_fails(self):
+        name = "octo/demo"
+        cache = self.tmp_dir / "cache"
+        cache.mkdir()
+        legacy = dict(make_node(7, "2026-12-01T01:00:00Z", state="MERGED"), author="alice")
+        (cache / "demo.json").write_text(json.dumps({"prs": [legacy], "updated": 1}))
+        checkout = hub.Checkout("demo", self.tmp_dir, self.tmp_dir / ".git")
+        inventory = {name: github_sync.Repository("viewer", "id", 1, False, legacy["updatedAt"], [])}
+        server = hub.Hub({name: checkout}, cache, inventory=inventory)
+        with self._run_with_fake_gh([{"exit_code": 1}]):
+            server.fetch(inventory)
+        history = server.snapshot("history", slim=True)["repositories"][0]
+        self.assertTrue(history["failed"])
+        self.assertEqual([pr["number"] for pr in history["prs"]], [7])
 
     def test_unchanged_history_reuses_cache_but_reopen_and_manual_sync_revalidate(self):
         name = "octo/demo"
