@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 
 from playwright.sync_api import expect, sync_playwright
+from verify_inventory import write_inventory
 
 APP = Path(__file__).resolve().parents[1]
 
@@ -53,7 +54,13 @@ def main():
             PATH=f"{root}:{os.environ['PATH']}",
             GIT_CONFIG_GLOBAL=os.devnull,
             GIT_CONFIG_NOSYSTEM="1",
+            GIT_ALLOW_PROTOCOL="file",
+            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_KEY_0=f"url.{(root / 'beta').as_uri()}.insteadOf",
+            GIT_CONFIG_VALUE_0="https://github.com/team/remote.git",
+            HOME=str(root),
         )
+        write_inventory(root, "demo/alpha", "demo/beta")
         gh = root / "gh"
         gh.write_text("""#!/usr/bin/env python3
 import json, sys
@@ -61,6 +68,9 @@ from pathlib import Path
 
 args = sys.argv[1:]
 if args[:2] == ["api", "graphql"]:
+    if not any(v.startswith("name=") for v in args):
+        print((Path(__file__).parent / "inventory.json").read_text())
+        sys.exit(0)
     name = next(v[5:] for v in args if v.startswith("name="))
     if (Path(__file__).parent / f"fail_{name}").exists():
         sys.stderr.write("simulated sync failure\\n")
@@ -82,7 +92,10 @@ if args[:2] == ["api", "graphql"]:
         )
     )
 elif args[:2] == ["pr", "view"]:
-    print(Path("pr.json").read_text())
+    if "team/remote" in args:
+        print((Path(__file__).parent / "remote/pr.json").read_text())
+    else:
+        print(Path("pr.json").read_text())
 elif args[:2] == ["repo", "view"]:
     print(json.dumps({"isArchived": False, "viewerPermission": "ADMIN"}))
 elif args[:2] in (["pr", "close"], ["pr", "reopen"], ["pr", "merge"]):
@@ -120,6 +133,8 @@ else:
                     APP / "scripts/hub.py",
                     "--root",
                     dev,
+                    "--data",
+                    root / "data",
                     "--cache",
                     root / "cache",
                     command,
@@ -226,6 +241,8 @@ else:
                 dev,
                 "--root",
                 private,
+                "--data",
+                root / "data",
                 "--cache",
                 root / "cache",
                 "--port",
@@ -813,10 +830,62 @@ else:
                 desktop.close()
                 b.close()
                 assert not errors, errors
+                client = pw.request.new_context(base_url=url)
+                try:
+                    verify_remote_review(client, root, url, hub_cli)
+                finally:
+                    client.dispose()
                 print("hub ok")
             finally:
                 server.terminate()
                 server.wait(timeout=10)
+
+
+def verify_remote_review(client, root, url, hub_cli):
+    remote = root / "remote"
+    remote.mkdir()
+    pr = json.loads((root / "beta/pr.json").read_text())
+    pr.update(number=42, title="Private PR", state="OPEN", url="https://github.com/team/remote/pull/42")
+    (remote / "pr.json").write_text(json.dumps(pr))
+    (remote / "prs.json").write_text(json.dumps([pr]))
+    base = "/r/team/remote/pr/42/api"
+
+    def refresh(*names, viewer="viewer"):
+        write_inventory(root, *names, viewer=viewer)
+        assert client.post("/api/sync", data={}).ok
+        result = wait_hub_ready(url, set(names))
+        assert {r["name"] for r in result["repositories"]} == set(names), result
+        return result
+
+    refresh("team/remote")
+    assert client.get("/r/demo/alpha/pr/12/api/state").status == 404
+    listed = hub_cli("list")
+    assert len(listed) == 1 and listed[0]["repo_path"] is None and listed[0]["prs"][0]["number"] == 42
+    assert client.get(f"{base}/state?prefetch=1").status == 204
+    assert client.get("/r/team/remote/pr/43/api/state").status == 404
+    assert not (root / "data").exists()
+    state = client.get(f"{base}/state").json()
+    assert state["title"] == "Private PR" and state["head"] == pr["headRefOid"], state
+    diff = client.get(f"{base}/diff", params={"commit": state["head"], "file": "doc.md"}).json()
+    assert "beta 改后的全文" in diff["diff"], diff
+    note = {"item": "", "commit": state["head"], "body": "Check this private change"}
+    assert client.post(f"{base}/comments", data=note).ok
+    inbox = hub_cli("inbox")
+    assert len(inbox) == 1 and inbox[0]["repo"] == "team/remote" and inbox[0]["notes"] == 1, inbox
+    assert Path(inbox[0]["repo_path"]).is_relative_to(root / "data")
+    refresh("demo/alpha")
+    assert client.get(f"{base}/state").status == 404
+    refresh("team/remote", viewer="another-viewer")
+    assert client.get(f"{base}/state?prefetch=1").status == 204
+    assert hub_cli("inbox") == []
+    refresh("team/remote")
+    assert client.get(f"{base}/state").json()["comments"][0]["body"] == note["body"]
+    (root / "inventory.json").write_text('{"errors":[{"message":"access denied"}]}')
+    assert client.post("/api/sync", data={}).ok
+    failed = wait_hub_ready(url, set())
+    assert failed["discoveryFailed"] and not failed["repositories"]
+    assert client.get(f"{base}/state").status == 404
+    refresh("team/remote")
 
 
 def _verify_min_font_sync_hit_and_popover(pw, url: str, root: Path) -> None:

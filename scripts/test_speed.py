@@ -24,8 +24,14 @@ sys.path.insert(0, str(SCRIPTS))
 import github_sync
 import hub
 import review
+from verify_inventory import write_inventory
 
 GIT_ENV = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+
+def local_hub(repos, directory):
+    checkouts = {name: hub.Checkout.local(name.replace("/", "@"), path) for name, path in repos.items()}
+    return hub.Hub(checkouts, directory)
 
 
 def git(repo, *args):
@@ -109,7 +115,7 @@ else:
                 c.commit()
                 c.close()
 
-            h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+            h = local_hub({"demo/alpha": repo}, root / "cache")
             h.pages["demo/alpha"] = {"prs": [pr_meta], "updated": 1}
 
             orig_read = hub.read_review_summary
@@ -417,9 +423,8 @@ def test_pure_pr_hub_excludes_local_reviews_and_returns_404():
         c.commit()
         c.close()
 
-        h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+        h = local_hub({"demo/alpha": repo}, root / "cache")
         h.pages["demo/alpha"] = {"prs": [{"number": 15, "state": "OPEN", "title": "PR 15"}], "updated": 1}
-        h.next_sync = 9999999999
 
         snap = h.snapshot()["repositories"][0]
         assert list(snap["local"]) == ["pr-15"], snap["local"]
@@ -441,6 +446,7 @@ def test_pure_pr_hub_excludes_local_reviews_and_returns_404():
 
         with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
             srv.hub = h
+            srv.refresh = lambda manual=False: None
             t = hub.Thread(target=srv.serve_forever, daemon=True)
             t.start()
             try:
@@ -566,7 +572,7 @@ else:
             resolved_cli = review.resolve_review_by_pr(str(repo), 42)
             assert resolved_cli.slug == "pr-42"
 
-            h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+            h = local_hub({"demo/alpha": repo}, root / "cache")
             h.pages["demo/alpha"] = {
                 "prs": [
                     {"number": 42, "state": "OPEN", "title": dangerous_title, "isDraft": False},
@@ -589,8 +595,7 @@ else:
             # 4. Unified shell SSR escapes '<' to '\u003c' so neither '</script>' nor '<!-- <script>' appears raw
             with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
                 srv.hub = h
-                srv.next_sync = 9999999999
-                h.next_sync = 9999999999
+                srv.refresh = lambda manual=False: None
                 t = hub.Thread(target=srv.serve_forever, daemon=True)
                 t.start()
                 try:
@@ -822,7 +827,7 @@ print(Path({str(resp_file)!r}).read_text())
                 "reviewDecision",
             ):
                 assert key in hub.Hub._SLIM_KEYS, key
-            h = hub.Hub({"demo/old": repo}, root / "cache", 180)
+            h = local_hub({"demo/old": repo}, root / "cache")
             h.pages["demo/old"] = {"prs": [dict(prs[0], changedFiles=29)], "updated": 1}
             slim_open = h.snapshot("open", slim=True)["repositories"][0]["prs"]
             assert len(slim_open) == 1 and slim_open[0]["changedFiles"] == 29, slim_open
@@ -1158,18 +1163,17 @@ else:
             }
             (repo / "pr.json").write_text(json.dumps(pr_data))
 
-            h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+            h = local_hub({"demo/alpha": repo}, root / "cache")
             h.pages["demo/alpha"] = {"prs": [dict(pr_data)], "updated": 1}
-            h.next_sync = 9999999999
             refresh_calls = []
 
             def spy_refresh(manual=False):
                 refresh_calls.append(manual)
 
-            h.refresh = spy_refresh
 
             with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
                 srv.hub = h
+                srv.refresh = spy_refresh
                 t = hub.Thread(target=srv.serve_forever, daemon=True)
                 t.start()
                 try:
@@ -1260,7 +1264,7 @@ def test_hub_fallback_repo_after_temp_worktree_deleted():
         single_arg = hub.read_review_summary(pr_path)
         assert single_arg is not None and (single_arg["reviewed_files"], single_arg["total_files"]) == (0, 0)
 
-        h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+        h = local_hub({"demo/alpha": repo}, root / "cache")
         h.pages["demo/alpha"] = {"prs": [{"number": 33, "state": "OPEN", "title": "WT PR 33"}], "updated": 1}
         snap_locals = h.snapshot()["repositories"][0]["local"]
         assert list(snap_locals) == ["pr-33"], snap_locals
@@ -1290,16 +1294,15 @@ def test_http11_keep_alive_connection_reuse():
         git(repo, "remote", "add", "origin", "https://github.com/demo/alpha.git")
         git(repo, "commit", "--allow-empty", "-qm", "base")
 
-        h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+        h = local_hub({"demo/alpha": repo}, root / "cache")
         h.pages["demo/alpha"] = {
             "prs": [{"number": 12, "state": "OPEN", "title": "Keep-Alive PR"}],
             "updated": 1,
         }
-        h.next_sync = 9999999999
-        h.refresh = lambda manual=False: None
 
         with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
             srv.hub = h
+            srv.refresh = lambda manual=False: None
             t = hub.Thread(target=srv.serve_forever, daemon=True)
             t.start()
             conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=5)
@@ -1700,16 +1703,15 @@ def test_hub_http_errors_are_english_only():
             c.commit()
             c.close()
 
-        h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+        h = local_hub({"demo/alpha": repo}, root / "cache")
         h.pages["demo/alpha"] = {
             "prs": [{"number": 12, "state": "OPEN", "title": "PR 12"}],
             "updated": 1,
         }
-        h.next_sync = 9999999999
-        h.refresh = lambda manual=False: None
 
         with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
             srv.hub = h
+            srv.refresh = lambda manual=False: None
             t = hub.Thread(target=srv.serve_forever, daemon=True)
             t.start()
             try:
@@ -1808,6 +1810,11 @@ def test_cli_inbox_filters_closed_merged_archived_and_all_flag():
         write_pr_db(5, {"state": "OPEN", "isArchived": True})
         write_pr_db(6, None)
 
+        write_inventory(root, "demo/alpha")
+        gh = root / "gh"
+        gh.write_text('#!/bin/sh\ncat "$(dirname "$0")/inventory.json"\n')
+        gh.chmod(0o755)
+        env = dict(GIT_ENV, PATH=f"{root}:{os.environ['PATH']}")
         cache_dir = root / "cache"
         cache_dir.mkdir(parents=True)
         pages_payload = {
@@ -1818,9 +1825,10 @@ def test_cli_inbox_filters_closed_merged_archived_and_all_flag():
             ],
             "updated": 1,
         }
-        (cache_dir / "demo@alpha.json").write_text(json.dumps(pages_payload))
-
-        h = hub.Hub({"demo/alpha": repo}, cache_dir, 180, readonly=True)
+        cache_key = hub.storage_key(github_sync.Repository("viewer", "demo/alpha", 3))
+        (cache_dir / f"{cache_key}.json").write_text(json.dumps(pages_payload))
+        checkout = hub.Checkout.local(cache_key, repo)
+        h = hub.Hub({"demo/alpha": checkout}, cache_dir, readonly=True)
 
         default_items = hub.cli_inbox(h, base_url="http://127.0.0.1:42739")
         by_pr_default = {item["pr"]: (item["state"], item["repoArchived"]) for item in default_items}
@@ -1844,7 +1852,7 @@ def test_cli_inbox_filters_closed_merged_archived_and_all_flag():
             sp.check_output(
                 [sys.executable, str(SCRIPTS / "hub.py"), "--root", str(root), "--cache", str(cache_dir), "inbox"],
                 cwd=root,
-                env=GIT_ENV,
+                env=env,
                 text=True,
             )
         )
@@ -1863,7 +1871,7 @@ def test_cli_inbox_filters_closed_merged_archived_and_all_flag():
                     "--all",
                 ],
                 cwd=root,
-                env=GIT_ENV,
+                env=env,
                 text=True,
             )
         )
@@ -2064,7 +2072,7 @@ else:
             }
             (repo / "pr.json").write_text(json.dumps(pr12))
 
-            h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+            h = local_hub({"demo/alpha": repo}, root / "cache")
             h.pages["demo/alpha"] = {
                 "prs": [
                     {"number": 12, "state": "OPEN", "title": dangerous_title, "isDraft": False},
@@ -2075,7 +2083,6 @@ else:
                 "updated": 1,
             }
             refresh_calls = []
-            h.refresh = lambda manual=False: refresh_calls.append(manual)
 
             snap_open = h.snapshot("open", slim=True)["repositories"][0]
             assert (snap_open["historyCount"], snap_open["mergedCount"], snap_open["closedCount"]) == (3, 2, 1)
@@ -2100,6 +2107,7 @@ else:
 
             with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
                 srv.hub = h
+                srv.refresh = lambda manual=False: refresh_calls.append(manual)
                 t = hub.Thread(target=srv.serve_forever, daemon=True)
                 t.start()
                 try:
@@ -2206,13 +2214,12 @@ else:
             }
             (repo / "pr.json").write_text(json.dumps(pr_data))
 
-            h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+            h = local_hub({"demo/alpha": repo}, root / "cache")
             h.pages["demo/alpha"] = {"prs": [dict(pr_data)], "updated": 1}
-            h.next_sync = 9999999999
-            h.refresh = lambda manual=False: None
 
             with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
                 srv.hub = h
+                srv.refresh = lambda manual=False: None
                 t = hub.Thread(target=srv.serve_forever, daemon=True)
                 t.start()
                 try:
@@ -2325,7 +2332,7 @@ def test_w9d_serve_shell_rfc1952_gzip_and_static_level6():
         git(repo, "commit", "--allow-empty", "-qm", "base")
 
         dangerous_title = "Gzip <!-- <script>x</script> PR 12"
-        h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+        h = local_hub({"demo/alpha": repo}, root / "cache")
         h.pages["demo/alpha"] = {
             "prs": [
                 {"number": 12, "state": "OPEN", "title": dangerous_title, "isDraft": False},
@@ -2333,10 +2340,10 @@ def test_w9d_serve_shell_rfc1952_gzip_and_static_level6():
             ],
             "updated": 1,
         }
-        h.refresh = lambda manual=False: None
 
         with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
             srv.hub = h
+            srv.refresh = lambda manual=False: None
             t = hub.Thread(target=srv.serve_forever, daemon=True)
             t.start()
             try:
@@ -2441,7 +2448,7 @@ def test_w9d_open_snapshot_skips_non_open_repos_and_empty_reviewed_skips_git_dif
             "demo/merged-only": r_merged,
             "demo/archived-repo": r_arch,
         }
-        h = hub.Hub(repos, root / "cache", 180)
+        h = local_hub(repos, root / "cache")
         h.pages["demo/open-repo"] = {
             "prs": [
                 {"number": 42, "state": "OPEN", "title": "PR 42", "repoArchived": False},
@@ -2613,12 +2620,11 @@ def test_pwa_manifest_public_assets_and_localhost_loopback():
                 srv.shutdown()
                 t.join(timeout=5)
 
-        h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+        h = local_hub({"demo/alpha": repo}, root / "cache")
         h.pages["demo/alpha"] = {"prs": [], "updated": 1}
-        h.next_sync = 9999999999
-        h.refresh = lambda manual=False: None
         with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
             srv.hub = h
+            srv.refresh = lambda manual=False: None
             t = Thread(target=srv.serve_forever, daemon=True)
             t.start()
             try:
@@ -2679,12 +2685,11 @@ def test_loopback_tailscale_serve_https_proxy_origin_and_forged_headers():
         git(repo, "add", ".")
         git(repo, "commit", "-qm", "change")
 
-        h = hub.Hub({"demo/alpha": repo}, root / "cache", 180)
+        h = local_hub({"demo/alpha": repo}, root / "cache")
         h.pages["demo/alpha"] = {"prs": [], "updated": 1}
-        h.next_sync = 9999999999
-        h.refresh = lambda manual=False: None
         with hub.ThreadingHTTPServer(("127.0.0.1", 0), hub.Dashboard) as srv:
             srv.hub = h
+            srv.refresh = lambda manual=False: None
             t = Thread(target=srv.serve_forever, daemon=True)
             t.start()
             try:

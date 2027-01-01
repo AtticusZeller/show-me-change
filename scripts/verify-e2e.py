@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory, mkdtemp
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+from verify_inventory import write_inventory
 
 APP = Path(__file__).resolve().parents[1]
 REVIEW_PY = APP / "scripts/review.py"
@@ -61,6 +62,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def make_mock_gh(root: Path, log_path: Path) -> Path:
+    write_inventory(root, "demo/webapp", "demo/legacy")
     gh = root / "gh"
     gh.write_text(
         f"""#!/usr/bin/env python3
@@ -103,6 +105,9 @@ def load_meta(rdir):
 
 
 if args[:2] == ["api", "graphql"]:
+    if not any(v.startswith("name=") for v in args):
+        print((Path(__file__).parent / "inventory.json").read_text())
+        sys.exit(0)
     name = next(v[5:] for v in args if v.startswith("name="))
     rdir = ROOT / name
     meta = load_meta(rdir)

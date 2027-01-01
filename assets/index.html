@@ -3212,9 +3212,14 @@
         bar.innerHTML = `<span class="hub-filter-chip">Repo <code title="${esc(hubSelectedRepo)}">${esc(hubSelectedRepo)}</code><button type="button" id="hubClearRepo" aria-label="Clear repo filter">×</button></span>`
       }
 
+      function syncFailures() {
+        if (hubOpenData?.discoveryFailed) return ['GitHub repository list']
+        return (hubOpenData?.repositories || []).filter((r) => r.failed).map((r) => r.name)
+      }
+
       function renderHubSidebar() {
         if (!isHubMode) return
-        const failed = (hubOpenData?.repositories || []).filter((r) => r.failed).map((r) => r.name)
+        const failed = syncFailures()
         $('#hubFailDot').hidden = !failed.length
         const busy = Boolean(hubOpenData?.syncing || hubHistoryData?.syncing)
         $('#hubSyncBtn').classList.toggle('spin', busy)
@@ -3363,6 +3368,10 @@
           if (!res.ok) return false
           const tag = res.headers.get('ETag') || ''
           const json = await res.json()
+          if (scope === 'open' && activePr && !json.repositories.some((r) => r.name === activePr.repo)) {
+            location.replace('/')
+            return false
+          }
           const statusSig = (m) =>
             `${prStateInfo(m).key}|${isPrReadyToMerge(m)}|${prMergeBlocker(m)?.key || ''}|${isPrConflicting(m)}|${m?.baseRefName || ''}|${m?.headRefName || ''}`
           const oldSig = statusSig(activePrMeta())
@@ -3383,12 +3392,14 @@
       async function pollHubUntilSynced() {
         const token = ++hubSyncPollToken
         $('#hubSyncBtn')?.classList.add('spin')
-        for (let i = 0; i < 20; i++) {
+        while (token === hubSyncPollToken) {
           await new Promise((r) => setTimeout(r, 700))
           if (token !== hubSyncPollToken) return
           const busy = await fetchHubScope('open')
-          if (hubHistoryData) await fetchHubScope('history')
-          if (!busy) break
+          if (!busy) {
+            if (hubHistoryData) await fetchHubScope('history')
+            break
+          }
         }
         if (token === hubSyncPollToken) {
           $('#hubSyncBtn')?.classList.toggle('spin', Boolean(hubOpenData?.syncing || hubHistoryData?.syncing))
@@ -6718,7 +6729,7 @@
         if (t.closest('#hubSyncBtn')) {
           const pop = $('#hubSyncPop')
           if (!pop.hidden) { closeHubSyncPop(); return }
-          const failed = (hubOpenData?.repositories || []).filter((r) => r.failed).map((r) => r.name)
+          const failed = syncFailures()
           if (failed.length && pop.hidden) {
             pop.innerHTML = `<p>Sync failed for ${plural(failed.length, 'repository', 'repositories')}:</p><ul>${failed.map((n) => `<li title="${esc(n)}">${esc(n)}</li>`).join('')}</ul><button type="button" id="hubRetrySyncBtn">Retry sync</button>`
             pop.hidden = false

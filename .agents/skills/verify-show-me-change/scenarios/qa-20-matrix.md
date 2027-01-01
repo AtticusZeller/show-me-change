@@ -8,7 +8,7 @@
 1. **场景**：桌面 `1440×900` 打开 `/` 自动加载左侧 `#hubSidebar` 与首条活跃 PR（优先 `Ready to merge`，其次 `Open`）、点击其他 PR 或栈内子 PR 零刷新切换（含 0ms 连续快切与 `pushState`/`popstate`）、`Ready to merge`/`Open`/`Merged`/`Closed` 四分组、同仓分支链可折叠 PR Stack（线性与多分支、排除跨仓 Fork 误挂）、冲突/受阻徽标、标题与分支名搜索、仓库胶囊筛选、`⤢`（`[`）折叠/恢复边栏。
 2. **验证与证据**：核对 `window.__hubShellToken` 切换前后不变、0ms 连续快切不卡 `Loading...`；折叠后 `#workspacePane` 宽度 `>= 95%` 视口且恢复后边栏宽 `250–270px`；`/api/pulls?scope=open&slim=1` 为 HTTP/1.1 + `gzip` + ETag `304`；hover 未打开 PR 返回 `204` 且零 `.sqlite3` 落盘；验证 `#hubSyncBtn` 与 `/api/state` 元数据同步（含草稿转正与 `reviewDecision` 清空）；按[主题 1](../playbooks/by-theme.md)核对合成事件桌面 PWA 按钮与 `localhost` 回环；截图 `1440x900.png`、`1440x900-install-ready.png`、`hub-collapsed-1440.png`、`hub-stacks-1440.png`、`hub-stacks-390.png`、`evidence/live/hub-1440x900.png`（未覆盖真实 Chrome 安装与二次启动聚焦）。
 3. **FAIL 红线**：切 PR 触发整页重载或快切卡死 `Loading...`；折叠边栏挤压主区；hover 生成 `.sqlite3`；归档 PR 混入 `Ready to merge` 或 `Open`；跨仓 Fork PR 劫持同仓 PR Stack；元数据同步冲突导致就绪 PR 卡在 `Open`；Hub 合成安装流程或 `/manifest.webmanifest` 回归失败。
-4. **多目录样例**：`verify-hub.py` 的 Hub、`list` 与 `inbox` 使用同一组目录，`demo/alpha` 与 `Demo/alpha` 只保留首个检出及其批注。
+4. **账号清单样例**：`verify-hub.py` 覆盖多目录同仓首选、无检出私仓的 Diff 与批注回读、账号切换和清单失败后重试。
 5. **外部合并回归**：用 mock `gh` 模拟外部合并，分别让详情和列表先更新，再返回旧列表。无需刷新页面，检查顶栏与侧栏图标一致、同一 PR 只出现一次、`Open` 和 `Merged` 计数正确。
 
 ## QA-02：手机端 `Reviews` 列表/抽屉与 Sync 失败浮层防穿透

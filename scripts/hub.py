@@ -9,13 +9,15 @@ import subprocess
 import sys
 import zlib
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from hashlib import sha256
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock, Thread
 from time import time
 from urllib.parse import parse_qs, unquote
 
-from github_sync import sync
+from github_sync import Repository, repositories, sync
 from review import (
     ASSETS,
     ERRORS,
@@ -29,18 +31,18 @@ from review import (
 )
 
 
-def discover(roots):
+def local_checkouts(roots):
     repos = {}
     for root in roots:
         for git in sorted(root.glob("*/.git")):
             command = ["git", "-C", str(git.parent), "remote", "get-url", "origin"]
             url = subprocess.run(command, check=False, capture_output=True, text=True, timeout=10).stdout.strip()
             match = re.fullmatch(
-                r"(?:https://github.com/|(?:ssh://)?git@github.com[:/])([\w.-]+/[\w.-]+?)(?:\.git)?", url
+                r"(?:https://github\.com/|(?:ssh://)?git@github\.com[:/])([\w.-]+/[\w.-]+?)(?:\.git)?", url
             )
             if match:
-                repos.setdefault(match[1].lower(), (match[1], git.parent.resolve()))
-    return dict(repos.values())
+                repos.setdefault(match[1].lower(), git.parent.resolve())
+    return repos
 
 
 PR_KEY_RE = re.compile(r"[1-9][0-9]{0,9}")
@@ -133,28 +135,48 @@ def _cache_valid(cached, stamp):
     return bool(stamp is not None and cached and cached[0] == stamp)
 
 
+def storage_key(repo: Repository):
+    return sha256(f"{repo.viewer_id}:{repo.id}".encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class Checkout:
+    key: str
+    path: Path
+    common: Path
+    managed: bool = False
+
+    @classmethod
+    def local(cls, key, repo):
+        common, top = run(
+            repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"
+        ).splitlines()[:2]
+        return cls(key, Path(top), Path(common))
+
+    @property
+    def store(self):
+        return self.common / "show-me-change"
+
+    def prepare(self):
+        if self.managed and not (self.common / "HEAD").exists():
+            self.path.mkdir(mode=0o700, parents=True, exist_ok=True)
+            run(self.path, "git", "init", "-q")
+
+
 class Hub:
-    def __init__(self, repos, directory, interval, *, readonly=False):
+    def __init__(self, repos, directory, *, readonly=False):
         self.repos = repos
-        self.stores = {}
-        self.tops = {}
-        for name, repo in repos.items():
-            common, top = run(
-                repo, "git", "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel"
-            ).splitlines()[:2]
-            self.stores[name] = Path(common) / "show-me-change"
-            self.tops[name] = Path(top)
         self.directory = directory
         if not readonly:
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.interval = interval
+        self.readonly = readonly
+        self.discovery_failed = False
         self.lock = Lock()
         self.reviews = {}
         self.pages = {}
         self._local_cache = {}
         self._pr_slugs = {}
         self.syncing = False
-        self.next_sync = 0
         self.failed = set()
         for name in repos:
             path = self.cache_path(name)
@@ -190,27 +212,27 @@ class Hub:
                     pass
 
     def cache_path(self, name):
-        return self.directory / (name.replace("/", "@") + ".json")
+        return self.directory / f"{self.repos[name].key}.json"
 
-    def refresh(self, manual=False):
-        with self.lock:
-            if self.syncing or time() < self.next_sync and not manual:
-                return
-            self.syncing = True
-        Thread(target=self.fetch, args=(manual,), daemon=True).start()
-
-    def fetch(self, manual):
+    def fetch(self, inventory, manual=False):
         def pull(name):
             try:
                 with self.lock:
                     prior = self.pages.get(name, {})
                     was_failed = name in self.failed
-                prs = sync(name, None if (manual and was_failed) else prior.get("prs"))
+                count = inventory[name].pull_count
+                if (not prior and not count) or (self.readonly and len(prior.get("prs", ())) == count):
+                    return
+                previous = prior.get("prs")
+                if (manual and was_failed) or (previous and len(previous) > count):
+                    previous = None
+                prs = sync(name, previous) if count else []
                 page = {"prs": prs, "updated": int(time())}
-                path = self.cache_path(name)
-                tmp = path.with_suffix(".tmp")
-                tmp.write_text(json.dumps(page))
-                tmp.replace(path)
+                if not self.readonly:
+                    path = self.cache_path(name)
+                    tmp = path.with_suffix(".tmp")
+                    tmp.write_text(json.dumps(page))
+                    tmp.replace(path)
                 with self.lock:
                     self.pages[name] = page
                     self.failed.discard(name)
@@ -219,16 +241,11 @@ class Hub:
                     self.failed.add(name)
                 print("Sync failed:", name, file=sys.stderr, flush=True)
 
-        try:
-            with ThreadPoolExecutor(max_workers=3) as pool:
-                list(pool.map(pull, self.repos))
-        finally:
-            with self.lock:
-                self.syncing = False
-                self.next_sync = time() + self.interval
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            list(pool.map(pull, self.repos))
 
     def _read_single_local(self, name, slug):
-        file = self.stores[name] / f"{slug}.sqlite3"
+        file = self.repos[name].store / f"{slug}.sqlite3"
         stamp = db_stamp(file)
         with self.lock:
             cache = self._local_cache.setdefault(name, {})
@@ -239,7 +256,7 @@ class Hub:
             with self.lock:
                 self._local_cache.setdefault(name, {}).pop(slug, None)
             return None
-        entry = read_review_summary(file, fallback_repo=str(self.tops[name]))
+        entry = read_review_summary(file, fallback_repo=str(self.repos[name].path))
         if entry is None:
             return None
         if stamp is not None:
@@ -250,7 +267,7 @@ class Hub:
     def local_entries(self, name, *, pr_numbers=None):
         if pr_numbers is not None and not pr_numbers:
             return {}
-        directory = self.stores[name]
+        directory = self.repos[name].store
         try:
             with os.scandir(directory) as it:
                 items = list(it)
@@ -281,7 +298,7 @@ class Hub:
         db_files.sort(key=lambda item: item[0])
         with self.lock:
             prev = dict(self._local_cache.get(name, {}))
-        fallback_repo = str(self.tops[name])
+        fallback_repo = str(self.repos[name].path)
         updates = {}
         result = {}
         for slug, file, fname in db_files:
@@ -368,6 +385,7 @@ class Hub:
             pages = dict(self.pages)
             failed = set(self.failed)
             busy = self.syncing
+            discovery_failed = self.discovery_failed
         entries = []
         for name in self.repos:
             page = pages.get(name, {})
@@ -423,7 +441,7 @@ class Hub:
             if "updated" in page:
                 entry["updated"] = page["updated"]
             entries.append(entry)
-        return {"repositories": entries, "syncing": busy, "scope": scope}
+        return {"repositories": entries, "syncing": busy, "scope": scope, "discoveryFailed": discovery_failed}
 
     def has_local_review(self, name, key):
         if name not in self.repos or not PR_KEY_RE.fullmatch(key):
@@ -444,7 +462,7 @@ class Hub:
         if not PR_KEY_RE.fullmatch(key):
             raise LookupError("Review not found")
         number = int(key)
-        repo = self.repos[name]
+        checkout = self.repos[name]
         with self.lock:
             cached_slug = self._pr_slugs.get((name, number))
             cached_review = self.reviews.get((name, cached_slug)) if cached_slug else None
@@ -461,8 +479,9 @@ class Hub:
         slug = bound or pick_pr_slug(number, existing, allow_new=True)
         with self.lock:
             if (name, slug) not in self.reviews:
+                checkout.prepare()
                 self.reviews[name, slug] = Review(
-                    repo, slug, common_dir=self.stores[name].parent, toplevel=self.tops[name]
+                    checkout.path, slug, common_dir=checkout.common, toplevel=checkout.path
                 )
             review = self.reviews[name, slug]
         with review.head_lock:
@@ -491,7 +510,7 @@ def _review_url(base_url, repo_name, pr_number):
 
 def cli_inbox(hub, *, base_url, awaiting=None, include_all=False):
     items = []
-    for name, repo_path in hub.repos.items():
+    for name, checkout in hub.repos.items():
         cached_prs = hub.pages.get(name, {}).get("prs", [])
         pages_by_num = {pr["number"]: pr for pr in cached_prs if isinstance(pr, dict) and "number" in pr}
         for slug, info in hub.local_entries(name).items():
@@ -514,7 +533,7 @@ def cli_inbox(hub, *, base_url, awaiting=None, include_all=False):
             items.append(
                 {
                     "repo": name,
-                    "repo_path": str(repo_path),
+                    "repo_path": str(checkout.path) if checkout.path.is_dir() else None,
                     "kind": "pr",
                     "slug": slug,
                     "pr": pr_num,
@@ -537,7 +556,7 @@ def cli_inbox(hub, *, base_url, awaiting=None, include_all=False):
 
 def cli_list(hub, *, base_url):
     result = []
-    for name, repo_path in hub.repos.items():
+    for name, checkout in hub.repos.items():
         local_map = hub.local_entries(name)
         pr_nums = sorted({info["pr"] for info in local_map.values() if info.get("pr")})
         by_pr = {}
@@ -607,11 +626,63 @@ def cli_list(hub, *, base_url):
         result.append(
             {
                 "repo": name,
-                "repo_path": str(repo_path),
+                "repo_path": str(checkout.path) if checkout.path.is_dir() else None,
                 "prs": prs,
             }
         )
     return result
+
+
+def account_hub(args, inventory, local):
+    data = args.data.resolve()
+    repos = {}
+    for name, repo in inventory.items():
+        key = storage_key(repo)
+        path = local.get(name.lower())
+        if path:
+            repos[name] = Checkout.local(key, path)
+        else:
+            path = data / key
+            repos[name] = Checkout(key, path, path / ".git", managed=True)
+    return Hub(repos, args.cache, readonly=bool(args.command))
+
+
+class HubServer(ThreadingHTTPServer):
+    def __init__(self, args, local, inventory):
+        self.args = args
+        self.local = local
+        self.hub = account_hub(args, inventory, local)
+        self.sync_lock = Lock()
+        self.next_sync = 0
+        super().__init__((args.host, args.port), Dashboard)
+
+    def refresh(self, manual=False, *, inventory=None):
+        with self.sync_lock:
+            if self.hub.syncing or time() < self.next_sync and not manual:
+                return
+            self.hub.syncing = True
+        Thread(target=self.fetch, args=(manual, inventory), daemon=True).start()
+
+    def fetch(self, manual, inventory):
+        try:
+            if inventory is None:
+                inventory = repositories()
+                current = {name: checkout.key for name, checkout in self.hub.repos.items()}
+                incoming = {name: storage_key(repo) for name, repo in inventory.items()}
+                if self.hub.discovery_failed or current != incoming:
+                    hub = account_hub(self.args, inventory, self.local)
+                    hub.syncing = True
+                    self.hub = hub
+            self.hub.fetch(inventory, manual)
+        except ERRORS as exc:
+            empty = Hub({}, self.args.cache, readonly=True)
+            empty.discovery_failed = True
+            self.hub = empty
+            print(f"GitHub repository sync failed: {exc}", file=sys.stderr, flush=True)
+        finally:
+            with self.sync_lock:
+                self.hub.syncing = False
+                self.next_sync = time() + self.args.interval
 
 
 class Dashboard(Handler):
@@ -636,10 +707,10 @@ class Dashboard(Handler):
     def dispatch(self, path, query):
         hub = self.server.hub
         if path == "/" and self.command == "GET":
-            hub.refresh()
+            self.server.refresh()
             return self._serve_shell(hub, active=None)
         if path == "/api/pulls" and self.command == "GET":
-            hub.refresh()
+            self.server.refresh()
             params = parse_qs(query)
             scope = params.get("scope", ["all"])[0]
             if scope not in ("all", "open", "history"):
@@ -658,7 +729,7 @@ class Dashboard(Handler):
             if size > 0:
                 self.rfile.read(size)
             self._body_read = True
-            hub.refresh(True)
+            self.server.refresh(True)
             return self.respond({"syncing": True})
         decoded = unquote(path)
         bare = re.fullmatch(r"/r/([\w.-]+/[\w.-]+)/pr/([\w.-]+)", decoded)
@@ -679,7 +750,7 @@ class Dashboard(Handler):
         if not PR_KEY_RE.fullmatch(key):
             return self.send_error(404, "Review not found")
         if tail == "/" and self.command == "GET":
-            hub.refresh()
+            self.server.refresh()
             return self._serve_shell(hub, active={"repo": name, "number": int(key)})
         if (
             tail == "/api/state"
@@ -705,7 +776,7 @@ class Dashboard(Handler):
                 new_state = pr_meta.get("state") if isinstance(pr_meta, dict) else None
                 if new_state:
                     hub.update_pr_state(name, pr_number, new_state, pr_meta=pr_meta)
-                    hub.refresh(True)
+                    self.server.refresh(True)
 
         return self.panel(review, tail, query, on_post=on_post)
 
@@ -717,9 +788,13 @@ def main():
         "action": "append",
         "default": [],
         "metavar": "DIR",
-        "help": "仓库父目录，可重复指定；同仓库优先使用首个目录（默认 ~/dev）",
+        "help": "优先复用的本地检出目录，可重复指定，不限制 GitHub 仓库范围（默认 ~/dev）",
     }
     parser.add_argument("--root", **root_options)
+    parser.add_argument(
+        "--data", type=Path, default=Path.home() / ".local/share/show-me-change",
+        help="未检出仓库的 Git 对象和本地审阅数据",
+    )
     parser.add_argument("--cache", type=Path, default=Path.home() / ".cache/show-me-change")
     parser.add_argument("--port", type=int, default=42739)
     parser.add_argument("--host", choices=["127.0.0.1", "0.0.0.0"], default="127.0.0.1")
@@ -738,17 +813,23 @@ def main():
     list_cmd = sub.add_parser("list", help="跨仓库列出全部仓库的 OPEN PR 审阅摘要")
     for cmd in (inbox_cmd, list_cmd):
         cmd.add_argument("--root", dest="command_roots", **root_options)
+        cmd.add_argument("--data", type=Path, default=argparse.SUPPRESS)
         cmd.add_argument("--cache", type=Path, default=argparse.SUPPRESS)
         cmd.add_argument("--port", type=int, default=argparse.SUPPRESS)
     args = parser.parse_args()
+    if not args.command:
+        if bool(args.cert) != bool(args.key):
+            parser.error("请同时指定 --cert 和 --key")
+        if args.interval < 30:
+            parser.error("同步间隔至少为 30 秒")
     roots = args.root + args.command_roots if args.command else args.root
-    repos = discover(roots or [Path.home() / "dev"])
+    local = local_checkouts(roots or [Path.home() / "dev"])
+    inventory = repositories()
     if args.command:
-        hub = Hub(repos, args.cache, args.interval, readonly=True) if repos else None
+        hub = account_hub(args, inventory, local)
+        if args.command == "list":
+            hub.fetch(inventory)
         base_url = f"http://127.0.0.1:{args.port}"
-        if hub is None:
-            print("[]")
-            return
         payload = (
             cli_inbox(hub, base_url=base_url, awaiting=args.awaiting, include_all=args.include_all)
             if args.command == "inbox"
@@ -756,21 +837,14 @@ def main():
         )
         print(json.dumps(payload, ensure_ascii=False))
         return
-    if bool(args.cert) != bool(args.key):
-        parser.error("请同时指定 --cert 和 --key")
-    if args.interval < 30:
-        parser.error("同步间隔至少为 30 秒")
-    if not repos:
-        parser.error("没有找到带 GitHub origin 的本地仓库。")
-    with ThreadingHTTPServer((args.host, args.port), Dashboard) as server:
-        server.hub = Hub(repos, args.cache, args.interval)
+    with HubServer(args, local, inventory) as server:
         if args.cert:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(args.cert, args.key)
             server.socket = context.wrap_socket(server.socket, server_side=True)
         scheme = "https" if args.cert else "http"
         print(f"{scheme}://127.0.0.1:{server.server_port}", flush=True)
-        server.hub.refresh()
+        server.refresh(inventory=inventory)
         server.serve_forever()
 
 

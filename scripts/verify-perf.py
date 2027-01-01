@@ -17,6 +17,7 @@ from threading import Thread
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+from verify_inventory import write_inventory
 
 APP = Path(__file__).resolve().parents[1]
 SCRIPTS = APP / "scripts"
@@ -35,6 +36,7 @@ SLA_FIRST_PAINT_MAX_MS = 1500.0
 
 
 def make_slow_mock_gh(root: Path, delay_flag: Path, log_path: Path) -> Path:
+    write_inventory(root, "demo/perf")
     gh = root / "gh"
     gh.write_text(
         f"""#!/usr/bin/env python3
@@ -65,6 +67,9 @@ def repo_dir_from_args(argv):
 
 
 if args[:2] == ["api", "graphql"]:
+    if not any(v.startswith("name=") for v in args):
+        print((Path(__file__).parent / "inventory.json").read_text())
+        sys.exit(0)
     name = next(v[5:] for v in args if v.startswith("name="))
     rows = json.loads((ROOT / name / "prs.json").read_text(encoding="utf-8"))
     print(
