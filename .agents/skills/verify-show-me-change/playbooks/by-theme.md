@@ -41,10 +41,14 @@
 3. **纯 GitHub PR 路由、四分组与 PR Stack**：仅展示 GitHub PR（`/r/OWNER/REPO/pr/N/`；缺尾斜杠 `301` 补全，`/local/` 路由返 `404` 英文错误体）；按同仓 `baseRefName`/`headRefName` 串联可折叠 PR Stack（跨仓 `isCrossRepository` 与 `baseRefName === headRefName` 不得入栈父索引），可合并 PR 与根 PR 可合并的 Stack 归入 `Ready to merge`，冲突/草稿/受阻 PR 归入 `Open` 并标示阻塞徽标，归档仓库 PR 归入 `Closed` 并标示 `Archived`，不得混入 `Ready to merge` 或 `Open`。
 4. **Hover 预热零副作用与暖态 SLA**：悬停未打开 PR 触发 `/api/state?prefetch=1` 须返 `204` 且零磁盘 `.sqlite3` 落盘；HTTP/1.1 Keep-Alive + `gzip` + SWR 暖态 `/api/state < 150ms`。
 5. **外部合并与元数据优先级**：详情或列表确认 PR 已合并后，顶栏和侧栏应同步显示 `Merged`，迟到的 `Open` 响应不得让其回到 `Ready to merge` 或 `Open`；`#hubSyncBtn` 与 `/api/state` 按最新到达顺序更新活跃 PR 元数据（含草稿转正与 `reviewDecision` 清空为 `null`）。
+6. **桌面 PWA 安装、回环反代与单测隔离**：
+   - **清单与安装按钮**：核对 Hub 与单 PR 均提供 `/manifest.webmanifest`（`application/manifest+json`、ETag `304`、`display: standalone`、`display_override`、`launch_handler.client_mode` 含 `focus-existing`、`192x192`/`512x512` 图标）。`#installAppBtn` 在 Hub 位于 `#hubHead`（窄屏随侧栏/抽屉保留，不受 `<= 780px` `.chrome-right` 隐藏规则影响），在单 PR 位于 `.chrome-right` 且在 `<= 780px` 隐藏；合成 `beforeinstallprompt` 后显现、点击触发单次 `prompt()` 后隐藏、`appinstalled` 弹 `App installed` Toast，已安装独立应用态（`standalone`/`minimal-ui`/`window-controls-overlay`/`navigator.standalone`）保持隐藏。
+   - **回环与反代验证**：按 `AGENTS.md` 的规则，在隔离测试中核对 `127.0.0.1` 和 `localhost` 的回环访问、`tailscale serve` 反代访问，以及转发头不生效时的常规 `Host` / `Origin` 校验。
+   - **单测隔离**：隔离 `hub.Hub` 单测须禁用后台同步（`next_sync` + stub `refresh`），并以隔离 spy `gh` 或调用记录确认 0 次真实 `gh` 调用。
 
 ### 验证手法与证据
-- 隔离 Hub（含 mock `gh`、≥2 仓库、`OPEN`/`MERGED`、PR Stack、跨仓 Fork PR、阻塞 PR 与归档 PR）+ `verify-live.py` 4 视口只读巡检：核对零刷新切 PR 与 0ms 连续快切（`window.__hubShellToken` 不变）、`#focusToggleBtn` 折叠/恢复宽度、四分组展开与 PR Stack 折叠/搜索、仓库胶囊精确筛选、`#hubSearchInput`/`Esc`、Sync 失败浮层（含键盘二次 `Enter`）与手机 `#hubMenuBtn` 抽屉。
-- 证据：`hub-1440x900.png`、`hub-stacks-1440.png`、`hub-stacks-390.png`、`hub-390x844.png`、`hub-360x740.png`、`hub-844x390.png`、`390x844-drawer.png`；HTTP/1.1 + `gzip` + ETag `304`、`max_warm_state_ms < 150`、`/local/ -> 404`、`pageerror=0`。
+- 隔离 Hub（含 mock `gh`、≥2 仓库、`OPEN`/`MERGED`、PR Stack、跨仓 Fork PR、阻塞 PR 与归档 PR）+ `verify-live.py` 4 视口只读巡检：核对零刷新切 PR 与 0ms 连续快切（`window.__hubShellToken` 不变）、`#focusToggleBtn` 折叠/恢复宽度、四分组展开与 PR Stack 折叠/搜索、仓库胶囊精确筛选、`#hubSearchInput`/`Esc`、Sync 失败浮层（含键盘二次 `Enter`）、手机 `#hubMenuBtn` 抽屉，以及 `verify-hub.py`/`verify-ui.py` 的合成事件桌面 PWA 按钮回归与 `test_speed.py` 回环/反代边界单测。
+- 证据：`1440x900-install-ready.png`（`verify-hub.py` 合成 `beforeinstallprompt` 截图）、`verify-ui.py` 单 PR 合成事件与 `standalone` 隐藏断言、`test_speed.py` 回环/反代边界单测（配隔离 spy `gh` 记录 0 次调用）、`hub-1440x900.png`、`hub-stacks-1440.png`、`hub-stacks-390.png`、`hub-390x844.png`、`hub-360x740.png`、`hub-844x390.png`、`390x844-drawer.png`；HTTP/1.1 + `gzip` + ETag `304`、`max_warm_state_ms < 150`、`/local/ -> 404`、`pageerror=0`。（现有自动化仅用合成事件与本机回环，未覆盖：真实桌面 Chrome 安装交互、OS 快捷方式与二次启动 `focus-existing` 聚焦，真实 `tailscale serve` 守护进程端到端 `https://*.ts.net/`，以及真实跨机非回环套接字 `403`。）
 
 ---
 

@@ -6,8 +6,8 @@
 
 ## QA-01：桌面端单壳 `Reviews` 边栏、PR Stack、聚焦折叠与零刷新切 PR
 1. **场景**：桌面 `1440×900` 打开 `/` 自动加载左侧 `#hubSidebar` 与首条活跃 PR（优先 `Ready to merge`，其次 `Open`）、点击其他 PR 或栈内子 PR 零刷新切换（含 0ms 连续快切与 `pushState`/`popstate`）、`Ready to merge`/`Open`/`Merged`/`Closed` 四分组、同仓分支链可折叠 PR Stack（线性与多分支、排除跨仓 Fork 误挂）、冲突/受阻徽标、标题与分支名搜索、仓库胶囊筛选、`⤢`（`[`）折叠/恢复边栏。
-2. **验证与证据**：核对 `window.__hubShellToken` 切换前后不变、0ms 连续快切不卡 `Loading...`；折叠后 `#workspacePane` 宽度 `>= 95%` 视口且恢复后边栏宽 `250–270px`；`/api/pulls?scope=open&slim=1` 为 HTTP/1.1 + `gzip` + ETag `304`；hover 未打开 PR 返回 `204` 且零 `.sqlite3` 落盘；验证 `#hubSyncBtn` 与 `/api/state` 元数据同步（含草稿转正与 `reviewDecision` 清空）；截图 `1440x900.png`、`hub-collapsed-1440.png`、`hub-stacks-1440.png`、`hub-stacks-390.png`、`evidence/live/hub-1440x900.png`。
-3. **FAIL 红线**：切 PR 触发整页重载或快切卡死 `Loading...`；折叠边栏挤压主区；hover 生成 `.sqlite3`；归档 PR 混入 `Ready to merge` 或 `Open`；跨仓 Fork PR 劫持同仓 PR Stack；元数据同步冲突导致就绪 PR 卡在 `Open`。
+2. **验证与证据**：核对 `window.__hubShellToken` 切换前后不变、0ms 连续快切不卡 `Loading...`；折叠后 `#workspacePane` 宽度 `>= 95%` 视口且恢复后边栏宽 `250–270px`；`/api/pulls?scope=open&slim=1` 为 HTTP/1.1 + `gzip` + ETag `304`；hover 未打开 PR 返回 `204` 且零 `.sqlite3` 落盘；验证 `#hubSyncBtn` 与 `/api/state` 元数据同步（含草稿转正与 `reviewDecision` 清空）；按[主题 1](../playbooks/by-theme.md)核对合成事件桌面 PWA 按钮与 `localhost` 回环；截图 `1440x900.png`、`1440x900-install-ready.png`、`hub-collapsed-1440.png`、`hub-stacks-1440.png`、`hub-stacks-390.png`、`evidence/live/hub-1440x900.png`（未覆盖真实 Chrome 安装与二次启动聚焦）。
+3. **FAIL 红线**：切 PR 触发整页重载或快切卡死 `Loading...`；折叠边栏挤压主区；hover 生成 `.sqlite3`；归档 PR 混入 `Ready to merge` 或 `Open`；跨仓 Fork PR 劫持同仓 PR Stack；元数据同步冲突导致就绪 PR 卡在 `Open`；Hub 合成安装流程或 `/manifest.webmanifest` 回归失败。
 4. **外部合并回归**：用 mock `gh` 模拟外部合并，分别让详情和列表先更新，再返回旧列表。无需刷新页面，检查顶栏与侧栏图标一致、同一 PR 只出现一次、`Open` 和 `Merged` 计数正确。
 
 ## QA-02：手机端 `Reviews` 列表/抽屉与 Sync 失败浮层防穿透
@@ -78,7 +78,7 @@
 
 ## QA-13：URL 深链直达、刷新、`/local/` 404 与单壳前进/后退
 1. **场景**：直达并 `reload()` `/r/OWNER/REPO/pr/N/`、`?view=outline`、`?view=files`、`?file=<path>`、`?file=<path>&mode=preview`、`?file=<path>&mode=full`、`?panel=comments`、`?commit=<sha>&file=<path>`；缺尾斜杠 `301`、`/local/` 严格 `404`；单壳切 PR 后 `go_back()` 零刷新还原。
-2. **验证与证据**：记录状态码、`location.href`、激活视图与 `window.__hubShellToken`。
+2. **验证与证据**：记录状态码、`location.href`、激活视图与 `window.__hubShellToken`；按[主题 1](../playbooks/by-theme.md)核对 Hub/单 PR `/manifest.webmanifest`（`200`/`304`）、回环 `localhost` 与 `tailscale serve` 反代/回退校验边界（未覆盖真实 `tailscale serve` 守护进程与跨机非回环套接字）。
 3. **FAIL 红线**：刷新 `?file=...` 被踢回 Overview；`?mode=preview` 与 `?mode=full` 混淆；`/local/` 返回 200；英文错误体混入中文。
 
 ## QA-14：回前台同步、编写中防冲突与 `pendingRender`
@@ -105,7 +105,7 @@
 
 ## QA-18：安卓窄屏（`360×740` / `320×568`）与手机横屏（`844×390`）
 1. **场景**：在 `360×740`、`320×568`、`844×390` 遍历 `/` → PR `Overview` → `#hubMenuBtn` 抽屉 → `Diff`（`.m-bar` + `#mDrawer` + `.m-commits`）→ `Comments`。
-2. **验证与证据**：全视图 `scrollWidth <= innerWidth`；360px 视口下 `#chromeStatusIcon` 隐藏且与 `#prGhBtn` 零重叠；截图 `mobile-360-hub.png`、`mobile-360-pr.png`、`evidence/live/hub-360x740.png`、`evidence/live/hub-844x390.png`。
+2. **验证与证据**：全视图 `scrollWidth <= innerWidth`；360px 视口下 `#chromeStatusIcon` 隐藏且与 `#prGhBtn` 零重叠，`<= 780px` 单 PR 顶栏隐藏安装按钮而 Hub 侧栏/抽屉内按钮不受该规则影响；截图 `mobile-360-hub.png`、`mobile-360-pr.png`、`evidence/live/hub-360x740.png`、`evidence/live/hub-844x390.png`。
 3. **FAIL 红线**：任意视口横向溢出、顶栏图标与 `#prGhBtn` 重叠或抽屉/弹层超出视口。
 4. [Runtime Playbook](../playbooks/by-theme.md#runtime-playbook)：触控模拟、纯 HTML 对照与真机复核。
 
@@ -116,5 +116,5 @@
 
 ## QA-20：代码静态检查与 7 合一门禁交付闭环
 1. **场景**：交付前执行 `uv run --no-project ruff check scripts` 与 `run-verify.sh --live http://127.0.0.1:42739` 全量 7 套件（均为必跑，不可跳过）并肉眼核对截图。
-2. **验证与证据**：`ruff` 0 错误；`<out>/summary.json` 顶层字段 `passed=true`、全部 7 套 `suites` 为 `passed`、`leaked_pids=[]`、`write_attempts=[]`、`max_warm_state_ms < 150`；肉眼检查 `<out>/evidence/` 全套桌面与手机截图。
+2. **验证与证据**：`ruff` 0 错误；`<out>/summary.json` 顶层字段 `passed=true`、全部 7 套 `suites` 为 `passed`、`leaked_pids=[]`、`write_attempts=[]`、`max_warm_state_ms < 150`；用隔离 spy `gh` 或调用记录确认 `unittest` 0 次真实 `gh` 调用（不以日志无 `Sync failed` 替代）；肉眼检查 `<out>/evidence/` 全套桌面与手机截图。
 3. **FAIL 红线**：任意套件失败或跳过；线上触发非 `GET`/`HEAD` 请求；存在泄漏进程或未核对截图。
