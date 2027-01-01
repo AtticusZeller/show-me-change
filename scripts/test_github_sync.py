@@ -161,6 +161,34 @@ class GithubSyncTests(unittest.TestCase):
             return []
         return [json.loads(line) for line in self.log_path.read_text(encoding="utf-8").splitlines() if line]
 
+    def test_account_inventory_includes_all_affiliations_across_pages(self):
+        first = self.inventory_page("me/private", "next")
+        second = self.inventory_page("team/shared")
+        with self._run_with_fake_gh([first, second]):
+            repos = github_sync.repositories()
+        self.assertEqual(list(repos), ["me/private", "team/shared"])
+        self.assertEqual(repos["team/shared"].pull_count, 3)
+        calls = self._calls()
+        self.assertEqual(calls[1]["fields"]["after"], "next")
+        self.assertIn("affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]", calls[0]["fields"]["query"])
+
+    @staticmethod
+    def inventory_page(name, cursor=None, viewer="viewer"):
+        page = {
+            "pageInfo": {"hasNextPage": bool(cursor), "endCursor": cursor},
+            "nodes": [{"id": name, "nameWithOwner": name, "pullRequests": {"totalCount": 3}}],
+        }
+        return {"stdout": {"data": {"viewer": {"id": viewer, "repositories": page}}}}
+
+    def test_inventory_rejects_partial_or_mixed_account_pages(self):
+        first = self.inventory_page("me/private", "next")
+        for second in (
+            {"exit_code": 1}, first, self.inventory_page("other/private", viewer="other"),
+            self.inventory_page("team/.."), {"stdout": {"data": {"viewer": None}}},
+        ):
+            with self._run_with_fake_gh([first, second]), self.assertRaises(RuntimeError):
+                github_sync.repositories()
+
     def test_full_sync_pagination_schema_and_deleted_author(self) -> None:
         responses = {
             "__FIRST__": {

@@ -4,11 +4,28 @@ import json
 import os
 import re
 import subprocess
+from dataclasses import dataclass
 
 _REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/(?!\.{1,2}$)[A-Za-z0-9._][A-Za-z0-9._-]*$")
 _STATES = frozenset({"OPEN", "CLOSED", "MERGED"})
 _PAGE_SIZE = 100
 _TIMEOUT_SECONDS = 30
+
+_REPOSITORIES = """
+query($pageSize: Int!, $after: String) {
+  viewer {
+    id
+    repositories(first: $pageSize, after: $after, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        id
+        nameWithOwner
+        pullRequests { totalCount }
+      }
+    }
+  }
+}
+""".strip()
 
 _QUERY = """
 query($owner: String!, $name: String!, $pageSize: Int!, $after: String) {
@@ -50,20 +67,17 @@ query($owner: String!, $name: String!, $pageSize: Int!, $after: String) {
 """.strip()
 
 
-def _fetch_page(owner, name, cursor):
-    command = [
-        "gh",
-        "api",
-        "graphql",
-        "-f",
-        f"query={_QUERY}",
-        "-f",
-        f"owner={owner}",
-        "-f",
-        f"name={name}",
-        "-F",
-        f"pageSize={_PAGE_SIZE}",
-    ]
+@dataclass(frozen=True)
+class Repository:
+    viewer_id: str
+    id: str
+    pull_count: int
+
+
+def _graphql(query, cursor, **fields):
+    command = ["gh", "api", "graphql", "-f", f"query={query}", "-F", f"pageSize={_PAGE_SIZE}"]
+    for key, value in fields.items():
+        command.extend(["-f", f"{key}={value}"])
     if cursor:
         command.extend(["-f", f"after={cursor}"])
     try:
@@ -77,12 +91,57 @@ def _fetch_page(owner, name, cursor):
         response = json.loads(raw.stdout)
         if response.get("errors"):
             raise RuntimeError("GitHub 返回了不完整的结果")
-        repo_data = response["data"]["repository"]
-        page = repo_data["pullRequests"]
-        repo_archived = bool(repo_data["isArchived"]) if "isArchived" in repo_data else None
-        return page["nodes"], page["pageInfo"], repo_archived
+        return response["data"]
     except (subprocess.SubprocessError, OSError, KeyError, ValueError, TypeError, AttributeError) as exc:
-        raise RuntimeError("无法读取 GitHub 上的 PR") from exc
+        raise RuntimeError("无法读取 GitHub 数据") from exc
+
+
+def _next_cursor(page, seen):
+    info = page["pageInfo"]
+    if not info["hasNextPage"]:
+        return None
+    cursor = info["endCursor"]
+    if not page["nodes"] or not cursor or cursor in seen:
+        raise RuntimeError("GitHub 分页未能继续")
+    seen.add(cursor)
+    return cursor
+
+
+def repositories() -> dict[str, Repository]:
+    repos = {}
+    seen = set()
+    cursor = viewer_id = None
+    while True:
+        try:
+            viewer = _graphql(_REPOSITORIES, cursor)["viewer"]
+            if not isinstance(viewer["id"], str) or not viewer["id"]:
+                raise RuntimeError("GitHub 返回的账号 ID 无效")
+            if viewer_id and viewer["id"] != viewer_id:
+                raise RuntimeError("GitHub 账号在分页期间变更")
+            viewer_id = viewer["id"]
+            page = viewer["repositories"]
+            for node in page["nodes"]:
+                name = node["nameWithOwner"]
+                count = node["pullRequests"]["totalCount"]
+                if not _REPO_RE.fullmatch(name) or not isinstance(count, int) or count < 0:
+                    raise RuntimeError("GitHub 返回的仓库信息不完整")
+                if not isinstance(node["id"], str) or not node["id"]:
+                    raise RuntimeError("GitHub 返回的仓库 ID 无效")
+                repos[name] = Repository(viewer_id, node["id"], count)
+            cursor = _next_cursor(page, seen)
+        except (KeyError, TypeError, AttributeError) as exc:
+            raise RuntimeError("GitHub 返回的仓库列表不完整") from exc
+        if not cursor:
+            return repos
+
+
+def _fetch_page(owner, name, cursor, seen):
+    try:
+        repo = _graphql(_QUERY, cursor, owner=owner, name=name)["repository"]
+        page = repo["pullRequests"]
+        return page["nodes"], _next_cursor(page, seen), repo.get("isArchived")
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise RuntimeError("GitHub 返回的 PR 列表不完整") from exc
 
 
 def sync(repo: str, previous: list[dict] | None = None) -> list[dict]:
@@ -100,7 +159,7 @@ def sync(repo: str, previous: list[dict] | None = None) -> list[dict]:
     cursors = set()
     repo_archived = None
     while True:
-        nodes, info, page_archived = _fetch_page(owner, name, cursor)
+        nodes, cursor, page_archived = _fetch_page(owner, name, cursor, cursors)
         if page_archived is not None:
             repo_archived = page_archived
         for pr in nodes:
@@ -116,12 +175,8 @@ def sync(repo: str, previous: list[dict] | None = None) -> list[dict]:
             missing_open.discard(pr["number"])
             if pr["updatedAt"] >= rows.get(pr["number"], {}).get("updatedAt", ""):
                 rows[pr["number"]] = pr
-        if not info["hasNextPage"] or (not missing_open and any(p["updatedAt"] < latest for p in nodes)):
+        if not cursor or (not missing_open and any(p["updatedAt"] < latest for p in nodes)):
             break
-        cursor = info["endCursor"]
-        if not nodes or not cursor or cursor in cursors:
-            raise RuntimeError("GitHub 分页未能继续")
-        cursors.add(cursor)
     if repo_archived is not None:
         rows = {
             num: (pr if pr.get("repoArchived") is repo_archived else {**pr, "repoArchived": repo_archived})
