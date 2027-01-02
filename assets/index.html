@@ -242,7 +242,9 @@
       .hub-sync-pop button { width: 100%; padding: 6px 10px; border-radius: 7px; border: 1px solid var(--border); background: var(--hover); font-weight: 400; }
       .hub-sync-pop button:hover { background: var(--active-row); }
 
-      .hub-search-wrap { position: relative; margin-top: 8px; }
+      .hub-search-wrap { position: relative; display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+      .hub-bots { display: flex; align-items: center; gap: 4px; min-height: 28px; white-space: nowrap; font-size: 12px; color: var(--sub); cursor: pointer; }
+      .hub-bots input { margin: 0; accent-color: var(--accent); cursor: pointer; }
       .hub-search-wrap svg {
         position: absolute;
         left: 8px;
@@ -256,7 +258,8 @@
         pointer-events: none;
       }
       #hubSearchInput {
-        width: 100%;
+        flex: 1;
+        min-width: 0;
         height: 28px;
         padding: 0 8px 0 26px;
         border: 1px solid var(--border);
@@ -2011,6 +2014,7 @@
           <div class="hub-search-wrap">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
             <input id="hubSearchInput" type="search" placeholder="Search PRs or repos..." aria-label="Search PRs or repos" autocomplete="off" />
+            <label class="hub-bots"><input id="hubShowBots" type="checkbox" autocomplete="off" />Show bots</label>
           </div>
           <div class="hub-filter-bar" id="hubFilterBar" hidden></div>
         </div>
@@ -2107,7 +2111,7 @@
               var best = null
               boot.open.repositories.forEach(function (r) {
                 ;(r.prs || []).forEach(function (p) {
-                  if (p.state === 'OPEN' && !p.repoArchived && !r.isArchived && !r.archived) {
+                  if (!p.isBot && p.state === 'OPEN' && !p.repoArchived && !r.isArchived && !r.archived) {
                     var ts = p.updatedAt ? Date.parse(p.updatedAt) : 0
                     if (!best || ts > best.ts) best = { repo: r.name, number: p.number, ts: ts }
                   }
@@ -2667,6 +2671,7 @@
                 deletions: pr.deletions ?? null,
                 changedFiles: pr.changedFiles ?? null,
                 author: pr.author || '',
+                isBot: Boolean(pr.isBot),
                 baseRefName: pr.baseRefName || '',
                 headRefName: pr.headRefName || '',
                 isCrossRepository: Boolean(pr.isCrossRepository),
@@ -2702,6 +2707,7 @@
             deletions: del,
             changedFiles: files.length,
             author: (typeof meta.author === 'string' ? meta.author : meta.author?.login) || '',
+            isBot: listed?.isBot ?? Boolean(meta.isBot),
             ...resolved,
             url: curIdent.url || `https://github.com/${curIdent.fullRepo}/pull/${curIdent.number}`,
           }
@@ -3070,7 +3076,9 @@
       // ===== Hub Sidebar Rendering & Zero-Reload PR Switching =====
       function collectHubRows() {
         const all = []
+        const showBots = $('#hubShowBots').checked
         for (const pr of prIndexFull.values()) {
+          if (pr.isBot && !showBots) continue
           const { repo, shortRepo, number, title, updatedAt, loc } = pr
           const { key: stateKey } = prStateInfo(pr)
           const archived = stateKey === 'archived'
@@ -6603,6 +6611,7 @@
       })
 
       document.addEventListener('change', (e) => {
+        if (e.target.id === 'hubShowBots') renderHubSidebar()
         if (e.target.matches('[data-delete-branch]')) prDeleteBranch = Boolean(e.target.checked)
       })
 

@@ -69,7 +69,21 @@ from pathlib import Path
 args = sys.argv[1:]
 if args[:2] == ["api", "graphql"]:
     if not any(v.startswith("name=") for v in args):
-        print((Path(__file__).parent / "inventory.json").read_text())
+        root = Path(__file__).parent
+        inventory = json.loads((root / "inventory.json").read_text())
+        if "errors" in inventory:
+            print(json.dumps(inventory))
+            sys.exit(0)
+        for node in inventory["data"]["viewer"]["repositories"]["nodes"]:
+            name = node["nameWithOwner"].split("/")[1]
+            if name == "remote":
+                continue
+            rows = json.loads((root / name / "prs.json").read_text())
+            opened = [p for p in rows if p["state"] == "OPEN"]
+            node["open"] = {"nodes": opened, "totalCount": len(opened)}
+            node["isArchived"] = False
+            node["pullRequests"] = {"totalCount": len(rows), "nodes": [{"updatedAt": max(p["updatedAt"] for p in rows)}]}
+        print(json.dumps(inventory))
         sys.exit(0)
     name = next(v[5:] for v in args if v.startswith("name="))
     if (Path(__file__).parent / f"fail_{name}").exists():
@@ -95,7 +109,11 @@ if args[:2] == ["api", "graphql"]:
         )
     )
 elif args[:2] == ["pr", "view"]:
-    if "team/remote" in args:
+    if args[2] == "81":
+        pr = next(row for row in json.loads(Path("prs.json").read_text()) if row["number"] == 81)
+        pr["author"]["is_bot"] = True
+        print(json.dumps(pr))
+    elif "team/remote" in args:
         print((Path(__file__).parent / "remote/pr.json").read_text())
     else:
         print(Path("pr.json").read_text())
@@ -188,7 +206,7 @@ else:
                 "baseRefOid": base,
                 "baseRefName": "main",
                 "headRefName": "topic",
-                "author": {"login": "demo"},
+                "author": {"login": "demo", "__typename": "User"},
                 "updatedAt": updated_at,
                 "additions": 1,
                 "deletions": 0,
@@ -202,7 +220,17 @@ else:
                 updatedAt="2025-12-01T00:00:00Z",
             )
             (repo / "pr.json").write_text(json.dumps(pr))
-            (repo / "prs.json").write_text(json.dumps([pr, merged]))
+            rows = [pr, merged]
+            if key == "alpha":
+                for number, state in enumerate(("OPEN", "OPEN", "MERGED", "CLOSED"), 81):
+                    rows.append(dict(
+                        pr, number=number, title=f"Automation {number}", state=state,
+                        url=f"https://github.com/demo/alpha/pull/{number}",
+                        author={"__typename": "Bot", "login": "auto-maintainer"},
+                        headRefName=f"dependency-{number}", updatedAt="2026-05-01T00:00:00Z",
+                        mergeStateStatus="CLEAN" if number == 81 else "UNKNOWN",
+                    ))
+            (repo / "prs.json").write_text(json.dumps(rows))
             if key == "alpha":
                 cli(repo, "init", "--pr", "12")
                 (repo / "items.json").write_text(
@@ -284,6 +312,8 @@ else:
                 desktop.set_default_timeout(6000)
                 desktop.on("pageerror", lambda e: errors.append(str(e)))
                 desktop.on("response", lambda r: errors.append([r.status, r.url]) if r.status >= 400 else None)
+                state_requests = []
+                desktop.on("request", lambda r: state_requests.append(r.url) if "/api/state" in r.url else None)
                 resp_home = desktop.goto(url)
                 assert "no-store" in (resp_home.headers.get("cache-control") or ""), resp_home.headers
                 expect(desktop.locator("#hubSidebar")).to_be_visible()
@@ -302,6 +332,8 @@ else:
                 expect(desktop.locator("#hubList")).not_to_contain_text("同名本地记录")
                 assert desktop.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 desktop.screenshot(path=out / "1440x900.png")
+                assert not any("/pr/8" in req for req in state_requests), state_requests
+                verify_bot_filter(desktop, out, hub_cli, url)
 
                 # PR pill dropdown menu opens & closes cleanly via Escape
                 desktop.locator("#prGhBtn").click()
@@ -672,6 +704,10 @@ else:
 
                 # 10. Mobile 390 / 320 / 844x390 drawer, frontmatter XSS, and zero overflow
                 phone = open_mobile_hub(390, 844)
+                phone.get_by_label("Show bots").tap()
+                expect(phone.locator('[data-hub-pr="81"]')).to_be_visible()
+                phone.get_by_label("Show bots").tap()
+                expect(phone.locator('[data-hub-pr="81"]')).to_have_count(0)
                 phone.locator('.hub-pr-item[data-hub-repo="demo/beta"][data-hub-pr="12"]').tap()
                 expect(phone.locator("body")).not_to_have_class(re.compile(r"\bhub-list-only\b"))
                 expect(phone.locator('#viewSwitch button[data-view="outline"]')).to_have_attribute("aria-pressed", "true")
@@ -842,6 +878,44 @@ else:
             finally:
                 server.terminate()
                 server.wait(timeout=10)
+
+
+def verify_bot_filter(page, out, hub_cli, url):
+    toggle = page.get_by_role("checkbox", name="Show bots")
+    expect(toggle).not_to_be_checked()
+    requests = []
+    def record_request(request):
+        if "/api/pulls" in request.url:
+            requests.append(request.url)
+
+    page.on("request", record_request)
+    expect(page.locator('[data-hub-group="ready"]')).to_have_count(0)
+    expect(page.locator("#hubList")).not_to_contain_text("Automation")
+    toggle.check()
+    for group, count in (("ready", 1), ("open", 3), ("merged", 3), ("closed", 1)):
+        section = page.locator(f'[data-hub-group="{group}"]')
+        expect(section.locator(".hub-group-cnt")).to_have_text(str(count))
+        expect(section.locator(".hub-pr-item")).to_have_count(count)
+    page.screenshot(path=out / "show-bots.png")
+    search = page.locator("#hubSearchInput")
+    search.fill("auto-maintainer")
+    expect(page.locator("#hubList .hub-pr-item")).to_have_count(4)
+    toggle.uncheck()
+    expect(page.locator("#hubList")).to_have_text("No matching PRs")
+    search.fill("")
+    expect(page.locator("#hubList .hub-group-cnt")).to_have_text(["2", "2", "0"])
+    page.remove_listener("request", record_request)
+    assert not requests, requests
+    expect(page.locator("#prTitle")).to_have_text("alpha 示例改动")
+    api = url + "/r/demo/alpha/pr/81/api"
+    state = page.request.get(api + "/state").json()
+    assert state["pr_meta"]["isBot"]
+    note = {"item": "", "commit": state["head"], "body": "Automation review"}
+    assert page.request.post(api + "/comments", data=note).ok
+    assert hub_cli("inbox", "--all") == []
+    assert [row["pr"] for row in hub_cli("inbox", "--include-bots")] == [81]
+    assert [pr["number"] for pr in hub_cli("list")[0]["prs"]] == [12]
+    assert {pr["number"] for pr in hub_cli("list", "--include-bots")[0]["prs"]} == {12, 81, 82}
 
 
 def verify_remote_review(client, root, url, hub_cli, page, cmd):

@@ -336,6 +336,7 @@ else:
                     "isDraft": False,
                     "url": "https://github.com/demo/repo/pull/55",
                     "author": "alice",
+                    "isBot": False,
                     "baseRefName": "main",
                     "headRefName": "topic",
                     "isCrossRepository": None,
@@ -1819,9 +1820,9 @@ def test_cli_inbox_filters_closed_merged_archived_and_all_flag():
         cache_dir.mkdir(parents=True)
         pages_payload = {
             "prs": [
-                {"number": 1, "state": "OPEN", "repoArchived": False, "title": "PR 1"},
-                {"number": 2, "state": "MERGED", "repoArchived": False, "title": "PR 2"},
-                {"number": 4, "state": "OPEN", "repoArchived": True, "title": "PR 4"},
+                {"number": 1, "state": "OPEN", "repoArchived": False, "title": "PR 1", "isBot": False},
+                {"number": 2, "state": "MERGED", "repoArchived": False, "title": "PR 2", "isBot": False},
+                {"number": 4, "state": "OPEN", "repoArchived": True, "title": "PR 4", "isBot": False},
             ],
             "updated": 1,
         }

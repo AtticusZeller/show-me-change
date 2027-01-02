@@ -164,7 +164,7 @@ class Checkout:
 
 
 class Hub:
-    def __init__(self, repos, directory, *, readonly=False):
+    def __init__(self, repos, directory, *, readonly=False, inventory=None, open_only=False):
         self.repos = repos
         self.directory = directory
         if not readonly:
@@ -179,12 +179,18 @@ class Hub:
         self.pending = None
         self.failed = set()
         for name in repos:
+            repo = inventory[name] if inventory else None
+            if open_only and repo.complete_open:
+                self.pages[name] = {"prs": repo.open_prs}
+                continue
             path = self.cache_path(name)
             if path.exists():
                 try:
                     self.pages[name] = json.loads(path.read_text())
                 except json.JSONDecodeError:
-                    continue
+                    pass
+            if repo and (readonly or not self.has_author_types(name, repo)):
+                self.merge_open(name, repo)
         if not readonly and any(
             p.get("state") == "OPEN" and not p.get("repoArchived")
             for page in self.pages.values()
@@ -211,6 +217,20 @@ class Hub:
                 except ERRORS:
                     pass
 
+    def has_author_types(self, name, repo):
+        cached = self.pages.get(name, {}).get("prs", ())
+        return len(cached) >= repo.pull_count and all("isBot" in pr for pr in cached)
+
+    def merge_open(self, name, repo):
+        if not repo.open_prs:
+            return
+        cached = self.pages.get(name, {}).get("prs", ())
+        rows = {pr["number"]: pr for pr in cached}
+        for pr in repo.open_prs:
+            number = pr["number"]
+            rows[number] = {**rows.get(number, {}), **pr}
+        self.pages[name] = {"prs": list(rows.values())}
+
     def cache_path(self, name):
         return self.directory / f"{self.repos[name].key}.json"
 
@@ -220,10 +240,13 @@ class Hub:
                 with self.lock:
                     prior = self.pages.get(name, {})
                     was_failed = name in self.failed
-                count = inventory[name].pull_count
-                if not prior and not count:
+                repo = inventory[name]
+                count = repo.pull_count
+                if not prior.get("prs") and not count:
                     return
-                previous = prior.get("prs")
+                previous = prior.get("prs") if "updated" in prior else None
+                if previous and not manual and not was_failed and repo.unchanged_history(previous):
+                    return
                 if (manual and was_failed) or (previous and len(previous) > count):
                     previous = None
                 prs = sync(name, previous) if count else []
@@ -238,6 +261,7 @@ class Hub:
                     self.failed.discard(name)
             except (RuntimeError, OSError, ValueError, TypeError):
                 with self.lock:
+                    self.merge_open(name, inventory[name])
                     self.failed.add(name)
                 print("Sync failed:", name, file=sys.stderr, flush=True)
             finally:
@@ -245,7 +269,7 @@ class Hub:
                     self.pending[name].set()
 
         with ThreadPoolExecutor(max_workers=3) as pool:
-            list(pool.map(pull, self.repos))
+            list(pool.map(pull, inventory))
 
     def _read_single_local(self, name, slug):
         file = self.repos[name].store / f"{slug}.sqlite3"
@@ -336,6 +360,7 @@ class Hub:
         "deletions",
         "changedFiles",
         "author",
+        "isBot",
         "repoArchived",
         "baseRefName",
         "headRefName",
@@ -515,7 +540,7 @@ def _review_url(base_url, repo_name, pr_number):
     return f"{base_url}/r/{repo_name}/pr/{pr_number}/"
 
 
-def cli_inbox(hub, *, base_url, awaiting=None, include_all=False):
+def cli_inbox(hub, *, base_url, awaiting=None, include_all=False, include_bots=False):
     items = []
     for name, checkout in hub.repos.items():
         cached_prs = hub.pages.get(name, {}).get("prs", [])
@@ -525,6 +550,8 @@ def cli_inbox(hub, *, base_url, awaiting=None, include_all=False):
             if not pr_num or info["notes"] <= 0:
                 continue
             page_pr = pages_by_num.get(pr_num)
+            if not include_bots and (page_pr or {}).get("isBot", info.get("pr_bot")):
+                continue
             raw_state = (page_pr.get("state") if page_pr else None) or info.get("pr_state")
             pr_state = raw_state or "UNKNOWN"
             repo_archived = bool(
@@ -561,30 +588,22 @@ def cli_inbox(hub, *, base_url, awaiting=None, include_all=False):
     return items
 
 
-def cli_list(hub, *, base_url):
+def cli_list(hub, *, base_url, include_bots=False):
     result = []
     for name, checkout in hub.repos.items():
-        local_map = hub.local_entries(name)
-        pr_nums = sorted({info["pr"] for info in local_map.values() if info.get("pr")})
-        by_pr = {}
-        for num in pr_nums:
-            slug = pick_pr_slug(num, local_map)
-            if slug is not None:
-                by_pr[num] = (slug, local_map[slug])
-        cached_prs = hub.pages.get(name, {}).get("prs", [])
-        pages_by_num = {pr["number"]: pr for pr in cached_prs if "number" in pr}
+        active = [
+            pr
+            for pr in hub.pages.get(name, {}).get("prs", ())
+            if pr.get("state") == "OPEN" and not pr.get("repoArchived") and (include_bots or not pr.get("isBot"))
+        ]
+        local_map = hub.local_entries(name, pr_numbers={pr["number"] for pr in active})
         prs = []
-        seen_prs = set()
-        for pr in cached_prs:
-            if pr.get("state") != "OPEN" or pr.get("repoArchived"):
-                continue
+        for pr in active:
             num = pr["number"]
-            bound = by_pr.get(num)
-            loc_slug, loc_info = bound if bound else (None, {})
+            loc_slug = pick_pr_slug(num, local_map)
+            loc_info = local_map.get(loc_slug, {})
             if loc_info.get("pr_archived"):
-                seen_prs.add(num)
                 continue
-            seen_prs.add(num)
             prs.append(
                 {
                     "number": num,
@@ -601,33 +620,6 @@ def cli_list(hub, *, base_url):
                     "topics": loc_info.get("topics", 0),
                     "reviewed_files": loc_info.get("reviewed_files", 0),
                     "total_files": loc_info.get("total_files", 0),
-                }
-            )
-        for num, (loc_slug, loc_info) in sorted(by_pr.items()):
-            if num in seen_prs:
-                continue
-            page_pr = pages_by_num.get(num)
-            if (page_pr and page_pr.get("repoArchived")) or loc_info.get("pr_archived"):
-                continue
-            pr_state = (page_pr.get("state") if page_pr else None) or loc_info.get("pr_state")
-            if pr_state and pr_state != "OPEN":
-                continue
-            prs.append(
-                {
-                    "number": num,
-                    "state": pr_state or "UNKNOWN",
-                    "title": loc_info["title"],
-                    "isDraft": False,
-                    "author": "",
-                    "updatedAt": "",
-                    "slug": loc_slug,
-                    "url": _review_url(base_url, name, num),
-                    "notes": loc_info["notes"],
-                    "awaiting_agent": loc_info["awaiting_agent"],
-                    "awaiting_human": loc_info["awaiting_human"],
-                    "topics": loc_info["topics"],
-                    "reviewed_files": loc_info["reviewed_files"],
-                    "total_files": loc_info["total_files"],
                 }
             )
         result.append(
@@ -652,7 +644,7 @@ def account_hub(args, inventory, local):
             repos[name] = Checkout.local(key, existing)
         else:
             repos[name] = managed
-    return Hub(repos, args.cache, readonly=bool(args.command))
+    return Hub(repos, args.cache, readonly=bool(args.command), inventory=inventory, open_only=args.command == "list")
 
 
 class HubServer(ThreadingHTTPServer):
@@ -834,6 +826,7 @@ def main():
     )
     list_cmd = sub.add_parser("list", help="跨仓库列出全部仓库的 OPEN PR 审阅摘要")
     for cmd in (inbox_cmd, list_cmd):
+        cmd.add_argument("--include-bots", action="store_true", help="包含 GitHub Bot 创建的 PR")
         cmd.add_argument("--root", dest="command_roots", **root_options)
         cmd.add_argument("--data", type=Path, default=argparse.SUPPRESS)
         cmd.add_argument("--cache", type=Path, default=argparse.SUPPRESS)
@@ -850,12 +843,20 @@ def main():
     if args.command:
         hub = account_hub(args, inventory, local)
         if args.command == "list":
-            hub.fetch(inventory)
+            hub.fetch({name: repo for name, repo in inventory.items() if not repo.complete_open})
+        else:
+            hub.fetch({
+                name: repo for name, repo in inventory.items()
+                if hub.repos[name].store.is_dir() and not hub.has_author_types(name, repo)
+            })
         base_url = f"http://127.0.0.1:{args.port}"
         payload = (
-            cli_inbox(hub, base_url=base_url, awaiting=args.awaiting, include_all=args.include_all)
+            cli_inbox(
+                hub, base_url=base_url, awaiting=args.awaiting, include_all=args.include_all,
+                include_bots=args.include_bots,
+            )
             if args.command == "inbox"
-            else cli_list(hub, base_url=base_url)
+            else cli_list(hub, base_url=base_url, include_bots=args.include_bots)
         )
         print(json.dumps(payload, ensure_ascii=False))
         return

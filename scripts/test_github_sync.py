@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import github_sync
+import hub
 
 EXPECTED_KEYS = {
     "number",
@@ -31,6 +33,7 @@ EXPECTED_KEYS = {
     "mergeStateStatus",
     "reviewDecision",
     "author",
+    "isBot",
 }
 
 FAKE_GH_SCRIPT = """#!{python}
@@ -110,7 +113,7 @@ def make_node(
         "mergeable": mergeable,
         "mergeStateStatus": merge_state_status,
         "reviewDecision": review_decision,
-        "author": None if author is None else {"login": author},
+        "author": None if author is None else {"login": author, "__typename": "User"},
     }
 
 
@@ -244,6 +247,134 @@ class GithubSyncTests(unittest.TestCase):
         self.assertEqual(calls[1]["fields"]["after"], "cursor-1")
         self.assertEqual(calls[2]["fields"]["after"], "cursor-2")
         self.assertEqual(calls[0]["prompt_disabled"], "1")
+
+    def test_bot_type_backfills_old_history_without_login_heuristics(self):
+        user = make_node(8, "2026-12-25T12:00:00Z", author="dependabot")
+        deleted = make_node(7, "2026-12-24T12:00:00Z", author=None, state="CLOSED")
+        bot = make_node(1, "2026-12-01T12:00:00Z", state="MERGED")
+        bot["author"] = {"__typename": "Bot", "login": "new-automation"}
+        previous = [dict(user, author="dependabot", isBot=False), dict(bot, author="new-automation")]
+        with self._run_with_fake_gh([
+            {"stdout": make_page([user, deleted], has_next=True, end_cursor="next")},
+            {"stdout": make_page([bot])},
+        ]):
+            rows = github_sync.sync("octo/demo", previous)
+        self.assertEqual([(r["author"], r["isBot"]) for r in rows], [
+            ("dependabot", False), ("", False), ("new-automation", True),
+        ])
+        self.assertIn("__typename", self._calls()[0]["fields"]["query"])
+
+    def test_list_batches_open_prs_and_paginates_only_an_incomplete_repository(self):
+        stamp = "2026-12-25T12:00:00Z"
+        bot = dict(make_node(4, stamp), author={"login": "engineer", "__typename": "Bot"})
+        first = self.inventory_page("octo/demo")
+        nodes = first["stdout"]["data"]["viewer"]["repositories"]["nodes"]
+        nodes[0]["open"] = {"totalCount": 2, "nodes": [bot, make_node(3, stamp)]}
+        nodes.append({
+            "id": "large", "nameWithOwner": "octo/large", "pullRequests": {"totalCount": 101},
+            "open": {"nodes": [make_node(i, stamp) for i in range(1, 101)], "totalCount": 101},
+        })
+        responses = [
+            first,
+            {"stdout": make_page([make_node(i, stamp) for i in range(1, 101)], has_next=True, end_cursor="next")},
+            {"stdout": make_page([make_node(101, stamp)])},
+        ]
+        with self._run_with_fake_gh(responses):
+            result = subprocess.check_output([
+                sys.executable, str(Path(hub.__file__)), "list", "--root", str(self.tmp_dir),
+                "--data", str(self.tmp_dir / "data"), "--cache", str(self.tmp_dir / "cache"),
+            ])
+        rows = {r["repo"]: r["prs"] for r in json.loads(result)}
+        self.assertEqual([p["number"] for p in rows["octo/demo"]], [3])
+        self.assertEqual({p["number"] for p in rows["octo/large"]}, set(range(1, 102)))
+        self.assertEqual([c["fields"].get("name") for c in self._calls()], [None, "large", "large"])
+        self.assertFalse((self.tmp_dir / "cache").exists())
+
+    def test_known_bot_is_hidden_with_partial_inbox_and_failed_pagination(self):
+        name = "octo/demo"
+        stamp = "2026-12-25T12:00:00Z"
+        opened = [make_node(i, stamp) for i in range(1, 102)]
+        opened[0]["author"] = {"__typename": "User", "login": "dependabot"}
+        opened[1]["author"] = {"__typename": "Bot", "login": "ci"}
+        opened[2]["author"] = None
+        first = self.inventory_page(name)
+        node = first["stdout"]["data"]["viewer"]["repositories"]["nodes"][0]
+        node["open"] = {"totalCount": 3, "nodes": opened[:3]}
+        key = hub.storage_key(github_sync.Repository("viewer", name, 3))
+        cache = self.tmp_dir / "cache"
+        cache.mkdir()
+        file = cache / f"{key}.json"
+        store = self.tmp_dir / "data" / key / ".git/show-me-change"
+        store.mkdir(parents=True)
+        for number in (1, 2, 3):
+            record = {
+                "source": {"pr": number}, "pr_meta": {"state": "OPEN"},
+                "comments": [{"id": 1, "resolved": False, "replies": []}],
+            }
+            with sqlite3.connect(store / f"pr-{number}.sqlite3") as db:
+                db.execute("CREATE TABLE review (id INTEGER PRIMARY KEY, data TEXT)")
+                db.execute("INSERT INTO review VALUES (1, ?)", (json.dumps(record),))
+
+        def cli(*args):
+            with self._run_with_fake_gh([first, {"exit_code": 1}]):
+                proc = subprocess.run([
+                    sys.executable, str(Path(hub.__file__)), "--root", str(self.tmp_dir / "empty"),
+                    "--cache", str(cache), "--data", str(self.tmp_dir / "data"), *args,
+                ], check=True, capture_output=True)
+            return json.loads(proc.stdout)
+
+        cached = [dict(pr, author=(pr["author"] or {}).get("login", "")) for pr in opened]
+        file.write_text(json.dumps({"prs": [dict(cached[0], isBot=False)], "updated": 1}))
+        for flags in ([], ["--all"]):
+            self.assertEqual(sorted(p["pr"] for p in cli("inbox", *flags)), [1, 3])
+        self.assertEqual(sorted(p["pr"] for p in cli("inbox", "--include-bots")), [1, 2, 3])
+        node["open"] = {"totalCount": 101, "nodes": opened[:100]}
+        node["pullRequests"]["totalCount"] = 101
+        file.write_text(json.dumps({"prs": cached, "updated": 1}))
+        result = cli("list")[0]["prs"]
+        self.assertEqual({p["number"] for p in result}, set(range(1, 102)) - {2})
+        self.assertEqual(len(self._calls()), 2)
+        self.assertEqual(len(cli("list", "--include-bots")[0]["prs"]), 101)
+
+    def test_legacy_history_remains_visible_if_backfill_fails(self):
+        name = "octo/demo"
+        cache = self.tmp_dir / "cache"
+        cache.mkdir()
+        legacy = dict(make_node(7, "2026-12-01T01:00:00Z", state="MERGED"), author="alice")
+        (cache / "demo.json").write_text(json.dumps({"prs": [legacy], "updated": 1}))
+        checkout = hub.Checkout("demo", self.tmp_dir, self.tmp_dir / ".git")
+        inventory = {name: github_sync.Repository("viewer", "id", 1, False, legacy["updatedAt"], [])}
+        server = hub.Hub({name: checkout}, cache, inventory=inventory)
+        with self._run_with_fake_gh([{"exit_code": 1}]):
+            server.fetch(inventory)
+        history = server.snapshot("history", slim=True)["repositories"][0]
+        self.assertTrue(history["failed"])
+        self.assertEqual([pr["number"] for pr in history["prs"]], [7])
+
+    def test_unchanged_history_reuses_cache_but_reopen_and_manual_sync_revalidate(self):
+        name = "octo/demo"
+        stamp = "2026-12-25T12:00:00Z"
+        closed = make_node(1, stamp, state="CLOSED")
+        reopened = make_node(1, stamp)
+        checkout = hub.Checkout("demo", self.tmp_dir, self.tmp_dir / ".git")
+        cache = self.tmp_dir / "cache"
+        empty = github_sync.Repository("viewer", "id", 1, False, stamp, [])
+        active = github_sync.Repository("viewer", "id", 1, False, stamp, [reopened])
+        responses = []
+        for row in (closed, closed, reopened):
+            page = make_page([row])
+            page["data"]["repository"]["isArchived"] = False
+            responses.append({"stdout": page})
+        with self._run_with_fake_gh(responses):
+            hub.Hub({name: checkout}, cache).fetch({name: empty})
+            warm = hub.Hub({name: checkout}, cache)
+            warm.fetch({name: empty})
+            self.assertEqual(len(self._calls()), 1)
+            self.assertEqual(warm.snapshot("history")["repositories"][0]["prs"][0]["state"], "CLOSED")
+            warm.fetch({name: empty}, manual=True)
+            self.assertEqual(len(self._calls()), 2)
+            warm.fetch({name: active})
+            self.assertEqual(warm.snapshot("open")["repositories"][0]["prs"][0]["number"], 1)
 
     def test_empty_repo_returns_empty_list(self) -> None:
         responses = {"__FIRST__": {"stdout": make_page([], has_next=False, end_cursor=None)}}
