@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import gzip
 import json
 import os
 import re
@@ -17,7 +18,7 @@ from threading import Event, Lock, Thread
 from time import time
 from urllib.parse import parse_qs, unquote
 
-from github_sync import Repository, repositories, sync
+from github_sync import Repository, repositories, sync, sync_open
 from review import (
     ASSETS,
     ERRORS,
@@ -31,17 +32,25 @@ from review import (
 )
 
 
+def _origin_slug(repo_dir: Path):
+    command = ["git", "-C", str(repo_dir), "remote", "get-url", "origin"]
+    url = subprocess.run(command, check=False, capture_output=True, text=True, timeout=10).stdout.strip()
+    match = re.fullmatch(
+        r"(?:https://github\.com/|(?:ssh://)?git@github\.com[:/])([\w.-]+/[\w.-]+?)(?:\.git)?", url
+    )
+    return (match[1].lower(), repo_dir.resolve()) if match else None
+
+
 def local_checkouts(roots):
+    candidates = [git.parent for root in roots for git in sorted(root.glob("*/.git"))]
+    if not candidates:
+        return {}
     repos = {}
-    for root in roots:
-        for git in sorted(root.glob("*/.git")):
-            command = ["git", "-C", str(git.parent), "remote", "get-url", "origin"]
-            url = subprocess.run(command, check=False, capture_output=True, text=True, timeout=10).stdout.strip()
-            match = re.fullmatch(
-                r"(?:https://github\.com/|(?:ssh://)?git@github\.com[:/])([\w.-]+/[\w.-]+?)(?:\.git)?", url
-            )
-            if match:
-                repos.setdefault(match[1].lower(), git.parent.resolve())
+    workers = min(8, len(candidates))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for found in pool.map(_origin_slug, candidates):
+            if found is not None:
+                repos.setdefault(found[0], found[1])
     return repos
 
 
@@ -139,6 +148,101 @@ def storage_key(repo: Repository):
     return sha256(f"{repo.viewer_id}:{repo.id}".encode()).hexdigest()
 
 
+_INVENTORY_CACHE_FILE = "_inventory.json"
+
+
+def _valid_cached_open_prs(open_prs) -> bool:
+    if open_prs is None:
+        return True
+    if not isinstance(open_prs, list):
+        return False
+    return all(
+        isinstance(pr, dict)
+        and type(pr.get("number")) is int
+        and pr.get("state") in ("OPEN", "CLOSED", "MERGED")
+        for pr in open_prs
+    )
+
+
+def _load_cached_inventory(cache_dir: Path) -> dict[str, Repository] | None:
+    path = cache_dir / _INVENTORY_CACHE_FILE
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict) or raw.get("version") != 1:
+            return None
+        repos_raw = raw.get("repositories")
+        if not isinstance(repos_raw, dict):
+            return None
+        result = {}
+        for name, item in repos_raw.items():
+            if not isinstance(name, str) or not name or not isinstance(item, dict):
+                return None
+            viewer_id = item.get("viewer_id")
+            repo_id = item.get("id")
+            pull_count = item.get("pull_count")
+            archived = item.get("archived", False)
+            latest = item.get("latest", "")
+            open_prs = item.get("open_prs")
+            more_open = item.get("more_open", False)
+            pushed_at = item.get("pushed_at", "")
+            if (
+                not isinstance(viewer_id, str)
+                or not viewer_id
+                or not isinstance(repo_id, str)
+                or not repo_id
+                or type(pull_count) is not int
+                or pull_count < 0
+                or not isinstance(archived, bool)
+                or not isinstance(latest, str)
+                or not isinstance(more_open, bool)
+                or not isinstance(pushed_at, str)
+                or not _valid_cached_open_prs(open_prs)
+            ):
+                return None
+            result[name] = Repository(
+                viewer_id=viewer_id,
+                id=repo_id,
+                pull_count=pull_count,
+                archived=archived,
+                latest=latest,
+                open_prs=open_prs,
+                more_open=more_open,
+                pushed_at=pushed_at,
+            )
+        return result
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def _save_cached_inventory(cache_dir: Path, inventory: dict[str, Repository]) -> None:
+    try:
+        cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        payload = {
+            "version": 1,
+            "repositories": {
+                name: {
+                    "viewer_id": repo.viewer_id,
+                    "id": repo.id,
+                    "pull_count": repo.pull_count,
+                    "archived": repo.archived,
+                    "latest": repo.latest,
+                    "open_prs": repo.open_prs,
+                    "more_open": repo.more_open,
+                    "pushed_at": repo.pushed_at,
+                }
+                for name, repo in inventory.items()
+            },
+        }
+        path = cache_dir / _INVENTORY_CACHE_FILE
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
 @dataclass(frozen=True)
 class Checkout:
     key: str
@@ -172,6 +276,9 @@ class Hub:
         self.readonly = readonly
         self.discovery_failed = False
         self.lock = Lock()
+        self._snap_lock = Lock()
+        self._snap_cache = {}
+        self._shell_cache = None
         self.reviews = {}
         self.pages = {}
         self._local_cache = {}
@@ -198,6 +305,25 @@ class Hub:
         ):
             Thread(target=self._warm_open_locals, daemon=True).start()
 
+    def adopt_caches(self, previous):
+        with previous.lock:
+            prev_repos = dict(previous.repos)
+            prev_reviews = dict(previous.reviews)
+            prev_locals = {k: dict(v) for k, v in previous._local_cache.items()}
+            prev_slugs = dict(previous._pr_slugs)
+        with self.lock:
+            for name, checkout in self.repos.items():
+                old = prev_repos.get(name)
+                if old == checkout:
+                    if name in prev_locals:
+                        self._local_cache[name] = prev_locals[name]
+                    for (rname, slug), review in prev_reviews.items():
+                        if rname == name:
+                            self.reviews[(rname, slug)] = review
+                    for (rname, num), slug in prev_slugs.items():
+                        if rname == name:
+                            self._pr_slugs[(rname, num)] = slug
+
     def _warm_open_locals(self):
         try:
             _shell_parts()
@@ -216,6 +342,10 @@ class Hub:
                     self.local_entries(name, pr_numbers=open_nums)
                 except ERRORS:
                     pass
+        try:
+            self.snapshot_response("history", slim=True)
+        except ERRORS:
+            pass
 
     def has_author_types(self, name, repo):
         cached = self.pages.get(name, {}).get("prs", ())
@@ -245,12 +375,30 @@ class Hub:
                 if not prior.get("prs") and not count:
                     return
                 previous = prior.get("prs") if "updated" in prior else None
-                if previous and not manual and not was_failed and repo.unchanged_history(previous):
+                if (
+                    previous
+                    and not manual
+                    and not was_failed
+                    and repo.unchanged(previous, prior.get("pushedAt", ""))
+                ):
                     return
                 if (manual and was_failed) or (previous and len(previous) > count):
                     previous = None
-                prs = sync(name, previous) if count else []
-                page = {"prs": prs, "updated": int(time())}
+                if not count:
+                    prs = []
+                elif previous and not manual and not was_failed and repo.open_only_refreshable(previous):
+                    prs = sync_open(name, previous)
+                else:
+                    prs = sync(name, previous)
+                    if (
+                        previous
+                        and repo.pushed_at
+                        and prior.get("pushedAt")
+                        and prior.get("pushedAt") != repo.pushed_at
+                        and repo.open_prs
+                    ):
+                        prs = sync_open(name, prs)
+                page = {"prs": prs, "updated": int(time()), "pushedAt": repo.pushed_at}
                 if not self.readonly:
                     path = self.cache_path(name)
                     tmp = path.with_suffix(".tmp")
@@ -268,8 +416,16 @@ class Hub:
                 if self.pending is not None:
                     self.pending[name].set()
 
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            list(pool.map(pull, inventory))
+        def priority(name):
+            opened = inventory[name].open_prs or ()
+            if any(not pr.get("isBot") for pr in opened):
+                return 0
+            return 1 if opened else 2
+
+        ordered = sorted(inventory, key=priority)
+        workers = min(6, max(1, len(ordered)))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(pull, ordered))
 
     def _read_single_local(self, name, slug):
         file = self.repos[name].store / f"{slug}.sqlite3"
@@ -291,9 +447,9 @@ class Hub:
                 self._local_cache.setdefault(name, {})[slug] = (stamp, entry)
         return entry
 
-    def local_entries(self, name, *, pr_numbers=None):
+    def _local_entries_with_sig(self, name, *, pr_numbers=None):
         if pr_numbers is not None and not pr_numbers:
-            return {}
+            return {}, ()
         directory = self.repos[name].store
         try:
             with os.scandir(directory) as it:
@@ -301,7 +457,7 @@ class Hub:
         except FileNotFoundError:
             with self.lock:
                 self._local_cache.pop(name, None)
-            return {}
+            return {}, ()
         wals = set()
         db_files = []
         all_slugs = set()
@@ -328,6 +484,7 @@ class Hub:
         fallback_repo = str(self.repos[name].path)
         updates = {}
         result = {}
+        sig_parts = []
         for slug, file, fname in db_files:
             has_wal = fname in wals
             stamp = db_stamp(file, has_wal=has_wal)
@@ -341,6 +498,9 @@ class Hub:
                     updates[slug] = (stamp, info)
             if info is not None and (pr_numbers is None or info.get("pr") in pr_numbers):
                 result[slug] = info
+                sig_parts.append(
+                    (slug, stamp) if stamp is not None else (slug, tuple(info.get(k) for k in _PUBLIC_LOCAL_KEYS))
+                )
         with self.lock:
             if pr_numbers is None:
                 self._local_cache[name] = updates
@@ -348,7 +508,10 @@ class Hub:
                 merged = {s: v for s, v in self._local_cache.get(name, {}).items() if s in all_slugs}
                 merged.update(updates)
                 self._local_cache[name] = merged
-        return result
+        return result, tuple(sig_parts)
+
+    def local_entries(self, name, *, pr_numbers=None):
+        return self._local_entries_with_sig(name, pr_numbers=pr_numbers)[0]
 
     _SLIM_KEYS = (
         "number",
@@ -408,12 +571,7 @@ class Hub:
                         self.pages[name] = {**page, "prs": new_prs}
         return updated
 
-    def snapshot(self, scope="all", *, slim=False):
-        with self.lock:
-            pages = dict(self.pages)
-            failed = set(self.failed)
-            busy = self.pending is not None
-            discovery_failed = self.discovery_failed
+    def _build_snapshot(self, scope, slim, pages, failed, busy, discovery_failed, local_by_repo=None):
         entries = []
         for name in self.repos:
             page = pages.get(name, {})
@@ -442,6 +600,13 @@ class Hub:
                 prs.append({k: p[k] for k in self._SLIM_KEYS if k in p} if slim else p)
             if scope == "history" or (scope == "open" and not open_nums):
                 local = {}
+            elif local_by_repo is not None:
+                raw_local = local_by_repo.get(name, {})
+                local = {
+                    slug: {k: info[k] for k in _PUBLIC_LOCAL_KEYS if k in info}
+                    for slug, info in raw_local.items()
+                    if info.get("pr") is not None
+                }
             else:
                 try:
                     raw_local = (
@@ -471,6 +636,75 @@ class Hub:
                 entry["updated"] = page["updated"]
             entries.append(entry)
         return {"repositories": entries, "syncing": busy, "scope": scope, "discoveryFailed": discovery_failed}
+
+    def snapshot(self, scope="all", *, slim=False):
+        with self.lock:
+            pages = dict(self.pages)
+            failed = set(self.failed)
+            busy = self.pending is not None
+            discovery_failed = self.discovery_failed
+        return self._build_snapshot(scope, slim, pages, failed, busy, discovery_failed)
+
+    def snapshot_response(self, scope="all", *, slim=False):
+        with self.lock:
+            pages = dict(self.pages)
+            failed = set(self.failed)
+            busy = self.pending is not None
+            discovery_failed = self.discovery_failed
+        pages_sig = tuple(
+            (name, id(page), len(page.get("prs", ())), page.get("updated"))
+            for name, page in pages.items()
+        )
+        local_by_repo = None
+        if scope == "history":
+            local_sig = ()
+        else:
+            local_by_repo = {}
+            sig_parts = []
+            for name in self.repos:
+                page = pages.get(name, {})
+                if scope == "open":
+                    open_nums = {
+                        p["number"]
+                        for p in page.get("prs", ())
+                        if p.get("state") == "OPEN" and not p.get("repoArchived") and "number" in p
+                    }
+                    if not open_nums:
+                        continue
+                else:
+                    open_nums = None
+                try:
+                    raw_local, rsig = self._local_entries_with_sig(name, pr_numbers=open_nums)
+                    if raw_local:
+                        local_by_repo[name] = raw_local
+                    if rsig:
+                        sig_parts.append((name, rsig))
+                except ERRORS:
+                    failed.add(name)
+            local_sig = tuple(sig_parts)
+        cache_key = (pages_sig, frozenset(failed), busy, discovery_failed, local_sig)
+        slot = (scope, slim)
+        with self._snap_lock:
+            cached = self._snap_cache.get(slot)
+            if cached is not None and cached["key"] == cache_key:
+                return cached["raw"], cached["gz"], cached["etag"], cached["safe"]
+        payload = self._build_snapshot(
+            scope, slim, pages, failed, busy, discovery_failed, local_by_repo=local_by_repo
+        )
+        raw = json.dumps(payload, separators=(",", ":")).encode()
+        etag = f'"{sha256(raw).hexdigest()}"'
+        gz = gzip.compress(raw, compresslevel=1) if len(raw) >= 1024 else None
+        safe = raw.replace(b"<", b"\\u003c") if scope == "open" and slim else None
+        with self._snap_lock:
+            self._snap_cache[slot] = {
+                "key": cache_key,
+                "pages_ref": pages,
+                "raw": raw,
+                "gz": gz,
+                "etag": etag,
+                "safe": safe,
+            }
+        return raw, gz, etag, safe
 
     def has_local_review(self, name, key):
         if name not in self.repos or not PR_KEY_RE.fullmatch(key):
@@ -635,15 +869,22 @@ def cli_list(hub, *, base_url, include_bots=False):
 def account_hub(args, inventory, local):
     data = args.data.resolve()
     repos = {}
+    local_tasks = []
     for name, repo in inventory.items():
         key = storage_key(repo)
         path = data / key
         managed = Checkout(key, path, path / ".git", managed=True)
         existing = local.get(name.lower())
         if existing and not any(managed.store.glob("*.sqlite3")):
-            repos[name] = Checkout.local(key, existing)
+            local_tasks.append((name, key, existing))
         else:
             repos[name] = managed
+    if local_tasks:
+        workers = min(8, len(local_tasks))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            resolved = list(pool.map(lambda item: (item[0], Checkout.local(item[1], item[2])), local_tasks))
+        by_name = dict(resolved)
+        repos = {name: by_name.get(name, repos.get(name)) for name in inventory}
     return Hub(repos, args.cache, readonly=bool(args.command), inventory=inventory, open_only=args.command == "list")
 
 
@@ -668,10 +909,12 @@ class HubServer(ThreadingHTTPServer):
         try:
             if inventory is None:
                 inventory = repositories()
+                _save_cached_inventory(self.args.cache, inventory)
                 current = {name: checkout.key for name, checkout in self.hub.repos.items()}
                 incoming = {name: storage_key(repo) for name, repo in inventory.items()}
                 if self.hub.discovery_failed or current != incoming:
                     hub = account_hub(self.args, inventory, self.local)
+                    hub.adopt_caches(self.hub)
                     pending.update({name: Event() for name in hub.repos if name not in pending})
                     hub.pending = pending
                     self.hub = hub
@@ -693,14 +936,38 @@ class HubServer(ThreadingHTTPServer):
 class Dashboard(Handler):
     def _serve_shell(self, hub, active=None):
         pre_raw, suf_raw, pre_def, suf_def, pre_crc, suf_crc, suf_mat = _shell_parts()
-        boot_obj = {
-            "hub": True,
-            "open": hub.snapshot("open", slim=True),
-            "active": active,
-        }
-        boot = json.dumps(boot_obj, separators=(",", ":")).replace("<", "\\u003c")
-        tag = f'<script id="hubBoot" type="application/json">{boot}</script>'.encode()
-        if self.accepts_gzip():
+        _, _, open_etag, open_safe = hub.snapshot_response("open", slim=True)
+        use_gzip = self.accepts_gzip()
+        if active is None:
+            shell_key = (id(pre_raw), id(suf_raw), open_etag)
+            with hub._snap_lock:
+                cached = hub._shell_cache
+            if cached is not None and cached[0] == shell_key:
+                body = cached[1] if use_gzip else cached[2]
+                return self.send_body(body, 200, "text/html; charset=utf-8", use_gzip)
+            tag = (
+                b'<script id="hubBoot" type="application/json">{"hub":true,"open":'
+                + open_safe
+                + b',"active":null}</script>'
+            )
+            c_tag = zlib.compressobj(1, zlib.DEFLATED, -15)
+            tag_def = c_tag.compress(tag) + c_tag.flush(zlib.Z_FULL_FLUSH)
+            crc = _gf2_mat_vec(suf_mat, zlib.crc32(tag, pre_crc) & 0xFFFFFFFF) ^ suf_crc
+            isize = (len(pre_raw) + len(tag) + len(suf_raw)) & 0xFFFFFFFF
+            gz_body = _GZIP_HDR + pre_def + tag_def + suf_def + struct.pack("<II", crc, isize)
+            raw_body = pre_raw + tag + suf_raw
+            with hub._snap_lock:
+                hub._shell_cache = (shell_key, gz_body, raw_body, pre_raw, suf_raw)
+            return self.send_body(gz_body if use_gzip else raw_body, 200, "text/html; charset=utf-8", use_gzip)
+        active_bytes = json.dumps(active, separators=(",", ":")).replace("<", "\\u003c").encode()
+        tag = (
+            b'<script id="hubBoot" type="application/json">{"hub":true,"open":'
+            + open_safe
+            + b',"active":'
+            + active_bytes
+            + b"}</script>"
+        )
+        if use_gzip:
             c_tag = zlib.compressobj(1, zlib.DEFLATED, -15)
             tag_def = c_tag.compress(tag) + c_tag.flush(zlib.Z_FULL_FLUSH)
             crc = _gf2_mat_vec(suf_mat, zlib.crc32(tag, pre_crc) & 0xFFFFFFFF) ^ suf_crc
@@ -721,7 +988,16 @@ class Dashboard(Handler):
             if scope not in ("all", "open", "history"):
                 scope = "all"
             slim = params.get("slim") == ["1"] or scope in ("open", "history")
-            return self.respond(hub.snapshot(scope, slim=slim), etag=True)
+            raw, gz, tag, _ = hub.snapshot_response(scope, slim=slim)
+            if self.headers.get("If-None-Match") == tag:
+                self.send_response(304)
+                self.send_header("ETag", tag)
+                self.send_header("Vary", "Accept-Encoding")
+                self.send_header("Cache-Control", "private, no-cache")
+                self.end_headers()
+                return
+            use_gzip = gz is not None and self.accepts_gzip()
+            return self.send_body(gz if use_gzip else raw, 200, "application/json", use_gzip, tag)
         if path == "/api/sync" and self.command == "POST":
             if (
                 self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"
@@ -839,8 +1115,8 @@ def main():
             parser.error("同步间隔至少为 30 秒")
     roots = args.root + args.command_roots if args.command else args.root
     local = local_checkouts(roots or [Path.home() / "dev"])
-    inventory = repositories()
     if args.command:
+        inventory = repositories()
         hub = account_hub(args, inventory, local)
         if args.command == "list":
             hub.fetch({name: repo for name, repo in inventory.items() if not repo.complete_open})
@@ -860,13 +1136,21 @@ def main():
         )
         print(json.dumps(payload, ensure_ascii=False))
         return
+    cached_inventory = _load_cached_inventory(args.cache)
+    if cached_inventory is not None:
+        inventory = cached_inventory
+        boot_inventory = None
+    else:
+        inventory = repositories()
+        _save_cached_inventory(args.cache, inventory)
+        boot_inventory = inventory
     with HubServer(args, local, inventory) as server:
         if args.cert:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             context.load_cert_chain(args.cert, args.key)
             server.socket = context.wrap_socket(server.socket, server_side=True)
         scheme = "https" if args.cert else "http"
-        server.refresh(inventory=inventory)
+        server.refresh(inventory=boot_inventory)
         print(f"{scheme}://127.0.0.1:{server.server_port}", flush=True)
         server.serve_forever()
 

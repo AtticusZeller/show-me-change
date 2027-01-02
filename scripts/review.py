@@ -137,7 +137,7 @@ def _pr_github_slug(source, pr_meta=None):
     return None
 
 
-def _repo_flags(repo, github_slug=None):
+def _cached_repo_flags(repo, github_slug=None):
     key = (str(repo), github_slug or "")
     now = monotonic()
     with _REPO_FLAGS_LOCK:
@@ -145,6 +145,14 @@ def _repo_flags(repo, github_slug=None):
         if cached is not None and now < cached[0]:
             _REPO_FLAGS_CACHE.move_to_end(key)
             return dict(cached[1])
+    return None
+
+
+def _repo_flags(repo, github_slug=None):
+    cached = _cached_repo_flags(repo, github_slug)
+    if cached is not None:
+        return cached
+    key = (str(repo), github_slug or "")
     cmd = ["gh", "repo", "view"]
     if github_slug:
         cmd.append(github_slug)
@@ -238,42 +246,166 @@ def resolve_local_range(repo, base_ref, head_ref):
         return None
 
 
+_PR_DIRECT_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    isArchived
+    viewerPermission
+    pullRequest(number: $number) {
+      number
+      title
+      url
+      body
+      state
+      isDraft
+      baseRefOid
+      headRefOid
+      baseRefName
+      headRefName
+      isCrossRepository
+      mergeable
+      mergeStateStatus
+      reviewDecision
+      author { __typename login }
+    }
+  }
+}
+""".strip()
+
+
+def _direct_pr_and_flags(repo, slug, pr_number):
+    if not slug or "/" not in slug:
+        return None
+    try:
+        from github_sync import direct_graphql
+    except ImportError:
+        return None
+    owner, name = slug.split("/", 1)
+    try:
+        data = direct_graphql(_PR_DIRECT_QUERY, {"owner": owner, "name": name, "number": int(pr_number)})
+    except RuntimeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    repo_node = data.get("repository")
+    if not isinstance(repo_node, dict):
+        return None
+    pr = repo_node.get("pullRequest")
+    if not isinstance(pr, dict) or not pr.get("baseRefOid") or not pr.get("headRefOid"):
+        return None
+    raw_author = pr.get("author")
+    if isinstance(raw_author, dict):
+        pr = {
+            **pr,
+            "author": {
+                "login": raw_author.get("login"),
+                "is_bot": raw_author.get("__typename") == "Bot",
+            },
+        }
+    flags = {}
+    if isinstance(repo_node.get("isArchived"), bool):
+        flags["isArchived"] = repo_node["isArchived"]
+    perm = _opt_str(repo_node.get("viewerPermission"))
+    if perm is not None:
+        flags["viewerPermission"] = perm
+    key = (str(repo), slug)
+    with _REPO_FLAGS_LOCK:
+        _REPO_FLAGS_CACHE[key] = (monotonic() + _REPO_FLAGS_TTL, dict(flags))
+        _REPO_FLAGS_CACHE.move_to_end(key)
+        while len(_REPO_FLAGS_CACHE) > 256:
+            _REPO_FLAGS_CACHE.popitem(last=False)
+    return pr, flags
+
+
+def _start_repo_flags(repo, github_slug):
+    cached = _cached_repo_flags(repo, github_slug)
+    if cached is not None:
+        return None, {"flags": cached}
+    holder = {}
+
+    def load():
+        holder["flags"] = _repo_flags(repo, github_slug)
+
+    worker = Thread(target=load, daemon=True)
+    worker.start()
+    return worker, holder
+
+
 def _resolve_revisions(source):
     repo = source["repo"]
     if source["pr"]:
-        pr = json.loads(
-            run(
-                repo,
-                "gh",
-                "pr",
-                "view",
-                str(source["pr"]),
-                *(["-R", source["github"]] if source.get("github") else []),
-                "--json",
-                PR_VIEW_FIELDS,
+        known_slug = source.get("github") or None
+        direct = _direct_pr_and_flags(repo, known_slug, source["pr"]) if known_slug else None
+        if direct is not None:
+            pr, repo_flags = direct
+            base, head = pr["baseRefOid"], pr["headRefOid"]
+            lines = _batch_check(repo, (base, head))
+            missing = [sha for sha, line in zip((base, head), lines) if line.endswith(" missing")]
+            if missing:
+                url = pr["url"].rsplit("/pull/", 1)[0] + ".git"
+                run(
+                    repo,
+                    "git",
+                    "-c",
+                    "credential.helper=",
+                    "-c",
+                    "credential.helper=!gh auth git-credential",
+                    "fetch",
+                    "--no-tags",
+                    "--no-write-fetch-head",
+                    "--no-recurse-submodules",
+                    url,
+                    *missing,
+                )
+            title = source["title"] or pr["title"]
+            pr_body, pr_meta = _extract_pr_info(pr, repo_flags)
+            return _merge_base(repo, base, head), head, title, pr_body, pr_meta
+        flags_task = _start_repo_flags(repo, known_slug) if known_slug else None
+        flags_slug = known_slug
+        try:
+            pr = json.loads(
+                run(
+                    repo,
+                    "gh",
+                    "pr",
+                    "view",
+                    str(source["pr"]),
+                    *(["-R", known_slug] if known_slug else []),
+                    "--json",
+                    PR_VIEW_FIELDS,
+                )
             )
-        )
-        base, head = pr["baseRefOid"], pr["headRefOid"]
-        lines = _batch_check(repo, (base, head))
-        missing = [sha for sha, line in zip((base, head), lines) if line.endswith(" missing")]
-        if missing:
-            url = pr["url"].rsplit("/pull/", 1)[0] + ".git"
-            run(
-                repo,
-                "git",
-                "-c",
-                "credential.helper=",
-                "-c",
-                "credential.helper=!gh auth git-credential",
-                "fetch",
-                "--no-tags",
-                "--no-write-fetch-head",
-                "--no-recurse-submodules",
-                url,
-                *missing,
-            )
+            slug = _pr_github_slug(source, pr)
+            if flags_task is None and slug:
+                flags_task = _start_repo_flags(repo, slug)
+                flags_slug = slug
+            base, head = pr["baseRefOid"], pr["headRefOid"]
+            lines = _batch_check(repo, (base, head))
+            missing = [sha for sha, line in zip((base, head), lines) if line.endswith(" missing")]
+            if missing:
+                url = pr["url"].rsplit("/pull/", 1)[0] + ".git"
+                run(
+                    repo,
+                    "git",
+                    "-c",
+                    "credential.helper=",
+                    "-c",
+                    "credential.helper=!gh auth git-credential",
+                    "fetch",
+                    "--no-tags",
+                    "--no-write-fetch-head",
+                    "--no-recurse-submodules",
+                    url,
+                    *missing,
+                )
+        finally:
+            if flags_task is not None and flags_task[0] is not None:
+                flags_task[0].join()
         title = source["title"] or pr["title"]
-        repo_flags = _repo_flags(repo, _pr_github_slug(source, pr))
+        if flags_task is not None and slug == flags_slug:
+            repo_flags = flags_task[1].get("flags", {})
+        else:
+            repo_flags = _repo_flags(repo, slug)
         pr_body, pr_meta = _extract_pr_info(pr, repo_flags)
         return _merge_base(repo, base, head), head, title, pr_body, pr_meta
     base, head = _resolve_local_refs(repo, source["base"], source["head"])
@@ -711,6 +843,8 @@ class Review:
         self._diff_bytes = 0
         self._blob_cache = OrderedDict()
         self._blob_bytes = 0
+        self._diffs_resp_cache = OrderedDict()
+        self._state_resp_cache = None
         if common_dir is not None and toplevel is not None:
             common = str(common_dir)
             self.repo = str(toplevel)
@@ -1787,6 +1921,62 @@ class Handler(BaseHTTPRequestHandler):
         body = gzip.compress(raw, compresslevel=1) if use_gzip else raw
         self.send_body(body, code, content_type, use_gzip, tag, immutable=immutable)
 
+    def send_cached_json(self, raw, gz, tag, *, immutable=False):
+        if self.headers.get("If-None-Match") == tag:
+            self.send_response(304)
+            self.send_header("ETag", tag)
+            self.send_header("Vary", "Accept-Encoding")
+            self.send_header(
+                "Cache-Control",
+                "private, max-age=3600, immutable" if immutable else "private, no-cache",
+            )
+            self.end_headers()
+            return
+        use_gzip = gz is not None and self.accepts_gzip()
+        self.send_body(gz if use_gzip else raw, 200, "application/json", use_gzip, tag, immutable=immutable)
+
+    def _cached_state_response(self, review):
+        stamp = db_stamp(review.path)
+        if stamp is None:
+            return None
+        with review.cache_lock:
+            cached = review._state_resp_cache
+        if cached is None or cached[0][0] != stamp:
+            return None
+        record = review._read_raw()
+        if not record:
+            return None
+        rec_source = record.get("source")
+        if not rec_source or not rec_source.get("pr"):
+            return None
+        last_pr = record.get("last_pr")
+        if not last_pr or cached[0][1] != last_pr[0] or cached[0][2] != last_pr[1]:
+            return None
+        if review._ensure_pr_synced(rec_source, last_pr, record.get("pr_meta"), False, swr=True):
+            return None
+        return cached[1], cached[2], cached[3]
+
+    def _serve_cached_diffs(self, review, query):
+        mode, ref = diffs_params(query)
+        active = review.active_range()
+        cache_key = (mode, ref, active)
+        with review.cache_lock:
+            hit = review._diffs_resp_cache.get(cache_key)
+            if hit is not None:
+                review._diffs_resp_cache.move_to_end(cache_key)
+        if hit is None:
+            payload = diffs_api(review, query)
+            raw = json.dumps(payload, separators=(",", ":")).encode()
+            tag = f'"{sha256(raw).hexdigest()}"'
+            gz = gzip.compress(raw, compresslevel=1) if len(raw) >= 1024 else None
+            hit = (raw, gz, tag)
+            with review.cache_lock:
+                review._diffs_resp_cache[cache_key] = hit
+                review._diffs_resp_cache.move_to_end(cache_key)
+                while len(review._diffs_resp_cache) > 16:
+                    review._diffs_resp_cache.popitem(last=False)
+        self.send_cached_json(*hit, immutable=True)
+
     def send_body(self, body, code, content_type, use_gzip, tag=None, *, immutable=False):
         self.send_response(code)
         self.send_header("Content-Type", content_type)
@@ -1862,18 +2052,29 @@ class Handler(BaseHTTPRequestHandler):
             return self.asset("index.html")
         if path == "/api/state":
             refresh = parse_qs(query).get("refresh") == ["1"]
+            if not refresh:
+                cached_resp = self._cached_state_response(review)
+                if cached_resp is not None:
+                    return self.send_cached_json(*cached_resp)
             with review.state(refresh=refresh, swr=not refresh, include_stats=True) as state, review.head_lock:
                 if review.last_head and state["head"] != review.last_head:
                     print("SHOW_ME_CHANGE_HEAD", state["head"], flush=True)
                 review.last_head = state["head"]
-            return self.respond(state, etag=True)
+                raw = json.dumps(state, separators=(",", ":")).encode()
+                tag = f'"{sha256(raw).hexdigest()}"'
+                gz = gzip.compress(raw, compresslevel=1) if len(raw) >= 1024 else None
+                stamp = db_stamp(review.path)
+                if stamp is not None:
+                    with review.cache_lock:
+                        review._state_resp_cache = ((stamp, state.get("base"), state.get("head")), raw, gz, tag)
+            return self.send_cached_json(raw, gz, tag)
         if match := re.fullmatch(r"/api/scene-images/([a-f0-9]{64})", path):
             png = review.scene_image(match[1])
             if png is None:
                 return self.send_error(404, "Scene image not found")
             return self.respond(png, content_type="image/png", etag=match[1], immutable=True)
         if path == "/api/diffs":
-            return self.respond(diffs_api(review, query), etag=True, immutable=True)
+            return self._serve_cached_diffs(review, query)
         if path == "/api/diff":
             return self.respond(diff(review, query), etag=True, immutable=True)
         if path == "/api/range":
