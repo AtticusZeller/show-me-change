@@ -3418,7 +3418,7 @@
           if (token !== hubSyncPollToken) return
           const busy = await fetchHubScope('open')
           if (!busy) {
-            if (hubHistoryData) await fetchHubScope('history')
+            if (hubHistoryData && (hubHistoryData.syncing || hubHistorySeq < hubOpenSeq)) await fetchHubScope('history')
             break
           }
         }

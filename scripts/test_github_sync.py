@@ -702,5 +702,328 @@ class GithubSyncTests(unittest.TestCase):
         self.assertEqual(mocked.call_count, 1)
 
 
+    def test_unchanged_open_repo_skips_sync_when_pushed_at_and_status_settled(self):
+        name = "octo/demo"
+        stamp = "2026-12-25T12:00:00Z"
+        pushed = "2026-12-25T12:00:00Z"
+        open_clean = make_node(2, stamp, state="OPEN", merge_state_status="CLEAN")
+        open_blocked = make_node(2, stamp, state="OPEN", merge_state_status="BLOCKED")
+        merged = make_node(1, "2026-12-24T12:00:00Z", state="MERGED")
+        checkout = hub.Checkout("demo", self.tmp_dir, self.tmp_dir / ".git")
+        cache = self.tmp_dir / "cache"
+
+        open_summary = {
+            "number": 2,
+            "title": "PR #2",
+            "state": "OPEN",
+            "isDraft": False,
+            "updatedAt": stamp,
+            "author": "octocat",
+            "isBot": False,
+            "repoArchived": False,
+        }
+        repo_same = github_sync.Repository("viewer", "id", 2, False, stamp, [open_summary], False, pushed)
+        repo_pushed = github_sync.Repository(
+            "viewer", "id", 2, False, stamp, [open_summary], False, "2026-12-25T12:05:00Z"
+        )
+
+        page_clean = make_page([open_clean, merged])
+        page_clean["data"]["repository"]["isArchived"] = False
+        page_blocked = make_page([open_blocked, merged])
+        page_blocked["data"]["repository"]["isArchived"] = False
+
+        with self._run_with_fake_gh([{"stdout": page_clean}, {"stdout": page_blocked}, {"stdout": page_clean}]):
+            warm = hub.Hub({name: checkout}, cache)
+            warm.fetch({name: repo_same})
+            self.assertEqual(len(self._calls()), 1)
+
+            warm.fetch({name: repo_same})
+            self.assertEqual(len(self._calls()), 1)
+
+            warm.fetch({name: repo_pushed})
+            self.assertEqual(len(self._calls()), 2)
+
+            warm.fetch({name: repo_pushed})
+            self.assertEqual(len(self._calls()), 3)
+
+    def test_incremental_sync_uses_small_first_page_and_escalates_on_second_page(self):
+        cached = [
+            dict(make_node(10, "2026-12-25T10:00:00Z"), author="octocat", isBot=False, repoArchived=False),
+            dict(make_node(9, "2026-12-25T09:00:00Z"), author="octocat", isBot=False, repoArchived=False),
+        ]
+        responses = {
+            "__FIRST__": {
+                "stdout": make_page(
+                    [make_node(11, "2026-12-25T11:00:00Z")],
+                    has_next=True,
+                    end_cursor="c1",
+                )
+            },
+            "c1": {
+                "stdout": make_page(
+                    [make_node(9, "2026-12-25T09:00:00Z")],
+                    has_next=False,
+                )
+            },
+        }
+        with self._run_with_fake_gh(responses):
+            rows = github_sync.sync("octo/demo", previous=cached)
+        calls = self._calls()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["fields"]["pageSize"], str(github_sync._INCREMENTAL_PAGE_SIZE))
+        self.assertEqual(calls[1]["fields"]["pageSize"], str(github_sync._PAGE_SIZE))
+        self.assertEqual([r["number"] for r in rows], [11, 10, 9])
+
+    def test_inventory_disk_cache_and_snapshot_response_cache_invalidation(self):
+        cache = self.tmp_dir / "cache"
+        repo = github_sync.Repository(
+            "viewer", "rid", 2, False, "2026-12-25T12:00:00Z", [], False, "2026-12-25T12:00:00Z"
+        )
+        inv = {"octo/demo": repo}
+        hub._save_cached_inventory(cache, inv)
+        loaded = hub._load_cached_inventory(cache)
+        self.assertEqual(loaded, inv)
+
+        checkout = hub.Checkout("demo", self.tmp_dir, self.tmp_dir / ".git")
+        h = hub.Hub({"octo/demo": checkout}, cache)
+        h.pages["octo/demo"] = {
+            "prs": [dict(make_node(1, "2026-12-25T10:00:00Z", state="MERGED"), author="a", isBot=False)],
+            "updated": 1,
+        }
+        raw1, _, tag1, _ = h.snapshot_response("history", slim=True)
+        raw2, _, tag2, _ = h.snapshot_response("history", slim=True)
+        self.assertIs(raw1, raw2)
+        self.assertEqual(tag1, tag2)
+
+        h.pages["octo/demo"] = {
+            "prs": [
+                dict(make_node(2, "2026-12-25T11:00:00Z", state="MERGED"), author="a", isBot=False),
+                dict(make_node(1, "2026-12-25T10:00:00Z", state="MERGED"), author="a", isBot=False),
+            ],
+            "updated": 2,
+        }
+        raw3, _, tag3, _ = h.snapshot_response("history", slim=True)
+        self.assertNotEqual(tag1, tag3)
+        self.assertEqual(len(json.loads(raw3)["repositories"][0]["prs"]), 2)
+
+    def test_old_open_pr_beyond_incremental_page_refreshes_via_open_query(self):
+        name = "octo/demo"
+        stamp = "2026-12-25T12:00:00Z"
+        old_open = make_node(1, "2026-12-01T00:00:00Z", state="OPEN", merge_state_status="BLOCKED")
+        old_open_clean = make_node(1, "2026-12-01T00:00:00Z", state="OPEN", merge_state_status="CLEAN")
+        merged = [make_node(i, f"2026-12-25T11:{i:02d}:00Z", state="MERGED") for i in range(2, 22)]
+        merged[-1]["updatedAt"] = stamp
+        cached_rows = sorted(
+            [dict(pr, author="octocat", isBot=False, repoArchived=False) for pr in [old_open, *merged]],
+            key=lambda p: (p["updatedAt"], p["number"]),
+            reverse=True,
+        )
+        cache = self.tmp_dir / "cache"
+        cache.mkdir()
+        (cache / "demo.json").write_text(
+            json.dumps({"prs": cached_rows, "updated": 1, "pushedAt": stamp})
+        )
+        checkout = hub.Checkout("demo", self.tmp_dir, self.tmp_dir / ".git")
+        open_summary = {
+            "number": 1,
+            "title": "PR #1",
+            "state": "OPEN",
+            "isDraft": False,
+            "updatedAt": "2026-12-01T00:00:00Z",
+            "author": "octocat",
+            "isBot": False,
+            "repoArchived": False,
+        }
+        repo = github_sync.Repository(
+            "viewer", "id", len(cached_rows), False, stamp, [open_summary], False, stamp
+        )
+        open_page = make_page([old_open_clean])
+        open_page["data"]["repository"]["isArchived"] = False
+        with self._run_with_fake_gh([{"stdout": open_page}]):
+            h = hub.Hub({name: checkout}, cache)
+            h.fetch({name: repo})
+            self.assertEqual(len(self._calls()), 1)
+            self.assertIn("states: [OPEN]", self._calls()[0]["fields"]["query"])
+            h.fetch({name: repo})
+            self.assertEqual(len(self._calls()), 1)
+        by_num = {pr["number"]: pr for pr in h.pages[name]["prs"]}
+        self.assertEqual(by_num[1]["mergeStateStatus"], "CLEAN")
+
+    def test_snapshot_response_invalidates_under_active_sqlite_wal(self):
+        cache = self.tmp_dir / "cache"
+        store = self.tmp_dir / ".git" / "show-me-change"
+        store.mkdir(parents=True)
+        db_file = store / "pr-1.sqlite3"
+        con = sqlite3.connect(db_file)
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("CREATE TABLE review (id INTEGER PRIMARY KEY, data TEXT)")
+        rec1 = {"source": {"pr": 1}, "comments": [{"id": 1, "resolved": False, "replies": []}]}
+        con.execute("INSERT INTO review VALUES (1, ?)", (json.dumps(rec1),))
+        con.commit()
+        reader = sqlite3.connect(db_file)
+        reader.execute("BEGIN")
+        reader.execute("SELECT data FROM review WHERE id=1").fetchone()
+        try:
+            checkout = hub.Checkout("demo", self.tmp_dir, self.tmp_dir / ".git")
+            h = hub.Hub({"octo/demo": checkout}, cache)
+            h.pages["octo/demo"] = {
+                "prs": [dict(make_node(1, "2026-12-25T10:00:00Z", state="OPEN"), author="a", isBot=False)],
+                "updated": 1,
+            }
+            raw1, _, tag1, _ = h.snapshot_response("open", slim=True)
+            rec2 = {
+                "source": {"pr": 1},
+                "comments": [
+                    {"id": 1, "resolved": False, "replies": []},
+                    {"id": 2, "resolved": False, "replies": []},
+                ],
+            }
+            con.execute("UPDATE review SET data=? WHERE id=1", (json.dumps(rec2),))
+            con.commit()
+            raw2, _, tag2, _ = h.snapshot_response("open", slim=True)
+            self.assertNotEqual(tag1, tag2)
+            loc1 = json.loads(raw1)["repositories"][0]["local"]["pr-1"]["notes"]
+            loc2 = json.loads(raw2)["repositories"][0]["local"]["pr-1"]["notes"]
+            self.assertEqual((loc1, loc2), (1, 2))
+        finally:
+            reader.close()
+            con.close()
+
+    def test_inventory_cache_rejects_malformed_schema_and_adopt_caches_checks_full_checkout(self):
+        cache = self.tmp_dir / "cache"
+        cache.mkdir()
+        for bad in (
+            {"version": 1, "repositories": {"octo/demo": {"viewer_id": "", "id": "x", "pull_count": 1}}},
+            {"version": 1, "repositories": {"octo/demo": {"viewer_id": "v", "id": "x", "pull_count": True}}},
+            {"version": 1, "repositories": {"octo/demo": {"viewer_id": "v", "id": "x", "pull_count": 1, "open_prs": ["bad"]}}},
+        ):
+            (cache / "_inventory.json").write_text(json.dumps(bad))
+            self.assertIsNone(hub._load_cached_inventory(cache))
+
+        c_local = hub.Checkout("k1", self.tmp_dir / "a", self.tmp_dir / "a/.git", managed=False)
+        c_managed = hub.Checkout("k1", self.tmp_dir / "b", self.tmp_dir / "b/.git", managed=True)
+        h1 = hub.Hub({"octo/demo": c_local}, cache)
+        h1._local_cache["octo/demo"] = {"pr-1": ((1, 2), {"pr": 1})}
+        h2 = hub.Hub({"octo/demo": c_managed}, cache)
+        h2.adopt_caches(h1)
+        self.assertNotIn("octo/demo", h2._local_cache)
+
+    def test_direct_graphql_pool_gzip_retry_401_and_proxy_bypass(self):
+        import gzip as gzip_mod
+        import http.client
+
+        class FakeResp:
+            def __init__(self, status, body, headers=None):
+                self.status = status
+                self._body = body
+                self._headers = headers or {}
+
+            def read(self):
+                return self._body
+
+            def getheader(self, name, default=None):
+                for k, v in self._headers.items():
+                    if k.lower() == name.lower():
+                        return v
+                return default
+
+        class FakeConn:
+            def __init__(self, responses):
+                self._responses = list(responses)
+                self.sock = object()
+                self.closed = False
+                self.requests = 0
+
+            def request(self, method, path, body=None, headers=None):
+                self.requests += 1
+                self._next = self._responses.pop(0)
+                if isinstance(self._next, Exception):
+                    raise self._next
+
+            def getresponse(self):
+                return self._next
+
+            def close(self):
+                self.closed = True
+                self.sock = None
+
+        gz_body = gzip_mod.compress(json.dumps({"data": {"ok": 1}}).encode())
+        broken_conn = FakeConn([http.client.RemoteDisconnected("closed")])
+        good_conn = FakeConn([FakeResp(200, gz_body, {"Content-Encoding": "gzip"})])
+        unauth_conn = FakeConn([FakeResp(401, b'{"message":"Bad credentials"}')])
+        conns = [broken_conn, good_conn, unauth_conn]
+
+        with (
+            mock.patch.object(github_sync, "_direct_token", return_value="gho_secret_token_xyz"),
+            mock.patch.object(github_sync, "_borrow_conn", side_effect=lambda: conns.pop(0)),
+            mock.patch.object(github_sync, "_return_conn") as ret_mock,
+            mock.patch.object(github_sync, "_invalidate_token") as inv_mock,
+        ):
+            data = github_sync.direct_graphql("query { viewer { id } }")
+            self.assertEqual(data, {"ok": 1})
+            self.assertTrue(broken_conn.closed)
+            ret_mock.assert_called_once_with(good_conn)
+
+            self.assertIsNone(github_sync.direct_graphql("query { viewer { id } }"))
+            inv_mock.assert_called_once()
+
+        with mock.patch.dict(os.environ, {"HTTPS_PROXY": "http://127.0.0.1:7890"}, clear=False):
+            self.assertIsNone(github_sync._direct_token())
+        with mock.patch.dict(os.environ, {"GH_HOST": "github.corp.example"}, clear=False):
+            self.assertIsNone(github_sync._direct_token())
+
+    def test_direct_pr_and_flags_normalizes_bot_author_and_caches_repo_flags(self):
+        import review as review_mod
+
+        fake_data = {
+            "repository": {
+                "isArchived": True,
+                "viewerPermission": "READ",
+                "pullRequest": {
+                    "number": 7,
+                    "title": "Bump deps",
+                    "url": "https://github.com/octo/demo/pull/7",
+                    "body": "auto bump",
+                    "state": "OPEN",
+                    "isDraft": False,
+                    "baseRefOid": "a" * 40,
+                    "headRefOid": "b" * 40,
+                    "baseRefName": "main",
+                    "headRefName": "deps",
+                    "isCrossRepository": False,
+                    "mergeable": "MERGEABLE",
+                    "mergeStateStatus": "CLEAN",
+                    "reviewDecision": None,
+                    "author": {"__typename": "Bot", "login": "dependabot"},
+                },
+            }
+        }
+        with mock.patch.object(github_sync, "direct_graphql", return_value=fake_data):
+            res = review_mod._direct_pr_and_flags(str(self.tmp_dir), "octo/demo", 7)
+        self.assertIsNotNone(res)
+        pr, flags = res
+        self.assertEqual(flags, {"isArchived": True, "viewerPermission": "READ"})
+        _, meta = review_mod._extract_pr_info(pr, flags)
+        self.assertTrue(meta["isBot"])
+        self.assertTrue(meta["isArchived"])
+        self.assertEqual(meta["viewerPermission"], "READ")
+        self.assertEqual(review_mod._cached_repo_flags(str(self.tmp_dir), "octo/demo"), flags)
+
+    def test_local_checkouts_parallel_preserves_root_priority(self):
+        root_a = self.tmp_dir / "root_a"
+        root_b = self.tmp_dir / "root_b"
+        for base_dir, folder, url in (
+            (root_a, "alpha", "https://github.com/Demo/Alpha.git"),
+            (root_b, "alpha-dup", "git@github.com:demo/alpha.git"),
+            (root_b, "beta", "https://github.com/demo/beta.git"),
+        ):
+            repo = base_dir / folder
+            repo.mkdir(parents=True)
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            subprocess.run(["git", "remote", "add", "origin", url], cwd=repo, check=True)
+        found = hub.local_checkouts([root_a, root_b])
+        self.assertEqual(found["demo/alpha"], (root_a / "alpha").resolve())
+        self.assertEqual(found["demo/beta"], (root_b / "beta").resolve())
+
 if __name__ == "__main__":
     unittest.main()
